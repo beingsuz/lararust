@@ -17,6 +17,9 @@ fn now() -> std::time::Duration {
 
 fn random_in(min: i64, max: i64) -> i64 {
     let span = (max as i128 - min as i128 + 1) as u128;
+    if let Some(next) = super::random::deterministic_next() {
+        return (min as i128 + (next as u128 % span) as i128) as i64;
+    }
     (min as i128 + (u128::from(random_u64()) % span) as i128) as i64
 }
 
@@ -55,6 +58,9 @@ pub fn rand(args: &[Value]) -> Result<Value> {
 pub fn uniqid(args: &[Value]) -> Result<Value> {
     let a = Args::checked("uniqid", args)?;
     let prefix = a.string(0, "prefix")?;
+    if let Some(next) = super::random::deterministic_next() {
+        return Ok(Value::Str(format!("{prefix}{next:013x}")));
+    }
     let elapsed = now();
     let mut id = format!("{prefix}{:08x}{:05x}", elapsed.as_secs(), elapsed.subsec_micros());
     if a.bool_or(1, "more_entropy", false)? {
@@ -73,4 +79,14 @@ pub fn microtime(args: &[Value]) -> Result<Value> {
         return Ok(Value::Float(elapsed.as_secs_f64()));
     }
     Ok(Value::Str(format!("{:.8} {}", f64::from(elapsed.subsec_micros()) / 1_000_000.0, elapsed.as_secs())))
+}
+
+pub fn str_shuffle(args: &[Value]) -> Result<Value> {
+    let a = Args::checked("str_shuffle", args)?;
+    let mut bytes = a.string(0, "string")?.into_bytes();
+    for i in (1..bytes.len()).rev() {
+        let j = random_in(0, i as i64) as usize;
+        bytes.swap(i, j);
+    }
+    Ok(super::util::str_value(bytes))
 }

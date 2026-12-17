@@ -2,27 +2,18 @@ use std::collections::hash_map::RandomState;
 use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
 use std::io::Read;
-use std::sync::Mutex;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
-static DETERMINISTIC: Mutex<Option<i64>> = Mutex::new(None);
-
-pub fn set_deterministic(seed: Option<i64>) {
-    *DETERMINISTIC.lock().expect("rng") = seed;
-}
+pub use php_rt::builtins::random::set_deterministic;
 
 fn deterministic_next() -> Option<i64> {
-    let mut state = DETERMINISTIC.lock().expect("rng");
-    let current = (*state)?;
-    let next = (current * 1_103_515_245 + 12_345) & 0x7fff_ffff;
-    *state = Some(next);
-    Some(next)
+    php_rt::builtins::random::deterministic_next()
 }
 
 pub fn random_bytes(count: usize) -> Vec<u8> {
-    if DETERMINISTIC.lock().expect("rng").is_some() {
+    if php_rt::builtins::random::is_deterministic() {
         return (0..count).map(|_| ((deterministic_next().unwrap_or(0) >> 16) & 0xff) as u8).collect();
     }
     let mut buffer = vec![0u8; count];
@@ -79,4 +70,15 @@ pub fn ulid(now_millis: u64) -> String {
     let random = random_bytes(10).iter().fold(0u128, |acc, byte| (acc << 8) | u128::from(*byte));
     let combined = ((u128::from(now_millis) & 0xFFFF_FFFF_FFFF) << 80) | random;
     (0..26).rev().map(|i| ALPHABET[((combined >> (i * 5)) & 31) as usize] as char).collect()
+}
+
+pub fn pick_keys(count: usize, requested: usize) -> Vec<usize> {
+    if requested == 1 {
+        return vec![random_int(count - 1)];
+    }
+    let mut indexes: Vec<usize> = (0..count).collect();
+    shuffle(&mut indexes);
+    indexes.truncate(requested);
+    indexes.sort_unstable();
+    indexes
 }

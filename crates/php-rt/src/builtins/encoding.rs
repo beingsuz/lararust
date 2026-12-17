@@ -264,3 +264,49 @@ pub fn http_build_query(args: &[Value]) -> Result<Value> {
     Ok(Value::Str(builder.parts.join(&separator)))
 }
 
+
+fn parse_query_key(raw: &str) -> Option<(String, Vec<Option<String>>)> {
+    let trimmed = raw.trim_start_matches(' ');
+    let (name, rest) = match trimmed.find('[') {
+        Some(at) => (&trimmed[..at], &trimmed[at..]),
+        None => (trimmed, ""),
+    };
+    if name.is_empty() {
+        return None;
+    }
+    let name: String = name.chars().map(|c| if c == ' ' || c == '.' { '_' } else { c }).collect();
+    let mut path = Vec::new();
+    let mut remaining = rest;
+    while let Some(inner) = remaining.strip_prefix('[') {
+        let Some(close) = inner.find(']') else { break };
+        let key = &inner[..close];
+        path.push(if key.is_empty() { None } else { Some(key.to_owned()) });
+        remaining = &inner[close + 1..];
+    }
+    Some((name, path))
+}
+
+pub fn parse_str(args: &[Value], out: &mut Value) -> Result<Value> {
+    let query = Args::checked("parse_str", args)?.string(0, "string")?;
+    let mut result = Value::from(crate::Array::new());
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
+        let (raw_key, raw_value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = String::from_utf8_lossy(&percent_decode(raw_key, true)).into_owned();
+        let value = Value::Str(String::from_utf8_lossy(&percent_decode(raw_value, true)).into_owned());
+        let Some((name, path)) = parse_query_key(&key) else { continue };
+        let mut cursor = result.array_mut()?.entry_mut(&Value::Str(name));
+        for step in path {
+            if !matches!(cursor, Value::Array(_)) {
+                *cursor = Value::from(crate::Array::new());
+            }
+            let array = cursor.array_mut()?;
+            cursor = match step {
+                Some(step) => array.entry_mut(&Value::Str(step)),
+                None => array.push_mut(),
+            };
+        }
+        *cursor = value;
+    }
+    *out = result;
+    Ok(Value::Null)
+}

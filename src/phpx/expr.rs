@@ -656,6 +656,17 @@ fn function_call(scope: &Scope, node: Node) -> String {
                 post.join(" ")
             )
         }
+        Kind::OutSecond => match nodes.get(1) {
+            Some(target_node) => {
+                let mut pre = Vec::new();
+                let mut post = Vec::new();
+                let target = place(scope, *target_node, &mut pre, &mut post);
+                post.reverse();
+                let tmp = scope.tmp("r");
+                format!("{{ {} let {tmp} = {path}({}, {target})?; {} {tmp} }}", pre.join(" "), slice(&values[..1]), post.join(" "))
+            }
+            None => file.unsupported(node, "output builtin without target"),
+        },
         Kind::Matches => match nodes.get(2) {
             Some(matches) => {
                 let mut pre = Vec::new();

@@ -5,6 +5,8 @@ mod callback;
 mod encoding;
 mod format;
 mod html;
+mod html_table;
+pub mod random;
 mod json;
 mod math;
 mod misc;
@@ -66,6 +68,7 @@ pub enum Kind {
     RefFirst,
     AsyncRefFirst,
     Matches,
+    OutSecond,
 }
 
 macro_rules! builtins {
@@ -74,6 +77,7 @@ macro_rules! builtins {
         asynchronous { $($an:literal => $af:path),* $(,)? }
         ref_first { $($rn:literal => $rf:path),* $(,)? }
         async_ref_first { $($arn:literal => $arf:path),* $(,)? }
+        out_second { $($on:literal => $of:path),* $(,)? }
         matches { $($mn:literal => $mf:path),* $(,)? }
     ) => {
         pub const REGISTRY: &[(&str, Kind)] = &[
@@ -81,6 +85,7 @@ macro_rules! builtins {
             $(($an, Kind::Async),)*
             $(($rn, Kind::RefFirst),)*
             $(($arn, Kind::AsyncRefFirst),)*
+            $(($on, Kind::OutSecond),)*
             $(($mn, Kind::Matches),)*
         ];
 
@@ -99,6 +104,13 @@ macro_rules! builtins {
             match normalized(name).as_str() {
                 $($rn => $rf(target, args),)*
                 $($arn => $arf(target, args).await,)*
+                other => Err(undefined_function(other)),
+            }
+        }
+
+        pub fn dispatch_out_second(name: &str, args: &[Value], out: &mut Value) -> Result<Value> {
+            match normalized(name).as_str() {
+                $($on => $of(args, out),)*
                 other => Err(undefined_function(other)),
             }
         }
@@ -257,6 +269,9 @@ builtins! {
         "rand" => misc::rand,
         "time" => misc::time,
         "microtime" => misc::microtime,
+        "str_shuffle" => misc::str_shuffle,
+        "html_entity_decode" => html::html_entity_decode,
+        "htmlspecialchars_decode" => html::htmlspecialchars_decode,
     }
     asynchronous {
         "array_map" => callback::array_map,
@@ -286,6 +301,9 @@ builtins! {
         "uasort" => callback::uasort,
         "uksort" => callback::uksort,
         "array_walk" => callback::array_walk,
+    }
+    out_second {
+        "parse_str" => encoding::parse_str,
     }
     matches {
         "preg_match" => preg::preg_match,
@@ -384,6 +402,10 @@ pub use misc::rand;
 pub use misc::random_int;
 pub use misc::time;
 pub use misc::uniqid;
+pub use misc::str_shuffle;
+pub use html::html_entity_decode;
+pub use html::htmlspecialchars_decode;
+pub use encoding::parse_str;
 pub use preg::preg_match;
 pub use preg::preg_match_all;
 pub use preg::preg_quote;

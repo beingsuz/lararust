@@ -156,3 +156,108 @@ pub fn strip_tags(args: &[Value]) -> Result<Value> {
     }
     Ok(str_value(out))
 }
+
+fn decode_entities(text: &str, flags: i64, named: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some(end) = rest.find(';').filter(|e| *e <= 33) else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let name = &rest[1..end];
+        let decoded = decode_entity(name, flags, named);
+        match decoded {
+            Some(ch) => {
+                out.push(ch);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn decode_entity(name: &str, flags: i64, named: bool) -> Option<char> {
+    let ch = if let Some(number) = name.strip_prefix('#') {
+        if !named && !matches!(number, "039" | "39" | "x27" | "X27" | "034" | "34" | "x22" | "X22") {
+            return None;
+        }
+        let code = match number.strip_prefix(['x', 'X']) {
+            Some(hex) if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) => u32::from_str_radix(hex, 16).ok()?,
+            None if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) => number.parse().ok()?,
+            _ => return None,
+        };
+        let allowed = matches!(code, 0x09 | 0x0a | 0x0d | 0x20..=0x7e | 0xa0..=0xd7ff | 0xe000..=0x10ffff)
+            && !matches!(code, 0xfffe | 0xffff);
+        if !allowed {
+            return None;
+        }
+        char::from_u32(code)?
+    } else if name == "amp" {
+        '&'
+    } else if name == "lt" || name == "gt" {
+        if name == "lt" { '<' } else { '>' }
+    } else if name == "quot" {
+        '"'
+    } else if name == "apos" {
+        if flags & DOCTYPE_MASK == 0 {
+            return None;
+        }
+        '\''
+    } else if named {
+        super::html_table::ENTITIES.iter().find(|(n, _)| *n == name).and_then(|(_, c)| char::from_u32(*c))?
+    } else {
+        return None;
+    };
+    match ch {
+        '"' if flags & QUOTE_DOUBLE == 0 => None,
+        '\'' if flags & QUOTE_SINGLE == 0 => None,
+        _ => Some(ch),
+    }
+}
+
+pub fn html_entity_decode(args: &[Value]) -> Result<Value> {
+    let a = Args::checked("html_entity_decode", args)?;
+    let text = a.string(0, "string")?;
+    let flags = a.int_or(1, "flags", DEFAULT_FLAGS)?;
+    Ok(Value::Str(decode_entities(&text, flags, true)))
+}
+
+pub fn htmlspecialchars_decode(args: &[Value]) -> Result<Value> {
+    let a = Args::checked("htmlspecialchars_decode", args)?;
+    let text = a.string(0, "string")?;
+    let flags = a.int_or(1, "flags", DEFAULT_FLAGS)?;
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let special = ["&amp;", "&lt;", "&gt;", "&quot;", "&#039;", "&#39;", "&#x27;", "&apos;"].iter().find(|s| rest.starts_with(**s));
+        match special {
+            Some(entity) => match decode_entity(&entity[1..entity.len() - 1], flags, false) {
+                Some(ch) => {
+                    out.push(ch);
+                    rest = &rest[entity.len()..];
+                }
+                None => {
+                    out.push('&');
+                    rest = &rest[1..];
+                }
+            },
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    Ok(Value::Str(out))
+}

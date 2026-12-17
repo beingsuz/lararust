@@ -1,5 +1,11 @@
 pub fn constant(name: &str) -> Option<i64> {
     Some(match name {
+        "JSON_ERROR_NONE" => 0,
+        "JSON_ERROR_DEPTH" => 1,
+        "JSON_ERROR_STATE_MISMATCH" => 2,
+        "JSON_ERROR_CTRL_CHAR" => 3,
+        "JSON_ERROR_SYNTAX" => 4,
+        "JSON_ERROR_UTF8" => 5,
         "JSON_HEX_TAG" => 1,
         "JSON_HEX_AMP" => 2,
         "JSON_HEX_APOS" => 4,
@@ -46,6 +52,9 @@ pub fn constant(name: &str) -> Option<i64> {
         "STR_PAD_RIGHT" => 1,
         "STR_PAD_LEFT" => 0,
         "STR_PAD_BOTH" => 2,
+        "ENT_XML1" => 16,
+        "ENT_XHTML" => 32,
+        "ENT_IGNORE" => 4,
         "E_ALL" => 32767,
         "E_ERROR" => 1,
         "E_WARNING" => 2,
