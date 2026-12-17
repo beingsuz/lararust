@@ -1,0 +1,391 @@
+{
+  "config": {
+    "api_key": "test_mollie_key"
+  },
+  "fixtures": [
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (1, 'Ada', 'Lovelace', 'ada@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (2, 'Grace', 'Hopper', 'grace@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO extensions (id, name, extension, type, enabled, created_at, updated_at) VALUES (1, 'Mollie', 'Mollie', 'gateway', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO extensions (id, name, extension, type, enabled, created_at, updated_at) VALUES (2, 'PayPal', 'PayPal', 'gateway', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO extensions (id, name, extension, type, enabled, created_at, updated_at) VALUES (3, 'Stripe', 'Stripe', 'gateway', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO extensions (id, name, extension, type, enabled, created_at, updated_at) VALUES (4, 'PayPal_IPN', 'PayPal_IPN', 'gateway', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO invoices (id, status, due_at, currency_code, user_id, created_at, updated_at, number) VALUES (1, 'pending', '2026-12-31', 'USD', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'INV-1')",
+    "INSERT INTO invoice_items (id, invoice_id, price, quantity, description, created_at, updated_at) VALUES (1, 1, 100, 1, 'Hosting', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO invoices (id, status, due_at, currency_code, user_id, created_at, updated_at, number) VALUES (2, 'pending', '2026-12-31', 'USD', 2, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'INV-2')",
+    "INSERT INTO invoice_items (id, invoice_id, price, quantity, description, created_at, updated_at) VALUES (2, 2, 50, 1, 'Domain', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO invoice_transactions (id, invoice_id, gateway_id, amount, fee, transaction_id, created_at, updated_at, status) VALUES (1, 2, 1, 20, 0.5, 'tr_part', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'succeeded')",
+    "INSERT INTO invoices (id, status, due_at, currency_code, user_id, created_at, updated_at, number) VALUES (3, 'paid', '2026-12-31', 'USD', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'INV-3')",
+    "INSERT INTO invoice_items (id, invoice_id, price, quantity, description, created_at, updated_at) VALUES (3, 3, 30, 1, 'Addon', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO invoice_transactions (id, invoice_id, gateway_id, amount, fee, transaction_id, created_at, updated_at, status) VALUES (2, 3, 1, 30, 1, 'tr_paid', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'succeeded')",
+    "INSERT INTO invoice_transactions (id, invoice_id, gateway_id, amount, fee, transaction_id, created_at, updated_at, status) VALUES (3, 3, 1, 5, NULL, NULL, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'succeeded')",
+    "INSERT INTO billing_agreements (id, ulid, user_id, gateway_id, name, type, expiry, external_reference, created_at, updated_at) VALUES (1, '01HZZZZZZZZZZZZZZZZZZZZZZ1', 1, 3, 'Visa **** 4242', 'visa', '2030-12-31', 'pm_123', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO billing_agreements (id, ulid, user_id, gateway_id, name, type, expiry, external_reference, created_at, updated_at) VALUES (2, '01HZZZZZZZZZZZZZZZZZZZZZZ2', 1, 2, 'PayPal ada@example.com', 'paypal', NULL, 'vault_abc', '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+  ],
+  "calls": [
+    {
+      "label": "getConfig",
+      "method": "getConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "supportsRefunds",
+      "method": "supportsRefunds",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "supportsBillingAgreements",
+      "method": "supportsBillingAgreements",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "createBillingAgreement not implemented",
+      "method": "createBillingAgreement",
+      "args": [
+        {
+          "__model": "App\\Models\\User",
+          "id": 1
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "cancelBillingAgreement not implemented",
+      "method": "cancelBillingAgreement",
+      "args": [
+        {
+          "__model": "App\\Models\\BillingAgreement",
+          "id": 1
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "charge not implemented",
+      "method": "charge",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100,
+        {
+          "__model": "App\\Models\\BillingAgreement",
+          "id": 1
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "pay",
+      "method": "pay",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100
+      ],
+      "http": [
+        {
+          "status": 201,
+          "body": "{\"id\": \"tr_new\", \"_links\": {\"checkout\": {\"href\": \"https://www.mollie.com/checkout/select-method/abc\"}}}"
+        }
+      ]
+    },
+    {
+      "label": "pay fractional total",
+      "method": "pay",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 2
+        },
+        29.999
+      ],
+      "http": [
+        {
+          "status": 201,
+          "body": "{\"id\": \"tr_new2\", \"_links\": {\"checkout\": {\"href\": \"https://www.mollie.com/checkout/xyz\"}}}"
+        }
+      ]
+    },
+    {
+      "label": "pay api error",
+      "method": "pay",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100
+      ],
+      "http": [
+        {
+          "status": 422,
+          "body": "{\"status\": 422, \"title\": \"Unprocessable Entity\", \"detail\": \"The amount contains an invalid value\"}"
+        }
+      ]
+    },
+    {
+      "label": "pay without checkout link",
+      "method": "pay",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100
+      ],
+      "http": [
+        {
+          "status": 201,
+          "body": "{\"id\": \"tr_x\", \"_links\": {}}"
+        }
+      ]
+    },
+    {
+      "label": "pay error without detail",
+      "method": "pay",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100
+      ],
+      "http": [
+        {
+          "status": 500,
+          "body": "{\"status\": 500}"
+        }
+      ]
+    },
+    {
+      "label": "refund",
+      "method": "refund",
+      "args": [
+        {
+          "__model": "App\\Models\\InvoiceTransaction",
+          "id": 2
+        },
+        10
+      ],
+      "http": [
+        {
+          "status": 201,
+          "body": "{\"id\": \"re_1\"}"
+        }
+      ]
+    },
+    {
+      "label": "refund rounds amount",
+      "method": "refund",
+      "args": [
+        {
+          "__model": "App\\Models\\InvoiceTransaction",
+          "id": 2
+        },
+        12.345
+      ],
+      "http": [
+        {
+          "status": 201,
+          "body": "{\"id\": \"re_2\"}"
+        }
+      ]
+    },
+    {
+      "label": "refund api error",
+      "method": "refund",
+      "args": [
+        {
+          "__model": "App\\Models\\InvoiceTransaction",
+          "id": 2
+        },
+        10
+      ],
+      "http": [
+        {
+          "status": 422,
+          "body": "{\"status\": 422, \"title\": \"Unprocessable Entity\", \"detail\": \"The payment is not paid\"}"
+        }
+      ]
+    },
+    {
+      "label": "refund without payment id",
+      "method": "refund",
+      "args": [
+        {
+          "__model": "App\\Models\\InvoiceTransaction",
+          "id": 3
+        },
+        5
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook paid full",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/gateways/mollie/webhook",
+            "params": {
+              "id": "tr_full"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"tr_full\", \"status\": \"paid\", \"amount\": {\"currency\": \"USD\", \"value\": \"100.00\"}, \"metadata\": {\"invoice_id\": 1}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook paid partial",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/gateways/mollie/webhook",
+            "params": {
+              "id": "tr_p1"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"tr_p1\", \"status\": \"paid\", \"amount\": {\"currency\": \"USD\", \"value\": \"10.00\"}, \"metadata\": {\"invoice_id\": 2}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook paid completes invoice",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/gateways/mollie/webhook",
+            "params": {
+              "id": "tr_p2"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"tr_p2\", \"status\": \"paid\", \"amount\": {\"currency\": \"USD\", \"value\": \"30.00\"}, \"metadata\": {\"invoice_id\": 2}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook paid existing transaction",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/gateways/mollie/webhook",
+            "params": {
+              "id": "tr_paid"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"tr_paid\", \"status\": \"paid\", \"amount\": {\"currency\": \"USD\", \"value\": \"30.00\"}, \"metadata\": {\"invoice_id\": 3}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook open payment",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/gateways/mollie/webhook",
+            "params": {
+              "id": "tr_open"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"tr_open\", \"status\": \"open\", \"amount\": {\"currency\": \"USD\", \"value\": \"100.00\"}, \"metadata\": {\"invoice_id\": 1}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook api error",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/gateways/mollie/webhook",
+            "params": {
+              "id": "tr_missing"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"status\": 404, \"title\": \"Unprocessable Entity\", \"detail\": \"No payment exists with token tr_missing.\"}"
+        }
+      ]
+    },
+    {
+      "label": "webhook unknown invoice",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/gateways/mollie/webhook",
+            "params": {
+              "id": "tr_x"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"tr_x\", \"status\": \"paid\", \"amount\": {\"currency\": \"USD\", \"value\": \"5.00\"}, \"metadata\": {\"invoice_id\": 999}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook missing metadata",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/gateways/mollie/webhook",
+            "params": {
+              "id": "tr_y"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"tr_y\", \"status\": \"paid\", \"amount\": {\"currency\": \"USD\", \"value\": \"5.00\"}}"
+        }
+      ]
+    }
+  ],
+  "now": "2026-12-17 12:00:00"
+}
