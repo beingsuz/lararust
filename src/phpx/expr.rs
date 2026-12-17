@@ -49,7 +49,12 @@ pub fn expr(scope: &Scope, node: Node) -> String {
         "subscript_expression" => {
             let parts: Vec<Node> = node.named_children(&mut node.walk()).collect();
             match (parts.first(), parts.get(1)) {
-                (Some(base), Some(key)) => format!("{}.fetch_index({}).await?", expr(scope, *base), expr(scope, *key)),
+                (Some(base), Some(key)) => {
+                    let method = if scope.quiet { "fetch_index" } else { "fetch_index_strict" };
+                    let mut key_scope = scope.clone();
+                    key_scope.quiet = false;
+                    format!("{}.{method}({}).await?", expr(scope, *base), expr(&key_scope, *key))
+                }
                 _ => file.unsupported(node, "array append used as a value"),
             }
         }
@@ -247,7 +252,7 @@ fn binary(scope: &Scope, node: Node) -> String {
         };
         return format!("php_rt::Value::Bool({}::instance_of(&{}, {class}))", file.host, expr(scope, left));
     }
-    let l = expr(scope, left);
+    let l = if op == "??" { expr(&scope.quietly(), left) } else { expr(scope, left) };
     let r = expr(scope, right);
     match op.as_str() {
         "+" => format!("{l}.add(&{r})?"),
@@ -362,6 +367,7 @@ fn augmented(scope: &Scope, node: Node) -> String {
         "|=" => format!("php_rt::Value::Int({current}.to_int() | {rhs}.to_int())"),
         "&=" => format!("php_rt::Value::Int({current}.to_int() & {rhs}.to_int())"),
         "??=" => {
+            let current = expr(&scope.quietly(), left);
             let existing = scope.tmp("c");
             return format!(
                 "{{ let {existing} = {current}; if {existing}.is_null() {{ let {tmp} = {rhs}; {} {tmp} }} else {{ {existing} }} }}",
@@ -588,7 +594,13 @@ fn function_call(scope: &Scope, node: Node) -> String {
         return file.unsupported(node, "call");
     };
     let args_node = node.child_by_field_name("arguments");
-    let (values, nodes, flagged) = arguments(scope, args_node);
+    let raw_name = file.text(function).trim_start_matches('\\').to_ascii_lowercase();
+    let quiet_call = matches!(raw_name.as_str(), "isset" | "empty");
+    let (values, nodes, flagged) = if quiet_call {
+        arguments(&scope.quietly(), args_node)
+    } else {
+        arguments(scope, args_node)
+    };
     if !matches!(function.kind(), "name" | "qualified_name") {
         return format!("php_rt::invoke(&{}, {}).await?", expr(scope, function), vec_args(&values));
     }
@@ -694,12 +706,16 @@ fn member_call(scope: &Scope, node: Node, nullsafe: bool) -> String {
 
 fn member_access(scope: &Scope, node: Node, nullsafe: bool) -> String {
     let object = node.child_by_field_name("object").map(|o| expr(scope, o)).unwrap_or_else(|| NULL.into());
-    let name = property_name(scope, node);
+    let mut name_scope = scope.clone();
+    name_scope.quiet = false;
+    let name = property_name(&name_scope, node);
     if nullsafe {
         let tmp = scope.tmp("o");
         format!("{{ let {tmp} = {object}; if {tmp}.is_null() {{ {NULL} }} else {{ {tmp}.fetch(&{name}).await? }} }}")
-    } else {
+    } else if scope.quiet {
         format!("{object}.fetch(&{name}).await?")
+    } else {
+        format!("{object}.fetch_strict(&{name}).await?")
     }
 }
 

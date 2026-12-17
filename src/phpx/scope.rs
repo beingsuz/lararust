@@ -26,6 +26,7 @@ pub struct Scope<'f, 's> {
     pub in_closure: bool,
     pub locals: BTreeSet<String>,
     pub refs: BTreeSet<String>,
+    pub quiet: bool,
     pub tmp: Rc<Cell<usize>>,
 }
 
@@ -44,6 +45,7 @@ impl<'f, 's> Scope<'f, 's> {
             in_closure: false,
             locals: BTreeSet::new(),
             refs: BTreeSet::new(),
+            quiet: false,
             tmp: Rc::new(Cell::new(0)),
         }
     }
@@ -86,6 +88,12 @@ impl<'f, 's> Scope<'f, 's> {
         } else {
             format!("let mut {} = {value};", super::var(name))
         }
+    }
+
+    pub fn quietly(&self) -> Self {
+        let mut s = self.clone();
+        s.quiet = true;
+        s
     }
 
     pub fn tmp(&self, prefix: &str) -> String {
