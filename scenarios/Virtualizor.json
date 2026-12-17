@@ -1,5 +1,11 @@
 {
-  "config": {"key": "apikey", "password": "apipass", "ip": "10.0.0.5", "port": "4085", "client_port": "4083"},
+  "config": {
+    "key": "apikey",
+    "password": "apipass",
+    "ip": "10.0.0.5",
+    "port": "4085",
+    "client_port": "4083"
+  },
   "now": "2026-12-17 12:00:00",
   "fixtures": [
     "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (1, 'Ada', 'Lovelace', 'ada@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
@@ -11,17 +17,278 @@
     "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (1, 'Virtualizor Server ID', 'server_id', '101', 'App\\Models\\Service', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
   ],
   "calls": [
-    {"label": "testConfig ok", "method": "testConfig", "args": [], "http": [{"status": 200, "body": "{\"users\": {\"5\": {\"uid\": 5, \"email\": \"a@b.c\"}}}"}]},
-    {"label": "testConfig server error", "method": "testConfig", "args": [], "http": [{"status": 500, "body": "{\"error\": \"boom\"}"}]},
-    {"label": "getProductConfig", "method": "getProductConfig", "args": [], "http": [
-      {"status": 200, "body": "{\"plans\": {\"1\": {\"plan_name\": \"Basic\"}, \"2\": {\"plan_name\": \"Pro\"}}}"},
-      {"status": 200, "body": "{\"globals\": {\"virts\": {\"kvm\": \"KVM\", \"openvz\": \"OpenVZ\"}}}"}
-    ]},
-    {"label": "suspend", "method": "suspendServer", "args": [{"__model": "App\\Models\\Service", "id": 1}, {}, {"server_id": "101"}], "http": [{"status": 200, "body": "{\"done\": 1}"}]},
-    {"label": "unsuspend", "method": "unsuspendServer", "args": [{"__model": "App\\Models\\Service", "id": 1}, {}, {"server_id": "101"}], "http": [{"status": 200, "body": "{\"done\": 1}"}]},
-    {"label": "suspend without server", "method": "suspendServer", "args": [{"__model": "App\\Models\\Service", "id": 1}, {}, {}], "http": []},
-    {"label": "terminate", "method": "terminateServer", "args": [{"__model": "App\\Models\\Service", "id": 1}, {}, {"server_id": "101"}], "http": [{"status": 200, "body": "{\"done\": 1}"}]},
-    {"label": "terminate refused", "method": "terminateServer", "args": [{"__model": "App\\Models\\Service", "id": 1}, {}, {"server_id": "101"}], "http": [{"status": 200, "body": "{\"done\": 0}"}]},
-    {"label": "getActions", "method": "getActions", "args": [{"__model": "App\\Models\\Service", "id": 1}, {}, {"server_id": "101"}], "http": []}
+    {
+      "label": "testConfig ok",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"users\": {\"5\": {\"uid\": 5, \"email\": \"a@b.c\"}}}"
+        }
+      ]
+    },
+    {
+      "label": "testConfig server error",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 500,
+          "body": "{\"error\": \"boom\"}"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig",
+      "method": "getProductConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"plans\": {\"1\": {\"plan_name\": \"Basic\"}, \"2\": {\"plan_name\": \"Pro\"}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"globals\": {\"virts\": {\"kvm\": \"KVM\", \"openvz\": \"OpenVZ\"}}}"
+        }
+      ]
+    },
+    {
+      "label": "suspend",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {},
+        {
+          "server_id": "101"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"done\": 1}"
+        }
+      ]
+    },
+    {
+      "label": "unsuspend",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {},
+        {
+          "server_id": "101"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"done\": 1}"
+        }
+      ]
+    },
+    {
+      "label": "suspend without server",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {},
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "terminate",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {},
+        {
+          "server_id": "101"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"done\": 1}"
+        }
+      ]
+    },
+    {
+      "label": "terminate refused",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {},
+        {
+          "server_id": "101"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"done\": 0}"
+        }
+      ]
+    },
+    {
+      "label": "getActions",
+      "method": "getActions",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {},
+        {
+          "server_id": "101"
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "createServer new user",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "planname": "Basic",
+          "virt": "kvm"
+        },
+        {
+          "os": "100",
+          "hostname": "vps.example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"plans\": {\"3\": {\"plid\": 3, \"plan_name\": \"Basic\", \"ips6\": 0, \"ips6_subnet\": 0, \"ips\": 1, \"ram\": 1024, \"swap\": 512, \"bandwidth\": 0, \"network_speed\": 0, \"cpu\": 1000, \"cores\": 1, \"cpu_percent\": 100, \"vnc\": 1, \"kvm_cache\": \"none\", \"io_mode\": \"native\", \"vnc_keymap\": \"en-us\", \"nic_type\": \"virtio\", \"osreinstall_limit\": 0, \"space\": 20}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"users\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"done\": 1}"
+        },
+        {
+          "status": 200,
+          "body": "{\"users\": {\"9\": {\"uid\": 9, \"email\": \"ada@example.com\"}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"newvs\": {\"vpsid\": 555, \"ips\": [\"1.2.3.4\"]}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer existing user",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "planname": "Basic",
+          "virt": "kvm"
+        },
+        {
+          "os": "100",
+          "hostname": "vps.example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"plans\": {\"3\": {\"plid\": 3, \"plan_name\": \"Basic\", \"ips6\": 0, \"ips6_subnet\": 0, \"ips\": 1, \"ram\": 1024, \"swap\": 512, \"bandwidth\": 0, \"network_speed\": 0, \"cpu\": 1000, \"cores\": 1, \"cpu_percent\": 100, \"vnc\": 1, \"kvm_cache\": \"none\", \"io_mode\": \"native\", \"vnc_keymap\": \"en-us\", \"nic_type\": \"virtio\", \"osreinstall_limit\": 0, \"space\": 20}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"users\": {\"9\": {\"uid\": 9, \"email\": \"ada@example.com\"}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"newvs\": {\"vpsid\": 556}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer api error",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "planname": "Basic",
+          "virt": "kvm"
+        },
+        {
+          "os": "100",
+          "hostname": "vps.example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"plans\": {\"3\": {\"plid\": 3, \"plan_name\": \"Basic\", \"ips6\": 0, \"ips6_subnet\": 0, \"ips\": 1, \"ram\": 1024, \"swap\": 512, \"bandwidth\": 0, \"network_speed\": 0, \"cpu\": 1000, \"cores\": 1, \"cpu_percent\": 100, \"vnc\": 1, \"kvm_cache\": \"none\", \"io_mode\": \"native\", \"vnc_keymap\": \"en-us\", \"nic_type\": \"virtio\", \"osreinstall_limit\": 0, \"space\": 20}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"users\": {\"9\": {\"uid\": 9}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"error\": [\"no space\", \"no ip\"]}"
+        }
+      ]
+    },
+    {
+      "label": "createServer bad plan",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "planname": "Basic",
+          "virt": "kvm"
+        },
+        {
+          "os": "100",
+          "hostname": "vps.example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"plans\": []}"
+        }
+      ]
+    }
   ]
 }
