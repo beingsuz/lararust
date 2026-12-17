@@ -1,5 +1,6 @@
 mod array;
 mod builder;
+mod coerce;
 mod consts;
 mod exception;
 mod callable;
@@ -13,6 +14,7 @@ pub mod builtins;
 
 pub use array::{Array, Key};
 pub use builder::ArrayBuilder;
+pub use coerce::coerce_return;
 pub use consts::constant;
 pub use exception::ExceptionObject;
 pub use callable::{Closure, arg, invoke};

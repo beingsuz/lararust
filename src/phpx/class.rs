@@ -187,12 +187,29 @@ fn method_code(scope: &Scope, method: Node) -> (String, String) {
         locals(file, body, &mut method_scope.locals);
         super::scope::by_ref_captures(file, body, &mut method_scope.refs);
     }
+    let coerced = method.child_by_field_name("return_type").and_then(|t| coercible_return_type(file.text(t)));
+    if coerced.is_some() {
+        out.push_str("            let __outcome: php_rt::Result<php_rt::Value> = async move {\n");
+    }
     out.push_str(&prologue_with(&method_scope, params, body, "            ", &BTreeSet::new()));
     if let Some(body) = body {
         out.push_str(&stmt::block_inner(&method_scope, body, "            "));
     }
-    out.push_str("            #[allow(unreachable_code)]\n            Ok(php_rt::Value::Null)\n        })\n    }\n\n");
+    out.push_str("            #[allow(unreachable_code)]\n            Ok(php_rt::Value::Null)\n");
+    if let Some(spec) = coerced {
+        let function = format!("{}::{name}", scope.class);
+        let _ = writeln!(out, "            }}.await;\n            php_rt::coerce_return(__outcome, {spec:?}, {function:?})");
+    }
+    out.push_str("        })\n    }\n\n");
     (out, name)
+}
+
+fn coercible_return_type(text: &str) -> Option<String> {
+    let spec = text.trim().trim_start_matches(':').trim().to_owned();
+    let scalar = ["string", "int", "float", "bool", "array", "null", "false", "true"];
+    let valid = !spec.is_empty()
+        && spec.split('|').all(|part| scalar.contains(&part.trim_start_matches('?').to_ascii_lowercase().as_str()));
+    valid.then_some(spec)
 }
 
 pub fn param_names(file: &File, params: Option<Node>) -> BTreeSet<String> {
