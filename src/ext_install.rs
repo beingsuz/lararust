@@ -217,5 +217,54 @@ fn install_from(scratch: &Path, zip_path: &Path, php_app: &Path, rust_app: &Path
     registry.insert(name.clone(), status.clone());
     save(rust_app, &registry)?;
     write_registry_crate(rust_app, &registry, runtime_crates)?;
+    integrate(rust_app, runtime_crates)?;
     Ok(Install { name, status })
+}
+
+const RUNTIME_RS: &str = include_str!("../assets/extension_runtime.rs");
+
+pub fn integrate(rust_app: &Path, runtime_crates: &Path) -> Result<()> {
+    let lararust = rust_app.join(".lararust");
+    let models = lararust.join("models.json");
+    if !models.exists() {
+        let probe: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(lararust.join("probe.json"))?)?;
+        std::fs::write(&models, serde_json::to_string(&probe["models"])?)?;
+    }
+    std::fs::write(rust_app.join("src/extension_runtime.rs"), RUNTIME_RS)?;
+    let crates = std::path::absolute(runtime_crates)?;
+    let cargo_path = rust_app.join("Cargo.toml");
+    let mut cargo = std::fs::read_to_string(&cargo_path)?;
+    let wanted = [
+        ("paymenter-ext", crates.join("paymenter-ext")),
+        ("extension-registry", std::path::absolute(rust_app.join("extensions/registry"))?),
+    ];
+    for (name, path) in wanted {
+        if !cargo.contains(&format!("\n{name} = ")) {
+            cargo = cargo.replacen(
+                "[dependencies]\n",
+                &format!("[dependencies]\n{name} = {{ path = {:?} }}\n", path.display().to_string()),
+                1,
+            );
+        }
+    }
+    if !cargo.contains("\nserde_json = ") {
+        cargo = cargo.replacen("[dependencies]\n", "[dependencies]\nserde_json = \"1\"\n", 1);
+    }
+    std::fs::write(&cargo_path, cargo)?;
+    let lib_path = rust_app.join("src/lib.rs");
+    let lib = std::fs::read_to_string(&lib_path)?;
+    if !lib.contains("mod extension_runtime;") {
+        std::fs::write(&lib_path, format!("pub mod extension_runtime;\n{lib}"))?;
+    }
+    let app_path = rust_app.join("src/app.rs");
+    let app = std::fs::read_to_string(&app_path)?;
+    if !app.contains("extension_runtime::boot()") {
+        let patched = app.replacen(
+            "pub fn configure() -> ApplicationBuilder {\n",
+            "pub fn configure() -> ApplicationBuilder {\n    crate::extension_runtime::boot();\n",
+            1,
+        );
+        std::fs::write(&app_path, patched)?;
+    }
+    Ok(())
 }
