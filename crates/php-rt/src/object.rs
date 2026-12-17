@@ -1,0 +1,84 @@
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use crate::{Error, Result, Value};
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+pub trait Object: Send + Sync {
+    fn class(&self) -> &str;
+
+    fn get(&self, name: &str) -> Value {
+        let _ = name;
+        Value::Null
+    }
+
+    fn set(&self, name: &str, value: Value) -> Result<()> {
+        let _ = value;
+        Err(Error::exception(format!("cannot set {}::${name}", self.class())))
+    }
+
+    fn call<'a>(&'a self, method: &'a str, args: Vec<Value>) -> BoxFuture<'a, Result<Value>> {
+        let _ = args;
+        Box::pin(async move {
+            Err(Error::of(
+                "BadMethodCallException",
+                format!("Call to undefined method {}::{method}()", self.class()),
+            ))
+        })
+    }
+
+    fn to_array(&self) -> Option<Value> {
+        None
+    }
+
+    fn to_string(&self) -> Option<String> {
+        None
+    }
+}
+
+#[derive(Clone)]
+pub struct ObjectRef(pub Arc<dyn Object>);
+
+impl ObjectRef {
+    pub fn new(object: impl Object + 'static) -> Self {
+        Self(Arc::new(object))
+    }
+
+    pub fn class(&self) -> &str {
+        self.0.class()
+    }
+
+    pub fn get(&self, name: &str) -> Value {
+        self.0.get(name)
+    }
+
+    pub fn set(&self, name: &str, value: Value) -> Result<()> {
+        self.0.set(name, value)
+    }
+
+    pub async fn call(&self, method: &str, args: Vec<Value>) -> Result<Value> {
+        let object = self.0.clone();
+        object.call(method, args).await
+    }
+
+    pub fn to_array(&self) -> Option<Value> {
+        self.0.to_array()
+    }
+
+    pub fn to_string(&self) -> Option<String> {
+        self.0.to_string()
+    }
+
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl fmt::Debug for ObjectRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "object({})", self.class())
+    }
+}

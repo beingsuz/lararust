@@ -1,0 +1,28 @@
+mod array;
+mod convert;
+mod error;
+mod object;
+mod ops;
+mod value;
+
+pub mod builtins;
+
+pub use array::{Array, Key};
+pub use error::{Error, Result};
+pub use object::{Object, ObjectRef};
+pub use value::Value;
+
+#[macro_export]
+macro_rules! arr {
+    () => { $crate::Value::Array(::std::sync::Arc::new($crate::Array::new())) };
+    ($($k:expr => $v:expr),+ $(,)?) => {{
+        let mut a = $crate::Array::new();
+        $(a.insert($crate::Value::from($k), $crate::Value::from($v));)+
+        $crate::Value::Array(::std::sync::Arc::new(a))
+    }};
+    ($($v:expr),+ $(,)?) => {{
+        let mut a = $crate::Array::new();
+        $(a.push($crate::Value::from($v));)+
+        $crate::Value::Array(::std::sync::Arc::new(a))
+    }};
+}

@@ -1,0 +1,354 @@
+use std::sync::Arc;
+
+use crate::{Array, Error, Key, ObjectRef, Result};
+
+#[derive(Debug, Clone, Default)]
+pub enum Value {
+    #[default]
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Array(Arc<Array>),
+    Object(ObjectRef),
+}
+
+pub enum Numeric {
+    Int(i64),
+    Float(f64),
+}
+
+impl Value {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Value::Null => "null",
+            Value::Bool(_) => "bool",
+            Value::Int(_) => "int",
+            Value::Float(_) => "float",
+            Value::Str(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        }
+    }
+
+    pub fn is_null(&self) -> bool {
+        matches!(self, Value::Null)
+    }
+
+    pub fn truthy(&self) -> bool {
+        match self {
+            Value::Null => false,
+            Value::Bool(b) => *b,
+            Value::Int(i) => *i != 0,
+            Value::Float(f) => *f != 0.0,
+            Value::Str(s) => !s.is_empty() && s != "0",
+            Value::Array(a) => !a.is_empty(),
+            Value::Object(_) => true,
+        }
+    }
+
+    pub fn to_php_string(&self) -> String {
+        match self {
+            Value::Null => String::new(),
+            Value::Bool(true) => "1".into(),
+            Value::Bool(false) => String::new(),
+            Value::Int(i) => i.to_string(),
+            Value::Float(f) => float_to_string(*f, 14),
+            Value::Str(s) => s.clone(),
+            Value::Array(_) => "Array".into(),
+            Value::Object(o) => o.to_string().unwrap_or_else(|| o.class().to_owned()),
+        }
+    }
+
+    pub fn try_to_string(&self) -> Result<String> {
+        match self {
+            Value::Object(o) => o.to_string().ok_or_else(|| {
+                Error::of("Error", format!("Object of class {} could not be converted to string", o.class()))
+            }),
+            other => Ok(other.to_php_string()),
+        }
+    }
+
+    pub fn to_int(&self) -> i64 {
+        match self {
+            Value::Null => 0,
+            Value::Bool(b) => i64::from(*b),
+            Value::Int(i) => *i,
+            Value::Float(f) => float_to_int(*f),
+            Value::Str(s) => match leading_numeric(s) {
+                Some((Numeric::Int(i), _)) => i,
+                Some((Numeric::Float(f), _)) => float_to_int(f),
+                None => 0,
+            },
+            Value::Array(a) => i64::from(!a.is_empty()),
+            Value::Object(_) => 1,
+        }
+    }
+
+    pub fn to_float(&self) -> f64 {
+        match self {
+            Value::Float(f) => *f,
+            Value::Str(s) => match leading_numeric(s) {
+                Some((Numeric::Int(i), _)) => i as f64,
+                Some((Numeric::Float(f), _)) => f,
+                None => 0.0,
+            },
+            other => other.to_int() as f64,
+        }
+    }
+
+    pub fn to_array(&self) -> Arc<Array> {
+        match self {
+            Value::Array(a) => a.clone(),
+            Value::Null => Arc::new(Array::new()),
+            Value::Object(o) => match o.to_array() {
+                Some(Value::Array(a)) => a,
+                _ => Arc::new(Array::from_values([self.clone()])),
+            },
+            other => Arc::new(Array::from_values([other.clone()])),
+        }
+    }
+
+    pub fn numeric(&self) -> Option<Numeric> {
+        match self {
+            Value::Int(i) => Some(Numeric::Int(*i)),
+            Value::Float(f) => Some(Numeric::Float(*f)),
+            Value::Str(s) => numeric_string(s),
+            _ => None,
+        }
+    }
+
+    pub fn is_numeric(&self) -> bool {
+        self.numeric().is_some()
+    }
+
+    pub fn as_array(&self) -> Option<&Array> {
+        match self {
+            Value::Array(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    pub fn array_mut(&mut self) -> Result<&mut Array> {
+        if self.is_null() || matches!(self, Value::Str(s) if s.is_empty()) {
+            *self = Value::Array(Arc::new(Array::new()));
+        }
+        match self {
+            Value::Array(a) => Ok(Arc::make_mut(a)),
+            other => Err(Error::of(
+                "Error",
+                format!("Cannot use a scalar value of type {} as an array", other.type_name()),
+            )),
+        }
+    }
+
+    pub fn index(&self, key: impl Into<Value>) -> Value {
+        let key = key.into();
+        match self {
+            Value::Array(a) => a.get(&key).cloned().unwrap_or_default(),
+            Value::Str(s) => {
+                let len = s.len() as i64;
+                let i = key.to_int();
+                let i = if i < 0 { len + i } else { i };
+                if (0..len).contains(&i) {
+                    Value::Str(s.as_bytes()[i as usize..=i as usize].iter().map(|b| *b as char).collect())
+                } else {
+                    Value::Str(String::new())
+                }
+            }
+            Value::Object(o) => o.get(&key.to_php_string()),
+            _ => Value::Null,
+        }
+    }
+
+    pub fn index_mut(&mut self, key: impl Into<Value>) -> Result<&mut Value> {
+        let key = key.into();
+        Ok(self.array_mut()?.entry_mut(&key))
+    }
+
+    pub fn push_mut(&mut self) -> Result<&mut Value> {
+        Ok(self.array_mut()?.push_mut())
+    }
+
+    pub fn push(&mut self, value: impl Into<Value>) -> Result<()> {
+        self.array_mut()?.push(value.into());
+        Ok(())
+    }
+
+    pub fn isset(&self, key: impl Into<Value>) -> bool {
+        !self.index(key).is_null()
+    }
+
+    pub fn prop(&self, name: &str) -> Value {
+        match self {
+            Value::Object(o) => o.get(name),
+            Value::Array(a) => a.get_key(&Key::from_str(name)).cloned().unwrap_or_default(),
+            _ => Value::Null,
+        }
+    }
+
+    pub fn set_prop(&self, name: &str, value: impl Into<Value>) -> Result<()> {
+        match self {
+            Value::Object(o) => o.set(name, value.into()),
+            other => Err(Error::of(
+                "Error",
+                format!("Attempt to assign property \"{name}\" on {}", other.type_name()),
+            )),
+        }
+    }
+
+    pub async fn call(&self, method: &str, args: Vec<Value>) -> Result<Value> {
+        match self {
+            Value::Object(o) => o.call(method, args).await,
+            other => Err(Error::of(
+                "Error",
+                format!("Call to a member function {method}() on {}", other.type_name()),
+            )),
+        }
+    }
+
+    pub fn object(&self) -> Option<&ObjectRef> {
+        match self {
+            Value::Object(o) => Some(o),
+            _ => None,
+        }
+    }
+
+    pub fn iter(&self) -> Vec<(Value, Value)> {
+        match self {
+            Value::Array(a) => a.iter().map(|(k, v)| (k.to_value(), v.clone())).collect(),
+            Value::Object(o) => match o.to_array() {
+                Some(Value::Array(a)) => a.iter().map(|(k, v)| (k.to_value(), v.clone())).collect(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+}
+
+pub fn float_to_int(f: f64) -> i64 {
+    if !f.is_finite() {
+        return 0;
+    }
+    if f >= i64::MIN as f64 && f < i64::MAX as f64 {
+        return f as i64;
+    }
+    let two64 = 18_446_744_073_709_551_616.0_f64;
+    let mut m = f.trunc() % two64;
+    if m < 0.0 {
+        m += two64;
+    }
+    if m >= two64 / 2.0 {
+        (m - two64) as i64
+    } else {
+        m as i64
+    }
+}
+
+pub fn float_to_string(f: f64, precision: usize) -> String {
+    if f.is_nan() {
+        return "NAN".into();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "INF".into() } else { "-INF".into() };
+    }
+    if f == 0.0 {
+        return if f.is_sign_negative() { "-0".into() } else { "0".into() };
+    }
+    let sci = format!("{:.*e}", precision - 1, f);
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let negative = mantissa.starts_with('-');
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.trim_end_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let sign = if negative { "-" } else { "" };
+    if exp < -4 || exp >= precision as i32 {
+        let (head, tail) = digits.split_at(1);
+        let tail = if tail.is_empty() { "0" } else { tail };
+        let esign = if exp < 0 { '-' } else { '+' };
+        format!("{sign}{head}.{tail}E{esign}{}", exp.abs())
+    } else if exp < 0 {
+        format!("{sign}0.{}{digits}", "0".repeat((-exp - 1) as usize))
+    } else {
+        let point = exp as usize + 1;
+        if digits.len() <= point {
+            format!("{sign}{digits}{}", "0".repeat(point - digits.len()))
+        } else {
+            format!("{sign}{}.{}", &digits[..point], &digits[point..])
+        }
+    }
+}
+
+fn parse_number(s: &str) -> Option<Numeric> {
+    let is_int = s
+        .strip_prefix(['-', '+'])
+        .unwrap_or(s)
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        && !s.trim_start_matches(['-', '+']).is_empty();
+    if is_int {
+        return Some(match s.parse::<i64>() {
+            Ok(i) => Numeric::Int(i),
+            Err(_) => Numeric::Float(s.parse().ok()?),
+        });
+    }
+    let body = s.strip_prefix(['-', '+']).unwrap_or(s);
+    let valid = !body.is_empty()
+        && body.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'-' | b'+'))
+        && body.bytes().next().is_some_and(|b| b.is_ascii_digit() || b == b'.');
+    if !valid {
+        return None;
+    }
+    s.parse::<f64>().ok().map(Numeric::Float)
+}
+
+pub fn numeric_string(s: &str) -> Option<Numeric> {
+    let trimmed = s.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let trimmed = trimmed.trim_end_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    parse_number(trimmed)
+}
+
+pub fn leading_numeric(s: &str) -> Option<(Numeric, bool)> {
+    let start = s.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let bytes = start.as_bytes();
+    let mut end = 0;
+    if end < bytes.len() && matches!(bytes[end], b'-' | b'+') {
+        end += 1;
+    }
+    let digits_start = end;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    let mut int_digits = end - digits_start;
+    if end < bytes.len() && bytes[end] == b'.' {
+        let mut frac = end + 1;
+        while frac < bytes.len() && bytes[frac].is_ascii_digit() {
+            frac += 1;
+        }
+        if frac > end + 1 || int_digits > 0 {
+            int_digits += frac - end - 1;
+            end = frac;
+        }
+    }
+    if int_digits == 0 {
+        return None;
+    }
+    if end < bytes.len() && matches!(bytes[end], b'e' | b'E') {
+        let mut exp = end + 1;
+        if exp < bytes.len() && matches!(bytes[exp], b'-' | b'+') {
+            exp += 1;
+        }
+        let exp_digits = exp;
+        while exp < bytes.len() && bytes[exp].is_ascii_digit() {
+            exp += 1;
+        }
+        if exp > exp_digits {
+            end = exp;
+        }
+    }
+    let number = parse_number(&start[..end])?;
+    let whole = numeric_string(s).is_some();
+    Some((number, whole))
+}

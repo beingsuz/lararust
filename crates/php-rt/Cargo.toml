@@ -1,0 +1,11 @@
+[package]
+name = "php-rt"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "PHP value semantics for code translated by lararust"
+
+[dependencies]
+indexmap = "2"
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
