@@ -674,6 +674,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-rt"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "fancy-regex",
+ "futures",
+ "php-rt",
+ "serde_json",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

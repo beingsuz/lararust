@@ -32,4 +32,4 @@ php-rt = { path = "crates/php-rt" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [workspace]
-members = [".", "crates/php-rt", "crates/paymenter-ext"]
+members = [".", "crates/php-rt", "crates/laravel-rt", "crates/paymenter-ext"]

@@ -1,0 +1,16 @@
+[package]
+name = "laravel-rt"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Laravel Collection, Str, Arr and Carbon runtime for code translated by lararust"
+
+[dependencies]
+php-rt = { path = "../php-rt" }
+fancy-regex = "0.21.0"
+base64 = "0.23.1"
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+futures = "0.3.34"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
