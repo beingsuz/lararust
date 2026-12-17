@@ -187,10 +187,11 @@ impl Array {
     }
 
     fn bump(&mut self, key: &Key) {
-        if let Key::Int(i) = key
-            && *i >= self.next
-        {
-            self.next = i.saturating_add(1);
+        if let Key::Int(i) = key {
+            let first_int = !self.entries.keys().any(|k| matches!(k, Key::Int(_)));
+            if first_int || *i >= self.next {
+                self.next = i.saturating_add(1);
+            }
         }
     }
 
