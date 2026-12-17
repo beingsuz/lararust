@@ -1,4 +1,7 @@
 mod array;
+mod builder;
+mod consts;
+mod exception;
 mod callable;
 mod convert;
 mod error;
@@ -9,6 +12,9 @@ mod value;
 pub mod builtins;
 
 pub use array::{Array, Key};
+pub use builder::ArrayBuilder;
+pub use consts::constant;
+pub use exception::ExceptionObject;
 pub use callable::{Closure, arg, invoke};
 pub use error::{Error, Result};
 pub use object::{BoxFuture, Object, ObjectRef};
