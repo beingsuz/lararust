@@ -394,6 +394,34 @@ const COLUMN_TYPES: &[&str] = &[
 ];
 
 /// The Rust statement for one chain, plus a note when part of it needs a person.
+fn column_modifiers_first(chain: &Chain) -> Chain {
+    const CONSTRAINT: &[&str] = &[
+        "constrained",
+        "references",
+        "on",
+        "onDelete",
+        "onUpdate",
+        "cascadeOnDelete",
+        "cascadeOnUpdate",
+        "nullOnDelete",
+        "nullOnUpdate",
+        "restrictOnDelete",
+        "restrictOnUpdate",
+        "noActionOnDelete",
+        "noActionOnUpdate",
+        "deferrable",
+    ];
+    if chain.first().is_none_or(|c| c.name == "foreign") {
+        return chain.clone();
+    }
+    let (constraint, column): (Chain, Chain) = chain
+        .iter()
+        .skip(1)
+        .cloned()
+        .partition(|c| CONSTRAINT.contains(&c.name.as_str()));
+    chain[..1].iter().cloned().chain(column).chain(constraint).collect()
+}
+
 pub fn translate_chain(chain: &Chain) -> (String, Option<String>) {
     let Some(first) = chain.first() else {
         return (String::new(), None);
@@ -409,10 +437,11 @@ pub fn translate_chain(chain: &Chain) -> (String, Option<String>) {
             Some(php),
         );
     }
+    let ordered = column_modifiers_first(chain);
     let mut out = String::from("table");
     let mut note = None;
     let mut pending_reference: Option<(Vec<String>, Option<String>)> = None;
-    for call in chain {
+    for call in &ordered {
         let name = call.name.as_str();
         let args = &call.args;
         let column = args.first().and_then(Arg::as_str).map(rust_string);
@@ -545,6 +574,12 @@ pub fn translate_chain(chain: &Chain) -> (String, Option<String>) {
                 None => ".default()".to_owned(),
             },
             "useCurrent" => ".use_current()".to_owned(),
+            "nullable" if args.first() == Some(&Arg::Bool(false)) => continue,
+            "ulid" | "uuid" if args.is_empty() => format!(".{name}(\"{name}\")"),
+            "numericMorphs" => format!(".morphs({})", column.clone().unwrap_or_default()),
+            "nullableNumericMorphs" => {
+                format!(".nullable_morphs({})", column.clone().unwrap_or_default())
+            }
             "dropColumn" | "dropColumns" => {
                 let cols: Vec<String> = args.iter().flat_map(Arg::strings).collect();
                 cols.iter()
@@ -643,7 +678,7 @@ pub fn to_rust(migration: &Migration) -> (String, Vec<String>) {
             .join("\n\n")
     };
     let code = format!(
-        "use laravel::db::AnyTransaction;\n\npub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {{\n{body}\n}}\n"
+        "use laravel::db::Transaction;\n\npub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {{\n{body}\n}}\n"
     );
     (code, notes)
 }
@@ -767,14 +802,15 @@ fn apply(table: &mut TableDef, chain: &Chain) {
             false,
         ),
         "rememberToken" => push(table, "remember_token".into(), "rememberToken", true, false),
-        "morphs" | "nullableMorphs" | "uuidMorphs" | "ulidMorphs" => {
+        "morphs" | "nullableMorphs" | "uuidMorphs" | "ulidMorphs" | "numericMorphs"
+        | "nullableNumericMorphs" | "nullableUuidMorphs" | "nullableUlidMorphs" => {
             if let Some(col) = column {
-                let id_kind = if name.starts_with("uuid") {
+                let id_kind = if name.contains("uuid") || name.contains("Uuid") {
                     "uuid"
-                } else if name.starts_with("ulid") {
+                } else if name.contains("ulid") || name.contains("Ulid") {
                     "ulid"
                 } else {
-                    "bigInteger"
+                    "unsignedBigInteger"
                 };
                 let nullable = name.starts_with("nullable");
                 push(table, format!("{col}_type"), "string", nullable, false);
@@ -820,6 +856,11 @@ fn apply(table: &mut TableDef, chain: &Chain) {
                     lower_first(kind)
                 } else {
                     name.to_owned()
+                };
+                let kind = if kind == "bigInteger" && (name.starts_with("unsigned") || has("unsigned")) {
+                    "unsignedBigInteger".to_owned()
+                } else {
+                    kind
                 };
                 push(table, col, &kind, nullable, has_default);
             }
