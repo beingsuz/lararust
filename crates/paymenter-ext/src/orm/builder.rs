@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, Weak};
 
-use php_rt::{BoxFuture, Error, Object, ObjectRef, Result, Value, arg};
+use php_rt::{Array, BoxFuture, Error, Key, Object, ObjectRef, Result, Value, arg};
 
 use super::meta::ModelMeta;
 use super::model::ModelObject;
@@ -47,7 +47,20 @@ fn operator(op: &str) -> Result<&'static str> {
 
 impl Query {
     pub fn new(meta: Arc<ModelMeta>) -> Self {
-        Self { meta, clauses: Vec::new(), orders: Vec::new(), limit: None, offset: None, defaults: Vec::new() }
+        let mut clauses = Vec::new();
+        match meta.class.as_str() {
+            "App\\Models\\Gateway" => {
+                clauses.push((false, Clause::Compare { column: "type".into(), op: "=".into(), value: Value::from("gateway") }))
+            }
+            "App\\Models\\Server" => {
+                clauses.push((false, Clause::Compare { column: "type".into(), op: "=".into(), value: Value::from("server") }))
+            }
+            _ => {}
+        }
+        if meta.soft_deletes {
+            clauses.push((false, Clause::Null { column: "deleted_at".into(), negate: false }));
+        }
+        Self { meta, clauses, orders: Vec::new(), limit: None, offset: None, defaults: Vec::new() }
     }
 
     pub fn scoped(mut self, column: &str, value: Value) -> Self {
@@ -155,6 +168,13 @@ impl Query {
     }
 
     pub async fn delete(&self) -> Result<Value> {
+        if self.meta.soft_deletes {
+            let now = super::now_string().await?;
+            let mut values = Array::new();
+            values.insert_key(Key::from_str("deleted_at"), now.clone());
+            values.insert_key(Key::from_str("updated_at"), now);
+            return self.update(&Value::from(values)).await;
+        }
         let mut bindings = Vec::new();
         let sql = format!("delete from {}{}", quote(&self.meta.table), self.where_sql(&mut bindings));
         Ok(Value::Int(runtime()?.execute(sql, bindings).await?.affected as i64))

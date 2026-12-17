@@ -152,6 +152,16 @@ impl ModelObject {
             bindings.push(stored);
         }
         let rt = runtime()?;
+        if !exists {
+            for column in &self.meta.unique_ids {
+                if self.attribute(column).is_null() {
+                    let generated = super::accessors::unique_id(&self.meta.class, column).await?;
+                    self.set(column, generated.clone())?;
+                    columns.push(column.clone());
+                    bindings.push(generated);
+                }
+            }
+        }
         if exists {
             let sets: Vec<String> = columns.iter().map(|c| format!("{} = ?", quote(c))).collect();
             bindings.push(self.key_value());
@@ -171,10 +181,16 @@ impl ModelObject {
                 self.set(&self.meta.key, Value::Int(write.last_insert_id))?;
             }
         }
+        let previous = {
+            let mut state = self.state.lock().expect("model");
+            let previous = state.original.clone();
+            state.changes = dirty.clone();
+            state.exists = true;
+            previous
+        };
+        crate::paymenter::saved(&self.this(), &self.meta.class, !exists, &dirty, &previous).await?;
         let mut state = self.state.lock().expect("model");
-        state.changes = dirty;
         state.original = state.attributes.clone();
-        state.exists = true;
         Ok(Value::Bool(true))
     }
 
@@ -214,6 +230,9 @@ impl ModelObject {
 
     async fn dispatch(&self, method: &str, args: Vec<Value>) -> Result<Value> {
         let lower = method.to_ascii_lowercase();
+        if let Some(result) = super::accessors::method(self, &self.meta.class, &lower).await {
+            return result;
+        }
         match lower.as_str() {
             "fill" | "forcefill" => {
                 for (column, value) in arg(&args, 0).iter() {
@@ -228,6 +247,24 @@ impl ModelObject {
             "update" => {
                 Box::pin(self.dispatch("fill", args)).await?;
                 self.save().await
+            }
+            "delete" if self.meta.soft_deletes => {
+                let now = super::now_string().await?;
+                let mut values = Array::new();
+                values.insert_key(Key::from_str("deleted_at"), now.clone());
+                values.insert_key(Key::from_str("updated_at"), now);
+                let mut bindings: Vec<Value> = values.values().cloned().collect();
+                bindings.push(self.key_value());
+                let sql = format!(
+                    "update {} set `deleted_at` = ?, `updated_at` = ? where {} = ?",
+                    quote(&self.meta.table),
+                    quote(&self.meta.key)
+                );
+                runtime()?.execute(sql, bindings).await?;
+                let mut state = self.state.lock().expect("model");
+                state.attributes.insert_key(Key::from_str("deleted_at"), values.values().next().cloned().unwrap_or_default());
+                state.exists = false;
+                Ok(Value::Bool(true))
             }
             "delete" | "forcedelete" => {
                 let sql = format!("delete from {} where {} = ?", quote(&self.meta.table), quote(&self.meta.key));
@@ -273,6 +310,8 @@ impl ModelObject {
                 })
             }
             "getkey" => Ok(self.key_value()),
+            "getroutekey" => Ok(self.attribute(&self.meta.route_key)),
+            "getroutekeyname" => Ok(Value::from(self.meta.route_key.clone())),
             "getkeyname" => Ok(Value::from(self.meta.key.clone())),
             "gettable" => Ok(Value::from(self.meta.table.clone())),
             "getattribute" => self.fetch(&arg(&args, 0).to_php_string()).await,

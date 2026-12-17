@@ -94,6 +94,19 @@ if ($callPath === '--config') {
 $call = json_decode(file_get_contents($callPath), true);
 Carbon::setTestNow(Carbon::parse($call['now'] ?? '2026-01-01 00:00:00'));
 
+Illuminate\Support\Str::createUlidsUsing(function () {
+    $alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+    $bits = '00' . str_pad(decbin((int) Carbon::now()->getTimestampMs()), 48, '0', STR_PAD_LEFT);
+    foreach (str_split(lararust_random_bytes(10)) as $byte) {
+        $bits .= str_pad(decbin(ord($byte)), 8, '0', STR_PAD_LEFT);
+    }
+    $out = '';
+    foreach (str_split($bits, 5) as $chunk) {
+        $out .= $alphabet[bindec($chunk)];
+    }
+    return Symfony\Component\Uid\Ulid::fromString($out);
+});
+
 $sequence = Http::sequence();
 foreach ($call['http'] ?? [] as $response) {
     $sequence->push($response['body'] ?? '', $response['status'] ?? 200, $response['headers'] ?? []);
@@ -103,6 +116,21 @@ Http::preventStrayRequests();
 
 function lararust_resolve($arg)
 {
+    if (is_array($arg) && isset($arg['__request'])) {
+        $spec = $arg['__request'];
+        $content = $spec['content'] ?? (isset($spec['json']) ? json_encode($spec['json']) : null);
+        $request = Illuminate\Http\Request::create($spec['uri'] ?? '/', $spec['method'] ?? 'POST', $spec['params'] ?? [], [], [], [], $content);
+        foreach ($spec['query'] ?? [] as $key => $value) {
+            $request->query->set($key, $value);
+        }
+        foreach ($spec['headers'] ?? [] as $name => $value) {
+            $request->headers->set($name, $value);
+        }
+        if (isset($spec['json']) && !isset($spec['headers']['content-type'])) {
+            $request->headers->set('content-type', 'application/json');
+        }
+        return $request;
+    }
     if (is_array($arg) && isset($arg['__model'])) {
         return $arg['__model']::find($arg['id']);
     }

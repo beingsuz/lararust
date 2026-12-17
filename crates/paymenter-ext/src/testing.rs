@@ -152,19 +152,35 @@ impl SqliteRuntime {
             .filter(|(k, _)| matches!(k, Key::Str(s) if !used.contains(s)))
             .collect();
         let mut url = format!("{}/{}", self.base_url(), path.trim_start_matches('/'));
+        let mut query = String::new();
         if !extra.is_empty() {
-            let query = php_rt::builtins::http_build_query(&[Value::from(Array::from_pairs(extra))])?;
+            query = php_rt::builtins::http_build_query(&[Value::from(Array::from_pairs(extra))])?.to_php_string();
+        }
+        let mut numeric = Vec::new();
+        for value in positional {
+            numeric.push(self.route_key_text(&value).await?);
+        }
+        if !numeric.is_empty() {
+            query.push('&');
+            query.push_str(&numeric.join("&"));
+        }
+        let query = query.trim_matches('&');
+        if !query.is_empty() {
             url.push('?');
-            url.push_str(&query.to_php_string());
+            url.push_str(query);
         }
         Ok(Value::Str(url))
     }
 
-    async fn route_segment(&self, value: &Value) -> Result<String> {
-        let raw = match value {
-            Value::Object(_) => value.call("getKey", vec![]).await?.to_php_string(),
+    async fn route_key_text(&self, value: &Value) -> Result<String> {
+        Ok(match value {
+            Value::Object(_) => value.call("getRouteKey", vec![]).await?.to_php_string(),
             other => other.to_php_string(),
-        };
+        })
+    }
+
+    async fn route_segment(&self, value: &Value) -> Result<String> {
+        let raw = self.route_key_text(value).await?;
         Ok(php_rt::builtins::rawurlencode(&[Value::Str(raw)])?.to_php_string())
     }
 }

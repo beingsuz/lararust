@@ -18,8 +18,11 @@ pub struct ModelMeta {
     pub class: String,
     pub table: String,
     pub key: String,
+    pub route_key: String,
     pub incrementing: bool,
     pub timestamps: bool,
+    pub soft_deletes: bool,
+    pub unique_ids: Vec<String>,
     pub casts: BTreeMap<String, String>,
     pub fillable: Vec<String>,
     pub guarded: Vec<String>,
@@ -58,6 +61,17 @@ fn text(value: &serde_json::Value, key: &str) -> Option<String> {
     value.get(key).and_then(|v| v.as_str()).map(str::to_owned)
 }
 
+fn unique_ids(class: &str, traits: &[String]) -> Vec<String> {
+    let has = |name: &str| traits.iter().any(|t| t.ends_with(name));
+    if !has("HasUlids") && !has("HasUuids") {
+        return Vec::new();
+    }
+    match class {
+        "App\\Models\\BillingAgreement" => vec!["ulid".into()],
+        _ => vec!["id".into()],
+    }
+}
+
 pub fn install(models: &serde_json::Value) {
     let mut registry = MODELS.write().expect("models");
     for model in models.as_array().into_iter().flatten() {
@@ -93,8 +107,11 @@ pub fn install(models: &serde_json::Value) {
             class: class.clone(),
             table: text(model, "table").unwrap_or_default(),
             key: text(model, "key").unwrap_or_else(|| "id".into()),
+            route_key: text(model, "route_key").or_else(|| text(model, "key")).unwrap_or_else(|| "id".into()),
             incrementing: model.get("incrementing").and_then(|v| v.as_bool()).unwrap_or(true),
             timestamps: model.get("timestamps").and_then(|v| v.as_bool()).unwrap_or(true),
+            soft_deletes: strings(&model["traits"]).iter().any(|t| t == "Illuminate\\Database\\Eloquent\\SoftDeletes"),
+            unique_ids: unique_ids(&class, &strings(&model["traits"])),
             casts,
             fillable: strings(&model["fillable"]),
             guarded: strings(&model["guarded"]),

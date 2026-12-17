@@ -38,6 +38,9 @@ fn normalize<'a>(value: Value) -> php_rt::BoxFuture<'a, php_rt::Result<serde_jso
 }
 
 async fn resolve(arg: serde_json::Value) -> php_rt::Result<Value> {
+    if let Some(spec) = arg.get("__request") {
+        return host::new_object("Illuminate\\Http\\Request", vec![Value::from(spec.clone())]).await;
+    }
     if let Some(class) = arg.get("__model").and_then(|c| c.as_str()) {
         let id = Value::from(arg["id"].clone());
         return host::static_call(class, "find", vec![id]).await;

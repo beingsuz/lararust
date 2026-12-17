@@ -764,9 +764,75 @@ fn scoped_call(scope: &Scope, node: Node) -> String {
             } else {
                 format!("&{}.to_php_string()", expr(scope, class))
             };
-            format!("{host}::static_call({class}, {method:?}, {}).await?", vec_args(&values))
+            let ordered = match host_signature(&resolve_class(scope, class_text), method) {
+                Some(params) if argument_names(scope, args_node).iter().any(Option::is_some) => {
+                    reorder_named(&argument_names(scope, args_node), &values, params)
+                }
+                _ => values.clone(),
+            };
+            format!("{host}::static_call({class}, {method:?}, {}).await?", vec_args(&ordered))
         }
     }
+}
+
+type Signature = &'static [(&'static str, &'static str)];
+
+fn host_signature(class: &str, method: &str) -> Option<Signature> {
+    let class = class.trim_start_matches('\\');
+    let method = method.to_ascii_lowercase();
+    match (class, method.as_str()) {
+        ("App\\Helpers\\ExtensionHelper", "addpayment") => Some(&[
+            ("invoice", "php_rt::Value::Null"),
+            ("gateway", "php_rt::Value::Null"),
+            ("amount", "php_rt::Value::Null"),
+            ("fee", "php_rt::Value::Null"),
+            ("transactionId", "php_rt::Value::Null"),
+            ("status", "php_rt::Value::from(\"succeeded\")"),
+            ("isCreditTransaction", "php_rt::Value::Bool(false)"),
+        ]),
+        ("App\\Helpers\\ExtensionHelper", "addprocessingpayment" | "addfailedpayment") => Some(&[
+            ("invoice", "php_rt::Value::Null"),
+            ("gateway", "php_rt::Value::Null"),
+            ("amount", "php_rt::Value::Null"),
+            ("fee", "php_rt::Value::Null"),
+            ("transactionId", "php_rt::Value::Null"),
+        ]),
+        ("App\\Helpers\\ExtensionHelper", "makebillingagreement") => Some(&[
+            ("user", "php_rt::Value::Null"),
+            ("gateway", "php_rt::Value::Null"),
+            ("name", "php_rt::Value::Null"),
+            ("externalReference", "php_rt::Value::Null"),
+            ("type", "php_rt::Value::Null"),
+            ("expiry", "php_rt::Value::Null"),
+        ]),
+        ("Illuminate\\Support\\Str", "password") => Some(&[
+            ("length", "php_rt::Value::Int(32)"),
+            ("letters", "php_rt::Value::Bool(true)"),
+            ("numbers", "php_rt::Value::Bool(true)"),
+            ("symbols", "php_rt::Value::Bool(true)"),
+            ("spaces", "php_rt::Value::Bool(false)"),
+        ]),
+        _ => None,
+    }
+}
+
+fn reorder_named(names: &[Option<String>], values: &[String], params: Signature) -> Vec<String> {
+    let mut slots: Vec<Option<String>> = vec![None; params.len()];
+    for (i, (name, value)) in names.iter().zip(values).enumerate() {
+        let index = match name {
+            Some(name) => params.iter().position(|(p, _)| p == name),
+            None => Some(i),
+        };
+        if let Some(index) = index.filter(|i| *i < slots.len()) {
+            slots[index] = Some(value.clone());
+        }
+    }
+    let last = slots.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+    slots[..last]
+        .iter()
+        .zip(params)
+        .map(|(slot, (_, default))| slot.clone().unwrap_or_else(|| (*default).to_owned()))
+        .collect()
 }
 
 fn class_constant(scope: &Scope, node: Node) -> String {

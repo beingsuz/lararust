@@ -59,7 +59,7 @@ pub async fn static_call(class: &str, method: &str, args: Vec<Value>) -> Result<
     if let Some(result) = orm::static_call(class, method, args.clone()).await {
         return result;
     }
-    if let Some(result) = crate::paymenter::static_call(class, method, args.clone()).await {
+    if let Some(result) = Box::pin(crate::paymenter::static_call(class, method, args.clone())).await {
         return result;
     }
     if let Some(result) = crate::helpers::static_call(class, method, args.clone()).await {
