@@ -49,6 +49,10 @@ impl ModelObject {
         Value::Object(ObjectRef(self.me.upgrade().expect("model alive")))
     }
 
+    pub(super) fn fetch_attribute(&self, column: &str) -> Value {
+        self.attribute(column)
+    }
+
     fn attribute(&self, column: &str) -> Value {
         self.state
             .lock()
@@ -367,6 +371,9 @@ impl Object for ModelObject {
 
     fn fetch<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move {
+            if let Some(result) = super::accessors::get(self, &self.meta.class, name).await {
+                return result;
+            }
             if self.has_attribute(name) {
                 return super::cast::get(&self.meta, name, self.attribute(name)).await;
             }
