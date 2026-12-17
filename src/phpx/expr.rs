@@ -15,7 +15,7 @@ pub fn expr(scope: &Scope, node: Node) -> String {
         "parenthesized_expression" => node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into()),
         "variable_name" => {
             let name = file.text(node);
-            if name == "$this" { scope.this_value() } else { format!("{}.clone()", var(name)) }
+            if name == "$this" { scope.this_value() } else { scope.read(name) }
         }
         "integer" => integer(file.text(node)),
         "float" => float(file.text(node)),
@@ -395,7 +395,7 @@ fn update(scope: &Scope, node: Node) -> String {
 pub fn assign_to(scope: &Scope, left: Node, value: &str) -> String {
     let file = scope.file;
     match left.kind() {
-        "variable_name" => format!("{} = {value};", var(file.text(left))),
+        "variable_name" => scope.write(file.text(left), value),
         "member_access_expression" | "nullsafe_member_access_expression" => {
             let object = left.child_by_field_name("object").map(|o| expr(scope, o)).unwrap_or_else(|| NULL.into());
             let name = property_name(scope, left);
@@ -445,7 +445,7 @@ fn destructure(scope: &Scope, left: Node, value: &str) -> String {
 pub fn place(scope: &Scope, node: Node, pre: &mut Vec<String>, post: &mut Vec<String>) -> String {
     let file = scope.file;
     match node.kind() {
-        "variable_name" => format!("(&mut {})", var(file.text(node))),
+        "variable_name" => scope.place_var(file.text(node)),
         "subscript_expression" => {
             let parts: Vec<Node> = node.named_children(&mut node.walk()).collect();
             let Some(base) = parts.first() else {
@@ -607,7 +607,7 @@ fn function_call(scope: &Scope, node: Node) -> String {
                 .filter(|n| n.kind() == "string")
                 .map(|n| {
                     let name = string_literal(file, *n);
-                    format!("(Some(php_rt::Value::from({name:?})), {}.clone())", var(&name))
+                    format!("(Some(php_rt::Value::from({name:?})), {})", scope.read(&name))
                 })
                 .collect();
             return format!("php_rt::Value::array([{}])", pairs.join(", "));
@@ -813,11 +813,10 @@ fn closure(scope: &Scope, node: Node) -> String {
         captures.retain(|c| !param_names.contains(c) && scope.locals.contains(c));
     } else if let Some(uses) = node.named_children(&mut node.walk()).find(|c| c.kind() == "anonymous_function_use_clause") {
         for used in uses.named_children(&mut uses.walk()) {
-            if used.kind() == "by_ref" {
-                file.unsupported(used, "closure captures by reference");
+            if !matches!(used.kind(), "variable_name" | "by_ref") {
+                continue;
             }
-            let name = file.text(used).trim_start_matches(['&', '$']).trim_start_matches('$').to_owned();
-            captures.insert(name);
+            captures.insert(file.text(used).trim_start_matches(['&', ' ']).trim_start_matches('$').to_owned());
         }
     }
     let mut inner_scope = scope.nested_closure();
@@ -828,9 +827,21 @@ fn closure(scope: &Scope, node: Node) -> String {
     inner_locals.extend(param_names.iter().cloned());
     inner_locals.extend(captures.iter().cloned());
     inner_scope.locals = inner_locals;
+    let mut inner_refs = BTreeSet::new();
+    if let Some(body) = body {
+        super::scope::by_ref_captures(file, body, &mut inner_refs);
+    }
+    inner_refs.extend(captures.iter().filter(|c| scope.refs.contains(*c)).cloned());
+    inner_scope.refs = inner_refs;
     let outer_captures: String = captures
         .iter()
-        .map(|c| format!("let __cap_{0} = {1}.clone(); ", super::rust_ident(c), var(c)))
+        .map(|c| {
+            if scope.refs.contains(c) {
+                format!("let __cap_{0} = __ref_{0}.clone(); ", super::rust_ident(c))
+            } else {
+                format!("let __cap_{0} = {1}.clone(); ", super::rust_ident(c), var(c))
+            }
+        })
         .collect();
     let inner_captures: String = captures
         .iter()
@@ -838,7 +849,13 @@ fn closure(scope: &Scope, node: Node) -> String {
         .collect();
     let rebind: String = captures
         .iter()
-        .map(|c| format!("let mut {} = __cap_{};\n", var(c), super::rust_ident(c)))
+        .map(|c| {
+            if scope.refs.contains(c) {
+                format!("let __ref_{0} = __cap_{0};\n", super::rust_ident(c))
+            } else {
+                format!("let mut {} = __cap_{};\n", var(c), super::rust_ident(c))
+            }
+        })
         .collect();
     let mut declared = param_names.clone();
     declared.extend(captures.iter().cloned());

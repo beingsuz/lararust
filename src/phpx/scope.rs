@@ -25,6 +25,7 @@ pub struct Scope<'f, 's> {
     pub try_boundaries: Vec<usize>,
     pub in_closure: bool,
     pub locals: BTreeSet<String>,
+    pub refs: BTreeSet<String>,
     pub tmp: Rc<Cell<usize>>,
 }
 
@@ -42,7 +43,48 @@ impl<'f, 's> Scope<'f, 's> {
             try_boundaries: Vec::new(),
             in_closure: false,
             locals: BTreeSet::new(),
+            refs: BTreeSet::new(),
             tmp: Rc::new(Cell::new(0)),
+        }
+    }
+
+    fn is_ref(&self, name: &str) -> bool {
+        self.refs.contains(name.trim_start_matches('$'))
+    }
+
+    fn cell(name: &str) -> String {
+        format!("__ref_{}", super::rust_ident(name.trim_start_matches('$')))
+    }
+
+    pub fn read(&self, name: &str) -> String {
+        if self.is_ref(name) {
+            format!("{{ let __read = {}.lock().expect(\"ref\").clone(); __read }}", Self::cell(name))
+        } else {
+            format!("{}.clone()", super::var(name))
+        }
+    }
+
+    pub fn write(&self, name: &str, value: &str) -> String {
+        if self.is_ref(name) {
+            format!("{{ let __written = {value}; *{}.lock().expect(\"ref\") = __written; }}", Self::cell(name))
+        } else {
+            format!("{} = {value};", super::var(name))
+        }
+    }
+
+    pub fn place_var(&self, name: &str) -> String {
+        if self.is_ref(name) {
+            format!("(&mut *{}.lock().expect(\"ref\"))", Self::cell(name))
+        } else {
+            format!("(&mut {})", super::var(name))
+        }
+    }
+
+    pub fn declare(&self, name: &str, value: &str) -> String {
+        if self.is_ref(name) {
+            format!("let {} = std::sync::Arc::new(std::sync::Mutex::new({value}));", Self::cell(name))
+        } else {
+            format!("let mut {} = {value};", super::var(name))
         }
     }
 
@@ -136,5 +178,19 @@ pub fn free_variables(file: &File, node: Node, out: &mut BTreeSet<String>) {
         } else {
             free_variables(file, child, out);
         }
+    }
+}
+
+pub fn by_ref_captures(file: &File, node: Node, out: &mut BTreeSet<String>) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if child.kind() == "anonymous_function_use_clause" {
+            let mut inner = child.walk();
+            for part in child.named_children(&mut inner).filter(|p| p.kind() == "by_ref") {
+                let name = file.text(part).trim_start_matches(['&', ' ']).trim_start_matches('$').to_owned();
+                out.insert(name);
+            }
+        }
+        by_ref_captures(file, child, out);
     }
 }

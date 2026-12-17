@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use tree_sitter::Node;
 
 use super::scope::{Scope, locals};
-use super::{File, method_fn, rust_ident, stmt, var};
+use super::{File, method_fn, rust_ident, stmt};
 
 #[derive(Debug, Clone, Default)]
 pub struct ClassOut {
@@ -185,6 +185,7 @@ fn method_code(scope: &Scope, method: Node) -> (String, String) {
     method_scope.locals = param_names(file, params);
     if let Some(body) = body {
         locals(file, body, &mut method_scope.locals);
+        super::scope::by_ref_captures(file, body, &mut method_scope.refs);
     }
     out.push_str(&prologue_with(&method_scope, params, body, "            ", &BTreeSet::new()));
     if let Some(body) = body {
@@ -234,13 +235,13 @@ pub fn prologue_with(
                     None => format!("php_rt::arg(&args, {i})"),
                 },
             };
-            let _ = writeln!(out, "{indent}let mut {} = {value};", var(&pname));
+            let _ = writeln!(out, "{indent}{}", scope.declare(&pname, &value));
             if param.kind() == "property_promotion_parameter" {
                 let _ = writeln!(
                     out,
-                    "{indent}{}.set_prop({pname:?}, {}.clone())?;",
+                    "{indent}{}.set_prop({pname:?}, {})?;",
                     scope.this_value(),
-                    var(&pname)
+                    scope.read(&pname)
                 );
             }
             declared.insert(pname);
@@ -251,7 +252,7 @@ pub fn prologue_with(
         locals(file, body, &mut names);
     }
     for name in names.difference(&declared) {
-        let _ = writeln!(out, "{indent}let mut {} = php_rt::Value::Null;", var(name));
+        let _ = writeln!(out, "{indent}{}", scope.declare(name, "php_rt::Value::Null"));
     }
     out
 }

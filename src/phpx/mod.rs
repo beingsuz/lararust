@@ -83,9 +83,12 @@ impl<'s> File<'s> {
         }
         let mut scope = scope;
         scope.locals = locals.clone();
+        for statement in statements {
+            scope::by_ref_captures(self, *statement, &mut scope.refs);
+        }
         let mut body = String::new();
         for name in &locals {
-            body.push_str(&format!("        let mut {} = php_rt::Value::Null;\n", var(name)));
+            body.push_str(&format!("        {}\n", scope.declare(name, "php_rt::Value::Null")));
         }
         for statement in statements {
             body.push_str(&stmt::statement(&scope, *statement, "        "));

@@ -4,7 +4,6 @@ use tree_sitter::Node;
 
 use super::expr::{assign_to, expr};
 use super::scope::Scope;
-use super::var;
 
 pub fn block_inner(scope: &Scope, node: Node, indent: &str) -> String {
     let mut out = String::new();
@@ -286,7 +285,7 @@ fn try_statement(scope: &Scope, node: Node, indent: &str) -> String {
                 };
                 let bind = clause
                     .child_by_field_name("name")
-                    .map(|n| format!("{}{} = php_rt::Value::from_error(&{error});\n", deeper(&inner), var(file.text(n))))
+                    .map(|n| format!("{}{}\n", deeper(&inner), scope.write(file.text(n), &format!("php_rt::Value::from_error(&{error})"))))
                     .unwrap_or_default();
                 let body = clause
                     .child_by_field_name("body")
@@ -326,7 +325,7 @@ fn unset(scope: &Scope, node: Node, indent: &str) -> String {
     for target in node.named_children(&mut node.walk()) {
         match target.kind() {
             "variable_name" => {
-                let _ = writeln!(out, "{indent}{} = php_rt::Value::Null;", var(file.text(target)));
+                let _ = writeln!(out, "{indent}{}", scope.write(file.text(target), "php_rt::Value::Null"));
             }
             "subscript_expression" => {
                 let parts: Vec<Node> = target.named_children(&mut target.walk()).collect();
