@@ -8,6 +8,11 @@ use crate::probe::{Model, Probe};
 
 /// The Rust type of a column, without the `Option` a nullable column adds.
 pub fn column_type(column: &ColumnDef, cast: Option<&str>) -> String {
+    let unsigned_key = matches!(
+        column.kind.as_str(),
+        "id" | "foreignId" | "bigIncrements" | "increments" | "unsignedBigInteger"
+    );
+    let cast = cast.filter(|c| !(unsigned_key && matches!(*c, "int" | "integer")));
     if let Some(cast) = cast {
         let cast = cast.split(':').next().unwrap_or(cast);
         match cast {
@@ -25,8 +30,10 @@ pub fn column_type(column: &ColumnDef, cast: Option<&str>) -> String {
         }
     }
     match column.kind.as_str() {
-        "id" | "bigInteger" | "integer" | "mediumInteger" | "smallInteger" | "tinyInteger"
-        | "foreignId" => "i64",
+        "id" | "foreignId" | "bigIncrements" | "increments" | "unsignedBigInteger" => "u64",
+        "bigInteger" | "integer" | "mediumInteger" | "smallInteger" | "tinyInteger"
+        | "unsignedInteger" | "unsignedMediumInteger" | "unsignedSmallInteger"
+        | "unsignedTinyInteger" => "i64",
         "float" | "double" => "f64",
         "decimal" => "laravel::numeric::Decimal",
         "boolean" => "bool",
@@ -129,23 +136,34 @@ pub fn generate(model: &Model, probe: &Probe, tables: &BTreeMap<String, TableDef
     }
     for relation in &model.relations {
         let related = class_basename(&relation.related).to_owned();
-        if probe.model(&relation.related).is_none() {
+        if probe
+            .model(&relation.related)
+            .is_none_or(|m| !tables.contains_key(&m.table))
+        {
             notes.push(format!(
                 "{name}::{}: related model {related} isn't in app/Models",
                 relation.name
             ));
             continue;
         }
-        let field = ident(&snake(&relation.name));
+        let mut field = ident(&snake(&relation.name));
+        let table = tables.get(&model.table);
+        if table.is_some_and(|t| t.column(&field).is_some()) {
+            field = ident(&format!("{field}_{}", snake(&related)));
+        }
         let (attr, wrapper, args) = match relation.kind.as_str() {
             "BelongsTo" => {
                 let fk = relation.foreign_key.clone().unwrap_or_default();
-                let nullable = tables
-                    .get(&model.table)
-                    .and_then(|t| t.column(&fk))
-                    .is_some_and(|c| c.nullable);
+                let Some(column) = table.and_then(|t| t.column(&fk)) else {
+                    notes.push(format!(
+                        "{name}::{}: foreign key `{fk}` isn't a column of `{}`; port by hand",
+                        relation.name, model.table
+                    ));
+                    continue;
+                };
+                let nullable = column.nullable;
                 let mut args = Vec::new();
-                if fk != format!("{}_id", snake(&relation.name)) {
+                if fk != format!("{field}_id") {
                     args.push(format!("foreign_key = {}", rust_string(&fk)));
                 }
                 if relation.owner_key.as_deref().is_some_and(|k| k != "id") {
@@ -261,11 +279,27 @@ pub fn generate(model: &Model, probe: &Probe, tables: &BTreeMap<String, TableDef
     for u in uses.iter().filter(|u| !u.starts_with("laravel::model::")) {
         model_uses.push(format!("use {u};"));
     }
-    let header = if attrs.is_empty() {
+    if model.authenticatable
+        && tables
+            .get(&model.table)
+            .is_some_and(|t| t.column("remember_token").is_none())
+    {
+        lines.insert(
+            lines.iter().position(String::is_empty).unwrap_or(lines.len()),
+            "    #[serde(skip)]\n    pub remember_token: Option<laravel::auth::RememberToken>,".to_owned(),
+        );
+        notes.push(format!(
+            "{name}: Authenticatable needs `remember_token`; added by the lararust compat migration"
+        ));
+    }
+    let mut header = if attrs.is_empty() {
         "#[model]".to_owned()
     } else {
         format!("#[model({})]", attrs.join(", "))
     };
+    if model.authenticatable {
+        header.push_str("\n#[derive(laravel::auth::Authenticatable)]");
+    }
     let code = format!(
         "{}\n\n{header}\npub struct {name} {{\n{}\n}}\n",
         model_uses.join("\n"),

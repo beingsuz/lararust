@@ -46,29 +46,52 @@ pub fn scaffold(php_app: &Path, rust_app: &Path, skeleton: &Path, probe: &Probe)
 
     let mut model_mods = Vec::new();
     for model in &probe.models {
-        if model.authenticatable && model.short == "User" {
-            report.notes.push("User: kept the skeleton's User model; port extra columns and relationships by hand".into());
+        if !tables.contains_key(&model.table) {
+            report.notes.push(format!(
+                "{}: no migration creates table `{}`; skipped",
+                model.short, model.table
+            ));
             continue;
+        }
+        if model.authenticatable
+            && tables[&model.table].column("remember_token").is_none()
+        {
+            write(
+                rust_app,
+                "database/migrations/9999_12_31_235959_lararust_remember_token.rs",
+                &format!(
+                    "use laravel::db::Transaction;\n\npub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {{\n    tx.schema()\n        .alter({}, |table| {{\n            table.remember_token();\n        }})\n        .await\n}}\n",
+                    crate::naming::rust_string(&model.table)
+                ),
+                &mut report,
+            )?;
         }
         let generated = models_gen::generate(model, probe, &tables);
         write(rust_app, &generated.file, &generated.code, &mut report)?;
         report.notes.extend(generated.notes);
         model_mods.push(models_gen::module_name(model));
     }
-    let mut mods = String::from("mod user;\n");
+    let mut mods = String::new();
     for m in &model_mods {
         let _ = writeln!(mods, "mod {m};");
     }
-    let _ = writeln!(mods, "\npub use user::{{User, UserFactory}};");
-    for (m, model) in model_mods.iter().zip(
-        probe
-            .models
-            .iter()
-            .filter(|m| !(m.authenticatable && m.short == "User")),
-    ) {
+    mods.push('\n');
+    for (m, model) in model_mods
+        .iter()
+        .zip(probe.models.iter().filter(|m| tables.contains_key(&m.table)))
+    {
         let _ = writeln!(mods, "pub use {m}::{};", model.short);
     }
     write(rust_app, "src/models/mod.rs", &mods, &mut report)?;
+    if !model_mods.iter().any(|m| m == "user") {
+        let _ = std::fs::remove_file(rust_app.join("src/models/user.rs"));
+    }
+    write(
+        rust_app,
+        "database/seeders/mod.rs",
+        "use laravel::db::seeder;\n\n#[seeder(default, without_events)]\npub async fn database() -> laravel::Result<()> {\n    Ok(())\n}\n",
+        &mut report,
+    )?;
 
     let inputs = inputs(probe, &tables, &mut report.notes);
     write(rust_app, "src/http/inputs.rs", &inputs, &mut report)?;
@@ -219,12 +242,14 @@ fn patch_project(php_app: &Path, rust_app: &Path) -> Result<()> {
     text = regex::Regex::new(r#"(?m)^name = ".*"$"#)?
         .replacen(&text, 1, format!("name = \"{name}\""))
         .into_owned();
-    if !text.contains("database-sqlite") {
-        text = text.replacen(
-            "\"database-postgres\"",
-            "\"database-postgres\", \"database-sqlite\"",
-            1,
-        );
+    for feature in ["database-sqlite", "database-mysql"] {
+        if !text.contains(feature) {
+            text = text.replacen(
+                "\"database-postgres\"",
+                &format!("\"database-postgres\", \"{feature}\""),
+                1,
+            );
+        }
     }
     std::fs::write(&cargo, text)?;
 
@@ -437,8 +462,20 @@ fn inputs(probe: &Probe, tables: &BTreeMap<String, TableDef>, notes: &mut Vec<St
     let mut code = String::from("#![allow(dead_code)]\n");
     let mut uses = std::collections::BTreeSet::new();
     let mut structs = String::new();
+    let mut taken = std::collections::BTreeSet::new();
     for request in &probe.form_requests {
-        let name = request.short.trim_end_matches("Request").to_owned();
+        let mut name = request.short.trim_end_matches("Request").to_owned();
+        if taken.contains(&name) {
+            let prefix = request
+                .class
+                .split('\\')
+                .rev()
+                .skip(1)
+                .find(|s| !matches!(*s, "Requests" | "Http"))
+                .unwrap_or("Other");
+            name = format!("{prefix}{name}");
+        }
+        taken.insert(name.clone());
         let model = guess_model(&name, probe);
         let types = model
             .map(|m| models_gen::field_types(m, tables))
@@ -518,6 +555,9 @@ fn inputs(probe: &Probe, tables: &BTreeMap<String, TableDef>, notes: &mut Vec<St
             "\nuse crate::models::{{{}}};",
             uses.into_iter().collect::<Vec<_>>().join(", ")
         );
+    }
+    if structs.contains("Timestamp>") || structs.contains(": Timestamp") {
+        code.push_str("\nuse laravel::time::Timestamp;\n");
     }
     code.push_str(&structs);
     code
