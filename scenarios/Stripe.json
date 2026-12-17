@@ -1,0 +1,1487 @@
+{
+  "config": {
+    "stripe_secret_key": "sk_test_x",
+    "stripe_publishable_key": "pk_test_x",
+    "stripe_create_customers": false,
+    "stripe_webhook_secret": "whsec_test"
+  },
+  "fixtures": [
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (1, 'Ada', 'Lovelace', 'ada@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (2, 'Grace', 'Hopper', 'grace@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO categories (id, slug, name, full_slug, sort, created_at, updated_at) VALUES (1, 'hosting', 'Hosting', 'hosting', 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO products (id, category_id, name, slug, sort, allow_quantity, created_at, updated_at, hidden) VALUES (1, 1, 'Small Plan', 'small-plan', 0, 'disabled', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0)",
+    "INSERT INTO plans (id, name, priceable_type, priceable_id, type, billing_period, billing_unit, sort) VALUES (1, 'Monthly', 'App\\Models\\Product', 1, 'recurring', 1, 'month', 0)",
+    "INSERT INTO orders (id, user_id, currency_code, created_at, updated_at) VALUES (1, 1, 'USD', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (1, 'active', 1, 1, 1, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (2, 'active', 1, 1, 2, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO extensions (id, name, extension, type, enabled, created_at, updated_at) VALUES (1, 'Mollie', 'Mollie', 'gateway', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO extensions (id, name, extension, type, enabled, created_at, updated_at) VALUES (2, 'PayPal', 'PayPal', 'gateway', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO extensions (id, name, extension, type, enabled, created_at, updated_at) VALUES (3, 'Stripe', 'Stripe', 'gateway', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO extensions (id, name, extension, type, enabled, created_at, updated_at) VALUES (4, 'Other', 'Other', 'gateway', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO settings (id, key, value, type, settingable_type, settingable_id, created_at, updated_at) VALUES (801, 'stripe_webhook_secret', 'whsec_existing', 'string', 'App\\Models\\Gateway', 4, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO settings (id, key, value, type, settingable_type, settingable_id, created_at, updated_at) VALUES (802, 'stripe_secret_key', 'sk_test_x', 'string', 'App\\Models\\Gateway', 3, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (1, 'Stripe ID', 'stripe_id', 'cus_1', 'App\\Models\\User', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (2, 'Company', 'company_name', 'Analytical Engines', 'App\\Models\\User', 2, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (3, 'Address', 'address', '1 Main St', 'App\\Models\\User', 2, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (4, 'City', 'city', 'London', 'App\\Models\\User', 2, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (5, 'Phone', 'phone', '+441234', 'App\\Models\\User', 2, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "UPDATE services SET subscription_id = 'sub_1' WHERE id = 1",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (6, 'Has Stripe Subscription', 'has_stripe_subscription', '1', 'App\\Models\\Service', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO invoices (id, status, due_at, currency_code, user_id, created_at, updated_at, number) VALUES (1, 'pending', '2026-12-31', 'USD', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'INV-1')",
+    "INSERT INTO invoice_items (id, invoice_id, price, quantity, description, created_at, updated_at) VALUES (1, 1, 100, 1, 'Hosting', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO invoices (id, status, due_at, currency_code, user_id, created_at, updated_at, number) VALUES (2, 'pending', '2026-12-31', 'USD', 2, '2026-01-01 00:00:00', '2026-01-01 00:00:00', NULL)",
+    "INSERT INTO invoice_items (id, invoice_id, price, quantity, description, created_at, updated_at) VALUES (2, 2, 50, 1, 'Domain', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO invoice_transactions (id, invoice_id, gateway_id, amount, fee, transaction_id, created_at, updated_at, status) VALUES (1, 2, 3, 20, NULL, 'pi_part', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'succeeded')",
+    "INSERT INTO invoices (id, status, due_at, currency_code, user_id, created_at, updated_at, number) VALUES (3, 'paid', '2026-12-31', 'USD', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'INV-3')",
+    "INSERT INTO invoice_items (id, invoice_id, price, quantity, description, created_at, updated_at) VALUES (3, 3, 30, 1, 'Addon', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO invoice_transactions (id, invoice_id, gateway_id, amount, fee, transaction_id, created_at, updated_at, status) VALUES (2, 3, 3, 30, 1, 'pi_paid', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'succeeded')",
+    "INSERT INTO invoice_transactions (id, invoice_id, gateway_id, amount, fee, transaction_id, created_at, updated_at, status) VALUES (3, 3, 3, 5, NULL, NULL, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'succeeded')",
+    "INSERT INTO invoices (id, status, due_at, currency_code, user_id, created_at, updated_at, number) VALUES (4, 'pending', '2026-12-31', 'USD', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'INV-4')",
+    "INSERT INTO invoice_items (id, invoice_id, price, quantity, description, reference_type, reference_id, created_at, updated_at) VALUES (4, 4, 25, 1, 'Small Plan (with setup fee)', 'App\\Models\\Service', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO invoice_items (id, invoice_id, price, quantity, description, reference_type, reference_id, created_at, updated_at) VALUES (5, 4, 10, 1, 'Small Plan', 'App\\Models\\Service', 2, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO invoices (id, status, due_at, currency_code, user_id, created_at, updated_at, number) VALUES (5, 'pending', '2026-12-31', 'USD', 2, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'INV-5')",
+    "INSERT INTO invoice_items (id, invoice_id, price, quantity, description, reference_type, reference_id, created_at, updated_at) VALUES (6, 5, 10, 1, 'Small Plan', 'App\\Models\\Service', 2, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO billing_agreements (id, ulid, user_id, gateway_id, name, type, expiry, external_reference, created_at, updated_at) VALUES (1, '01hzzzzzzzzzzzzzzzzzzzzzz1', 1, 3, 'Visa **** 4242', 'visa', '2030-12-31', 'pm_123', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO billing_agreements (id, ulid, user_id, gateway_id, name, type, expiry, external_reference, created_at, updated_at) VALUES (2, '01hzzzzzzzzzzzzzzzzzzzzzz2', 2, 3, 'Mastercard **** 1111', 'mastercard', '2030-01-31', 'pm_999', '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+  ],
+  "calls": [
+    {
+      "label": "getConfig",
+      "method": "getConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "supportsRefunds",
+      "method": "supportsRefunds",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "supportsBillingAgreements",
+      "method": "supportsBillingAgreements",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "pay existing customer",
+      "method": "pay",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_1\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pi_1\", \"client_secret\": \"sec\"}"
+        }
+      ]
+    },
+    {
+      "label": "pay new customer",
+      "method": "pay",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 2
+        },
+        29.99
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_2\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pi_2\"}"
+        }
+      ]
+    },
+    {
+      "label": "pay detailed customer",
+      "method": "pay",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 2
+        },
+        50
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_3\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pi_3\"}"
+        }
+      ],
+      "config": {
+        "stripe_secret_key": "sk_test_x",
+        "stripe_publishable_key": "pk_test_x",
+        "stripe_create_customers": true,
+        "stripe_webhook_secret": "whsec_test"
+      }
+    },
+    {
+      "label": "pay deleted customer recreated",
+      "method": "pay",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_1\", \"deleted\": true}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_9\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pi_4\"}"
+        }
+      ]
+    },
+    {
+      "label": "pay customer lookup fails",
+      "method": "pay",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"error\": {\"type\": \"invalid_request_error\", \"message\": \"Bad\"}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_8\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pi_5\"}"
+        }
+      ]
+    },
+    {
+      "label": "pay customer creation fails",
+      "method": "pay",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 2
+        },
+        50
+      ],
+      "http": [
+        {
+          "status": 500,
+          "body": "{\"error\": {\"type\": \"invalid_request_error\", \"message\": \"Bad\"}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pi_6\"}"
+        }
+      ]
+    },
+    {
+      "label": "pay intent fails",
+      "method": "pay",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_1\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 402,
+          "body": "{\"error\": {\"type\": \"card_error\", \"message\": \"declined\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createBillingAgreement existing customer",
+      "method": "createBillingAgreement",
+      "args": [
+        {
+          "__model": "App\\Models\\User",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_1\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_1\", \"client_secret\": \"s\"}"
+        }
+      ]
+    },
+    {
+      "label": "createBillingAgreement new customer",
+      "method": "createBillingAgreement",
+      "args": [
+        {
+          "__model": "App\\Models\\User",
+          "id": 2
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_n\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_2\"}"
+        }
+      ]
+    },
+    {
+      "label": "createBillingAgreement setup error",
+      "method": "createBillingAgreement",
+      "args": [
+        {
+          "__model": "App\\Models\\User",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_1\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 500,
+          "body": "{\"error\": {\"type\": \"invalid_request_error\", \"message\": \"Bad\"}}"
+        }
+      ]
+    },
+    {
+      "label": "cancelBillingAgreement",
+      "method": "cancelBillingAgreement",
+      "args": [
+        {
+          "__model": "App\\Models\\BillingAgreement",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"pm_123\"}"
+        }
+      ]
+    },
+    {
+      "label": "cancelBillingAgreement error ignored",
+      "method": "cancelBillingAgreement",
+      "args": [
+        {
+          "__model": "App\\Models\\BillingAgreement",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"error\": {\"type\": \"invalid_request_error\", \"message\": \"Bad\"}}"
+        }
+      ]
+    },
+    {
+      "label": "charge",
+      "method": "charge",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100,
+        {
+          "__model": "App\\Models\\BillingAgreement",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_1\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pi_c1\", \"status\": \"succeeded\"}"
+        }
+      ]
+    },
+    {
+      "label": "charge without stripe customer",
+      "method": "charge",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 2
+        },
+        50,
+        {
+          "__model": "App\\Models\\BillingAgreement",
+          "id": 2
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "charge customer lookup fails",
+      "method": "charge",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100,
+        {
+          "__model": "App\\Models\\BillingAgreement",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"error\": {\"type\": \"invalid_request_error\", \"message\": \"Bad\"}}"
+        }
+      ]
+    },
+    {
+      "label": "charge currency error",
+      "method": "charge",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100,
+        {
+          "__model": "App\\Models\\BillingAgreement",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_1\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 400,
+          "body": "{\"error\": {\"type\": \"invalid_request_error\", \"message\": \"The currency provided (usd) is invalid\"}}"
+        }
+      ]
+    },
+    {
+      "label": "charge other 400",
+      "method": "charge",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100,
+        {
+          "__model": "App\\Models\\BillingAgreement",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_1\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 400,
+          "body": "{\"error\": {\"type\": \"card_error\", \"message\": \"Declined\"}}"
+        }
+      ]
+    },
+    {
+      "label": "charge server error",
+      "method": "charge",
+      "args": [
+        {
+          "__model": "App\\Models\\Invoice",
+          "id": 1
+        },
+        100,
+        {
+          "__model": "App\\Models\\BillingAgreement",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_1\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 500,
+          "body": "{\"error\": {\"type\": \"invalid_request_error\", \"message\": \"Bad\"}}"
+        }
+      ]
+    },
+    {
+      "label": "refund",
+      "method": "refund",
+      "args": [
+        {
+          "__model": "App\\Models\\InvoiceTransaction",
+          "id": 2
+        },
+        12.345
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"re_1\"}"
+        }
+      ]
+    },
+    {
+      "label": "refund error",
+      "method": "refund",
+      "args": [
+        {
+          "__model": "App\\Models\\InvoiceTransaction",
+          "id": 2
+        },
+        5
+      ],
+      "http": [
+        {
+          "status": 400,
+          "body": "{\"error\": {\"type\": \"invalid_request_error\", \"message\": \"Charge already refunded\"}}"
+        }
+      ]
+    },
+    {
+      "label": "refund without payment intent",
+      "method": "refund",
+      "args": [
+        {
+          "__model": "App\\Models\\InvoiceTransaction",
+          "id": 3
+        },
+        5
+      ],
+      "http": []
+    },
+    {
+      "label": "updated with existing secret",
+      "method": "updated",
+      "args": [
+        {
+          "__model": "App\\Models\\Gateway",
+          "id": 4
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "updated creates webhook",
+      "method": "updated",
+      "args": [
+        {
+          "__model": "App\\Models\\Gateway",
+          "id": 3
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": \"we_old\", \"url\": \"http://localhost/extensions/stripe/webhook\"}, {\"id\": \"we_other\", \"url\": \"https://elsewhere\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"we_old\", \"deleted\": true}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"we_new\", \"secret\": \"whsec_new\"}"
+        }
+      ]
+    },
+    {
+      "label": "updated without old webhook",
+      "method": "updated",
+      "args": [
+        {
+          "__model": "App\\Models\\Gateway",
+          "id": 3
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"we_new\", \"secret\": \"whsec_new2\"}"
+        }
+      ]
+    },
+    {
+      "label": "updated api error",
+      "method": "updated",
+      "args": [
+        {
+          "__model": "App\\Models\\Gateway",
+          "id": 3
+        }
+      ],
+      "http": [
+        {
+          "status": 401,
+          "body": "{\"error\": {\"type\": \"invalid_request_error\", \"message\": \"Bad\"}}"
+        }
+      ]
+    },
+    {
+      "label": "enabled",
+      "method": "enabled",
+      "args": [
+        {
+          "__model": "App\\Models\\Gateway",
+          "id": 3
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"we_new\", \"secret\": \"whsec_new3\"}"
+        }
+      ]
+    },
+    {
+      "label": "updateSubscription clean",
+      "method": "updateSubscription",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"sub_1\", \"schedule\": null, \"current_period_end\": 1770000000}"
+        }
+      ]
+    },
+    {
+      "label": "updateSubscription price without schedule",
+      "method": "updateSubscription",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1,
+          "set": {
+            "price": 12
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"sub_1\", \"schedule\": null}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"sub_1\", \"items\": {\"data\": [{\"id\": \"si_1\", \"price\": {\"product\": \"prod_1\"}}]}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"si_1\"}"
+        }
+      ]
+    },
+    {
+      "label": "updateSubscription price with schedule",
+      "method": "updateSubscription",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1,
+          "set": {
+            "price": 12
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"sub_1\", \"schedule\": \"sub_sched_1\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"phases\": [{\"items\": [{\"id\": \"x\", \"price\": \"price_1\", \"plan\": \"plan_1\"}], \"start_date\": 1, \"end_date\": 2}, {\"items\": [{\"id\": \"y\", \"price\": \"price_2\", \"plan\": \"plan_2\"}], \"start_date\": 2, \"end_date\": 3}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"prod_new\"}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "updateSubscription price with schedule existing product",
+      "method": "updateSubscription",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1,
+          "set": {
+            "price": 12
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"sub_1\", \"schedule\": \"sub_sched_1\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"phases\": [{\"items\": [{\"id\": \"x\", \"price\": \"price_1\", \"plan\": \"plan_1\"}], \"start_date\": 1, \"end_date\": 2}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": \"prod_exist\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "updateSubscription expires without schedule",
+      "method": "updateSubscription",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1,
+          "set": {
+            "expires_at": "2027-03-01 00:00:00"
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"sub_1\", \"schedule\": null, \"current_period_end\": 1770000000}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "updateSubscription expires with schedule",
+      "method": "updateSubscription",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1,
+          "set": {
+            "expires_at": "2027-03-01 00:00:00"
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"sub_1\", \"schedule\": \"sub_sched_1\", \"current_period_end\": 1770000000}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"sub_1\", \"items\": {\"data\": [{\"id\": \"si_1\", \"price\": {\"product\": \"prod_1\"}}]}}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "updateSubscription expires earlier ignored",
+      "method": "updateSubscription",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1,
+          "set": {
+            "expires_at": "2026-01-01 00:00:00"
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"sub_1\", \"schedule\": null, \"current_period_end\": 1770000000}"
+        }
+      ]
+    },
+    {
+      "label": "cancelSubscription",
+      "method": "cancelSubscription",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"sub_1\", \"status\": \"canceled\"}"
+        }
+      ]
+    },
+    {
+      "label": "cancelSubscription nothing to cancel",
+      "method": "cancelSubscription",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "cancelSubscription error",
+      "method": "cancelSubscription",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"error\": {\"type\": \"invalid_request_error\", \"message\": \"Bad\"}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook invalid signature",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"payment_intent.succeeded\",\"data\":{\"object\":{\"id\":\"pi_new\",\"amount\":10000,\"metadata\":{\"invoice_id\":1}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=0000000000000000000000000000000000000000000000000000000000000000",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook without secret",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"payment_intent.succeeded\",\"data\":{\"object\":{\"id\":\"pi_new\",\"amount\":10000,\"metadata\":{\"invoice_id\":1}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=f9f5f0d8b1f2741ba3e51b3b3ec069959998fa8bc6da426f74df0b5c7ce3595e",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [],
+      "config": {
+        "stripe_secret_key": "sk_test_x",
+        "stripe_publishable_key": "pk_test_x",
+        "stripe_create_customers": false,
+        "stripe_webhook_secret": null
+      }
+    },
+    {
+      "label": "webhook processing",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"payment_intent.processing\",\"data\":{\"object\":{\"id\":\"pi_new\",\"amount\":10000,\"metadata\":{\"invoice_id\":1}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=e1d9ba35b96d0edd6836a68a66c6ea6c1c437691224be42b2345491a8795703a",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook succeeded full",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"payment_intent.succeeded\",\"data\":{\"object\":{\"id\":\"pi_new\",\"amount\":10000,\"metadata\":{\"invoice_id\":1}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=f9f5f0d8b1f2741ba3e51b3b3ec069959998fa8bc6da426f74df0b5c7ce3595e",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook succeeded partial",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"payment_intent.succeeded\",\"data\":{\"object\":{\"id\":\"pi_p1\",\"amount\":1500,\"metadata\":{\"invoice_id\":2}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=4a0a1092790c0564e9ce8ba7d06f7f641eb630fe670c0f19770f5371afc03449",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook succeeded without invoice metadata",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"payment_intent.succeeded\",\"data\":{\"object\":{\"id\":\"pi_new\",\"amount\":10000,\"metadata\":{}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=f88b7861e7e81b82650cea1601df2a7992b1ce917d6aeb571acc37427a332ed7",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook succeeded existing transaction",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"payment_intent.succeeded\",\"data\":{\"object\":{\"id\":\"pi_paid\",\"amount\":3000,\"metadata\":{\"invoice_id\":3}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=02e2071b3656643e165d106b00837b04ec5f9c49bda63b1c6c9eec9ba5a2fabe",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook succeeded unknown invoice",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"payment_intent.succeeded\",\"data\":{\"object\":{\"id\":\"pi_new\",\"amount\":10000,\"metadata\":{\"invoice_id\":999}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=7106c53a4b391d59308e62108aeb8f0432452ac78ae084dff9313bd53d8a9040",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook failed",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"payment_intent.payment_failed\",\"data\":{\"object\":{\"id\":\"pi_new\",\"amount\":10000,\"metadata\":{\"invoice_id\":1}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=6a1c664a3d49821f971c9a8a8a3539a39e1bdd83e6aaf3d98600d8dac4ab93ff",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook charge updated with fee",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"charge.updated\",\"data\":{\"object\":{\"payment_intent\":\"pi_paid\",\"balance_transaction\":\"txn_1\"}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=dd3779e2b231dd3400cdc06b8899e9ae1ffaa4ca0296a6688621f283a131d284",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"fee\": 175}"
+        }
+      ]
+    },
+    {
+      "label": "webhook charge updated without balance",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"charge.updated\",\"data\":{\"object\":{\"payment_intent\":\"pi_paid\",\"balance_transaction\":null}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=4bcf7dfadb37a646e78dd4f3229d44a4e2a6aace0fbdfa631847789a7a57d738",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook charge updated unknown transaction",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"charge.updated\",\"data\":{\"object\":{\"payment_intent\":\"pi_nope\",\"balance_transaction\":\"txn_1\"}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=5ee0511645644fef33d99d8bc1058cfc8b8e2cbfebfd189a49c8e79749cd8b5c",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook subscription schedule canceled",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"subscription_schedule.canceled\",\"data\":{\"object\":{\"id\":\"sub_1\"}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=87a5ae34362741ddaa63b0f3e1028411b0d62923904cbc309eeebcab338b98a7",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook subscription schedule canceled unknown",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"subscription_schedule.canceled\",\"data\":{\"object\":{\"id\":\"sub_zzz\"}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=bde82c4304c36d24e7ad0c7370e3b1710795238507d7726ccd97351d03b80f19",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook invoice created ignored",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"invoice.created\",\"data\":{\"object\":{\"id\":\"in_1\",\"status\":\"draft\",\"parent\":{\"type\":\"subscription_details\",\"subscription_details\":{\"subscription\":\"sub_1\"}}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=5fa7d7a10cfdb8f4124bfc1d44c48a92874b920a557cf230820503aeb103e49b",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook invoice created with subscriptions",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"invoice.created\",\"data\":{\"object\":{\"id\":\"in_1\",\"status\":\"draft\",\"parent\":{\"type\":\"subscription_details\",\"subscription_details\":{\"subscription\":\"sub_1\"}}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=5fa7d7a10cfdb8f4124bfc1d44c48a92874b920a557cf230820503aeb103e49b",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ],
+      "config": {
+        "stripe_secret_key": "sk_test_x",
+        "stripe_publishable_key": "pk_test_x",
+        "stripe_create_customers": false,
+        "stripe_webhook_secret": "whsec_test",
+        "stripe_use_subscriptions": true
+      }
+    },
+    {
+      "label": "webhook invoice created unknown service",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"invoice.created\",\"data\":{\"object\":{\"id\":\"in_1\",\"status\":\"draft\",\"parent\":{\"type\":\"subscription_details\",\"subscription_details\":{\"subscription\":\"sub_x\"}}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=007f8e651f27074627a78160e8bb43388b4bedd17cca31dfea5955d4e24b178c",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [],
+      "config": {
+        "stripe_secret_key": "sk_test_x",
+        "stripe_publishable_key": "pk_test_x",
+        "stripe_create_customers": false,
+        "stripe_webhook_secret": "whsec_test",
+        "stripe_use_subscriptions": true
+      }
+    },
+    {
+      "label": "webhook invoice payment succeeded",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"invoice.payment_succeeded\",\"data\":{\"object\":{\"id\":\"in_1\",\"amount_paid\":2500,\"parent\":{\"type\":\"subscription_details\",\"subscription_details\":{\"subscription\":\"sub_1\"}}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=409e234be02a8c076a17b2400c40c4b00c67c1e235eec400d0e549da6478f29c",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"payment\": {\"type\": \"payment_intent\", \"payment_intent\": \"pi_inv1\"}}]}"
+        }
+      ]
+    },
+    {
+      "label": "webhook invoice payment succeeded not payment intent",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"invoice.payment_succeeded\",\"data\":{\"object\":{\"id\":\"in_1\",\"amount_paid\":2500,\"parent\":{\"type\":\"subscription_details\",\"subscription_details\":{\"subscription\":\"sub_1\"}}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=409e234be02a8c076a17b2400c40c4b00c67c1e235eec400d0e549da6478f29c",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"payment\": {\"type\": \"charge\"}}]}"
+        }
+      ]
+    },
+    {
+      "label": "webhook invoice payment succeeded not subscription",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"invoice.payment_succeeded\",\"data\":{\"object\":{\"id\":\"in_1\",\"amount_paid\":2500,\"parent\":{\"type\":\"quote_details\"}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=c2cd9604087afe5a8f0600a6479aaac995ca5f24c5d1054d03b6e2a09749d333",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook setup intent subscription",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"setup_intent.succeeded\",\"data\":{\"object\":{\"id\":\"seti_9\",\"payment_method\":\"pm_1\",\"metadata\":{\"invoice_id\":4}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=6bc500360ee4393b05f80ee542347dc90438d3574ba725649a8216026cb424db",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_1\", \"object\": \"customer\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"cus_1\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"prod_1\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"sched_1\", \"subscription\": \"sub_new1\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": \"prod_2\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"sched_2\", \"subscription\": \"sub_new2\"}"
+        }
+      ]
+    },
+    {
+      "label": "webhook setup intent subscription without customer",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"setup_intent.succeeded\",\"data\":{\"object\":{\"id\":\"seti_9\",\"payment_method\":\"pm_1\",\"metadata\":{\"invoice_id\":5}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=8e01f6fa77adc7cfc39b7f968ede44c707676c614313754f57df98deb286bf3a",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook setup intent billing agreement card",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"setup_intent.succeeded\",\"data\":{\"object\":{\"id\":\"seti_8\",\"payment_method\":\"pm_card\",\"metadata\":{\"is_billing_agreement\":\"1\",\"user_id\":1}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=3131f976819b4a73c7440bb68e8ac5836d7aeece8176cb17c3d03079f2bc0fb8",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_8\", \"payment_method\": \"pm_card\", \"latest_attempt\": null}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pm_card\", \"type\": \"card\", \"card\": {\"brand\": \"visa\", \"last4\": \"4242\", \"exp_year\": 2030, \"exp_month\": 2}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook setup intent billing agreement sepa conversion",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"setup_intent.succeeded\",\"data\":{\"object\":{\"id\":\"seti_7\",\"payment_method\":\"pm_ideal\",\"metadata\":{\"is_billing_agreement\":\"1\",\"user_id\":2}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=40f9a73a7e27357cfb37c7417cb0873da95076e12a3527f2313ec451dd1a0064",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_7\", \"payment_method\": \"pm_ideal\", \"latest_attempt\": {\"payment_method_details\": {\"type\": \"ideal\", \"ideal\": {\"generated_sepa_debit\": \"pm_sepa\"}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pm_sepa\", \"type\": \"sepa_debit\", \"sepa_debit\": {\"last4\": \"3000\"}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook setup intent billing agreement other brands",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"setup_intent.succeeded\",\"data\":{\"object\":{\"id\":\"seti_6\",\"payment_method\":\"pm_amex\",\"metadata\":{\"is_billing_agreement\":\"1\",\"user_id\":1}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=73b4f304aa84758232e73ac17d94aba325b2b19c7e93fa59a0b34976715cdb51",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_6\", \"payment_method\": \"pm_amex\", \"latest_attempt\": {\"id\": \"x\"}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pm_amex\", \"type\": \"card\", \"card\": {\"brand\": \"amex\", \"last4\": \"0005\", \"exp_year\": 2030, \"exp_month\": 2}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook setup intent billing agreement unionpay unknown brand",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"setup_intent.succeeded\",\"data\":{\"object\":{\"id\":\"seti_5\",\"payment_method\":\"pm_up\",\"metadata\":{\"is_billing_agreement\":\"1\",\"user_id\":1}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=390cd7e7fdd31dc35c1f13d99d34fff650db1c1b513ac04e94f04b653a48c8d4",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_5\", \"payment_method\": \"pm_up\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pm_up\", \"type\": \"card\", \"card\": {\"brand\": \"cartes_bancaires\", \"last4\": \"1234\", \"exp_year\": 2030, \"exp_month\": 2}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook setup intent billing agreement us bank",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"setup_intent.succeeded\",\"data\":{\"object\":{\"id\":\"seti_4\",\"payment_method\":\"pm_us\",\"metadata\":{\"is_billing_agreement\":\"1\",\"user_id\":1}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=1d2d1652ffb8f046f17ffce6fbe4290e24907523242b08150637a0456eccbdc1",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_4\", \"payment_method\": \"pm_us\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pm_us\", \"type\": \"us_bank_account\", \"us_bank_account\": {\"last4\": \"6789\"}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook setup intent billing agreement link",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"setup_intent.succeeded\",\"data\":{\"object\":{\"id\":\"seti_3\",\"payment_method\":\"pm_link\",\"metadata\":{\"is_billing_agreement\":\"1\",\"user_id\":1}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=1099454cfbe1da4f089fa07347bc2cf64b9ce30546905ed8afb4ab079dca995a",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_3\", \"payment_method\": \"pm_link\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pm_link\", \"type\": \"cash_app_pay\"}"
+        }
+      ]
+    },
+    {
+      "label": "webhook setup intent billing agreement existing updated",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"setup_intent.succeeded\",\"data\":{\"object\":{\"id\":\"seti_2\",\"payment_method\":\"pm_123\",\"metadata\":{\"is_billing_agreement\":\"1\",\"user_id\":1}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=5d57487fb2a11b97d985600694a0cab5c35cce3efdf0af7234b7b71194586145",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_2\", \"payment_method\": \"pm_123\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pm_123\", \"type\": \"card\", \"card\": {\"brand\": \"visa\", \"last4\": \"1111\", \"exp_year\": 2030, \"exp_month\": 2}}"
+        }
+      ]
+    },
+    {
+      "label": "webhook setup intent billing agreement unknown user",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"setup_intent.succeeded\",\"data\":{\"object\":{\"id\":\"seti_1\",\"payment_method\":\"pm_card\",\"metadata\":{\"is_billing_agreement\":\"1\",\"user_id\":999}}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=5667ac60a8897d8d15b1e05a9ed5d1198468d1d87a06619c9c785ab9822b034f",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "webhook unknown event",
+      "method": "webhook",
+      "args": [
+        {
+          "__request": {
+            "uri": "/extensions/stripe/webhook",
+            "content": "{\"id\":\"evt_1\",\"type\":\"customer.created\",\"data\":{\"object\":{\"id\":\"cus_x\"}}}",
+            "headers": {
+              "Stripe-Signature": "t=1766000000,v1=4670cf583ace0c8d9c5344e2e5b1a30d6c85d07d220d047341ff95e20e773d6a",
+              "content-type": "application/json"
+            }
+          }
+        }
+      ],
+      "http": []
+    }
+  ],
+  "now": "2026-12-17 12:00:00"
+}
