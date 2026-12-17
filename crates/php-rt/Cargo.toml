@@ -6,6 +6,16 @@ license = "MIT"
 description = "PHP value semantics for code translated by lararust"
 
 [dependencies]
+base64 = "0.23.1"
+crc32fast = "1.5.6"
+fancy-regex = "0.21.0"
+hmac = "0.13.0"
 indexmap = "2"
+md-5 = "0.11.0"
 serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.11.0"
+sha2 = "0.11.3"
 thiserror = "2"
+
+[dev-dependencies]
+futures = "0.3.34"

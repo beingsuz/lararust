@@ -1,14 +1,26 @@
-use crate::{Error, Result, Value};
+mod args;
+mod array;
+mod array_ref;
+mod callback;
+mod encoding;
+mod format;
+mod html;
+mod json;
+mod math;
+mod misc;
+mod preg;
+mod range;
+mod regex_translate;
+mod replace;
+mod set;
+mod sort;
+mod string;
+mod types;
+mod util;
 
-pub fn count(v: &Value) -> Result<Value> {
-    match v {
-        Value::Array(a) => Ok(Value::Int(a.len() as i64)),
-        other => Err(crate::Error::type_error(format!(
-            "count(): Argument #1 ($value) must be of type Countable|array, {} given",
-            other.type_name()
-        ))),
-    }
-}
+pub use json::StdClass;
+
+use crate::{BoxFuture, Error, Result, Value};
 
 pub fn shortest_float(f: f64) -> String {
     if f.is_nan() {
@@ -47,9 +59,382 @@ pub fn var_export_float(f: f64) -> String {
     if s.contains(['.', 'E', 'N', 'I']) { s } else { format!("{s}.0") }
 }
 
-pub async fn dispatch(name: &str, args: Vec<Value>) -> Result<Value> {
-    match name.trim_start_matches('\\').to_ascii_lowercase().as_str() {
-        "count" => count(&crate::arg(&args, 0)),
-        other => Err(Error::of("Error", format!("Call to undefined function {other}()"))),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Plain,
+    Async,
+    RefFirst,
+    AsyncRefFirst,
+    Matches,
+}
+
+macro_rules! builtins {
+    (
+        plain { $($pn:literal => $pf:path),* $(,)? }
+        asynchronous { $($an:literal => $af:path),* $(,)? }
+        ref_first { $($rn:literal => $rf:path),* $(,)? }
+        async_ref_first { $($arn:literal => $arf:path),* $(,)? }
+        matches { $($mn:literal => $mf:path),* $(,)? }
+    ) => {
+        pub const REGISTRY: &[(&str, Kind)] = &[
+            $(($pn, Kind::Plain),)*
+            $(($an, Kind::Async),)*
+            $(($rn, Kind::RefFirst),)*
+            $(($arn, Kind::AsyncRefFirst),)*
+            $(($mn, Kind::Matches),)*
+        ];
+
+        pub fn dispatch(name: &str, args: Vec<Value>) -> BoxFuture<'static, Result<Value>> {
+            let name = normalized(name);
+            Box::pin(async move {
+                match name.as_str() {
+                    $($pn => $pf(&args),)*
+                    $($an => $af(&args).await,)*
+                    other => Err(undefined_function(other)),
+                }
+            })
+        }
+
+        pub async fn dispatch_ref(name: &str, target: &mut Value, args: &[Value]) -> Result<Value> {
+            match normalized(name).as_str() {
+                $($rn => $rf(target, args),)*
+                $($arn => $arf(target, args).await,)*
+                other => Err(undefined_function(other)),
+            }
+        }
+
+        pub fn dispatch_matches(name: &str, args: &[Value], matches: Option<&mut Value>) -> Result<Value> {
+            match normalized(name).as_str() {
+                $($mn => $mf(args, matches),)*
+                other => Err(undefined_function(other)),
+            }
+        }
+    };
+}
+
+fn normalized(name: &str) -> String {
+    name.trim_start_matches('\\').to_ascii_lowercase()
+}
+
+fn undefined_function(name: &str) -> Error {
+    Error::of("Error", format!("Call to undefined function {name}()"))
+}
+
+pub fn kind_of(name: &str) -> Option<Kind> {
+    let name = normalized(name);
+    REGISTRY.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
+}
+
+pub fn is_known_function(name: &str) -> bool {
+    kind_of(name).is_some()
+}
+
+builtins! {
+    plain {
+        "count" => array::count,
+        "sizeof" => array::sizeof,
+        "strlen" => string::strlen,
+        "strtolower" => string::strtolower,
+        "strtoupper" => string::strtoupper,
+        "ucfirst" => string::ucfirst,
+        "lcfirst" => string::lcfirst,
+        "ucwords" => string::ucwords,
+        "trim" => string::trim,
+        "ltrim" => string::ltrim,
+        "rtrim" => string::rtrim,
+        "chop" => string::chop,
+        "substr" => string::substr,
+        "str_repeat" => string::str_repeat,
+        "str_replace" => replace::str_replace,
+        "str_ireplace" => replace::str_ireplace,
+        "str_contains" => string::str_contains,
+        "str_starts_with" => string::str_starts_with,
+        "str_ends_with" => string::str_ends_with,
+        "strpos" => string::strpos,
+        "stripos" => string::stripos,
+        "strrpos" => string::strrpos,
+        "strripos" => string::strripos,
+        "str_pad" => string::str_pad,
+        "str_split" => string::str_split,
+        "implode" => string::implode,
+        "join" => string::join,
+        "explode" => string::explode,
+        "sprintf" => format::sprintf,
+        "vsprintf" => format::vsprintf,
+        "number_format" => format::number_format,
+        "nl2br" => string::nl2br,
+        "htmlspecialchars" => html::htmlspecialchars,
+        "strip_tags" => html::strip_tags,
+        "addslashes" => string::addslashes,
+        "wordwrap" => string::wordwrap,
+        "strrev" => string::strrev,
+        "strcmp" => string::strcmp,
+        "strcasecmp" => string::strcasecmp,
+        "md5" => encoding::md5,
+        "sha1" => encoding::sha1,
+        "crc32" => encoding::crc32,
+        "hash" => encoding::hash,
+        "hash_hmac" => encoding::hash_hmac,
+        "base64_encode" => encoding::base64_encode,
+        "base64_decode" => encoding::base64_decode,
+        "bin2hex" => encoding::bin2hex,
+        "hex2bin" => encoding::hex2bin,
+        "urlencode" => encoding::urlencode,
+        "rawurlencode" => encoding::rawurlencode,
+        "urldecode" => encoding::urldecode,
+        "rawurldecode" => encoding::rawurldecode,
+        "http_build_query" => encoding::http_build_query,
+        "json_encode" => json::json_encode,
+        "json_decode" => json::json_decode,
+        "json_last_error" => json::json_last_error,
+        "json_last_error_msg" => json::json_last_error_msg,
+        "intval" => math::intval,
+        "floatval" => math::floatval,
+        "doubleval" => math::doubleval,
+        "strval" => math::strval,
+        "boolval" => math::boolval,
+        "is_array" => types::is_array,
+        "is_string" => types::is_string,
+        "is_int" => types::is_int,
+        "is_integer" => types::is_integer,
+        "is_long" => types::is_long,
+        "is_float" => types::is_float,
+        "is_double" => types::is_double,
+        "is_bool" => types::is_bool,
+        "is_null" => types::is_null,
+        "is_object" => types::is_object,
+        "is_scalar" => types::is_scalar,
+        "is_numeric" => types::is_numeric,
+        "is_callable" => types::is_callable,
+        "gettype" => types::gettype,
+        "get_debug_type" => types::get_debug_type,
+        "round" => math::round,
+        "ceil" => math::ceil,
+        "floor" => math::floor,
+        "abs" => math::abs,
+        "min" => math::min,
+        "max" => math::max,
+        "intdiv" => math::intdiv,
+        "array_keys" => array::array_keys,
+        "array_values" => array::array_values,
+        "array_merge" => array::array_merge,
+        "array_merge_recursive" => array::array_merge_recursive,
+        "array_replace" => array::array_replace,
+        "array_combine" => array::array_combine,
+        "array_flip" => array::array_flip,
+        "array_fill" => array::array_fill,
+        "array_fill_keys" => array::array_fill_keys,
+        "array_key_exists" => array::array_key_exists,
+        "key_exists" => array::key_exists,
+        "array_key_first" => array::array_key_first,
+        "array_key_last" => array::array_key_last,
+        "in_array" => array::in_array,
+        "array_search" => array::array_search,
+        "array_slice" => array::array_slice,
+        "array_unique" => array::array_unique,
+        "array_reverse" => array::array_reverse,
+        "array_sum" => array::array_sum,
+        "array_product" => array::array_product,
+        "array_column" => array::array_column,
+        "array_chunk" => array::array_chunk,
+        "array_pad" => array::array_pad,
+        "array_diff" => set::array_diff,
+        "array_diff_key" => set::array_diff_key,
+        "array_intersect" => set::array_intersect,
+        "array_intersect_key" => set::array_intersect_key,
+        "array_count_values" => array::array_count_values,
+        "array_is_list" => array::array_is_list,
+        "range" => range::range,
+        "preg_replace" => preg::preg_replace,
+        "preg_split" => preg::preg_split,
+        "preg_quote" => preg::preg_quote,
+        "uniqid" => misc::uniqid,
+        "random_int" => misc::random_int,
+        "mt_rand" => misc::mt_rand,
+        "rand" => misc::rand,
+        "time" => misc::time,
+        "microtime" => misc::microtime,
+    }
+    asynchronous {
+        "array_map" => callback::array_map,
+        "array_filter" => callback::array_filter,
+        "array_reduce" => callback::array_reduce,
+        "preg_replace_callback" => preg::preg_replace_callback,
+        "call_user_func" => callback::call_user_func,
+        "call_user_func_array" => callback::call_user_func_array,
+    }
+    ref_first {
+        "sort" => array_ref::sort,
+        "rsort" => array_ref::rsort,
+        "ksort" => array_ref::ksort,
+        "krsort" => array_ref::krsort,
+        "asort" => array_ref::asort,
+        "arsort" => array_ref::arsort,
+        "array_push" => array_ref::array_push,
+        "array_pop" => array_ref::array_pop,
+        "array_shift" => array_ref::array_shift,
+        "array_unshift" => array_ref::array_unshift,
+        "array_splice" => array_ref::array_splice,
+        "end" => array_ref::end,
+        "reset" => array_ref::reset,
+    }
+    async_ref_first {
+        "usort" => callback::usort,
+        "uasort" => callback::uasort,
+        "uksort" => callback::uksort,
+        "array_walk" => callback::array_walk,
+    }
+    matches {
+        "preg_match" => preg::preg_match,
+        "preg_match_all" => preg::preg_match_all,
     }
 }
+
+pub use array::array_chunk;
+pub use array::array_column;
+pub use array::array_combine;
+pub use array::array_count_values;
+pub use array::array_fill;
+pub use array::array_fill_keys;
+pub use array::array_flip;
+pub use array::array_is_list;
+pub use array::array_key_exists;
+pub use array::array_key_first;
+pub use array::array_key_last;
+pub use array::array_keys;
+pub use array::array_merge;
+pub use array::array_merge_recursive;
+pub use array::array_pad;
+pub use array::array_product;
+pub use array::array_replace;
+pub use array::array_reverse;
+pub use array::array_search;
+pub use array::array_slice;
+pub use array::array_sum;
+pub use array::array_unique;
+pub use array::array_values;
+pub use array::count;
+pub use array::in_array;
+pub use array::key_exists;
+pub use array::sizeof;
+pub use array_ref::array_pop;
+pub use array_ref::array_push;
+pub use array_ref::array_shift;
+pub use array_ref::array_splice;
+pub use array_ref::array_unshift;
+pub use array_ref::arsort;
+pub use array_ref::asort;
+pub use array_ref::end;
+pub use array_ref::krsort;
+pub use array_ref::ksort;
+pub use array_ref::reset;
+pub use array_ref::rsort;
+pub use array_ref::sort;
+pub use callback::array_filter;
+pub use callback::array_map;
+pub use callback::array_reduce;
+pub use callback::array_walk;
+pub use callback::call_user_func;
+pub use callback::call_user_func_array;
+pub use callback::uasort;
+pub use callback::uksort;
+pub use callback::usort;
+pub use encoding::base64_decode;
+pub use encoding::base64_encode;
+pub use encoding::bin2hex;
+pub use encoding::crc32;
+pub use encoding::hash;
+pub use encoding::hash_hmac;
+pub use encoding::hex2bin;
+pub use encoding::http_build_query;
+pub use encoding::md5;
+pub use encoding::rawurldecode;
+pub use encoding::rawurlencode;
+pub use encoding::sha1;
+pub use encoding::urldecode;
+pub use encoding::urlencode;
+pub use format::number_format;
+pub use format::sprintf;
+pub use format::vsprintf;
+pub use html::htmlspecialchars;
+pub use html::strip_tags;
+pub use json::json_decode;
+pub use json::json_encode;
+pub use json::json_last_error;
+pub use json::json_last_error_msg;
+pub use math::abs;
+pub use math::boolval;
+pub use math::ceil;
+pub use math::doubleval;
+pub use math::floatval;
+pub use math::floor;
+pub use math::intdiv;
+pub use math::intval;
+pub use math::max;
+pub use math::min;
+pub use math::round;
+pub use math::strval;
+pub use misc::microtime;
+pub use misc::mt_rand;
+pub use misc::rand;
+pub use misc::random_int;
+pub use misc::time;
+pub use misc::uniqid;
+pub use preg::preg_match;
+pub use preg::preg_match_all;
+pub use preg::preg_quote;
+pub use preg::preg_replace;
+pub use preg::preg_replace_callback;
+pub use preg::preg_split;
+pub use range::range;
+pub use replace::str_ireplace;
+pub use replace::str_replace;
+pub use set::array_diff;
+pub use set::array_diff_key;
+pub use set::array_intersect;
+pub use set::array_intersect_key;
+pub use string::addslashes;
+pub use string::chop;
+pub use string::explode;
+pub use string::implode;
+pub use string::join;
+pub use string::lcfirst;
+pub use string::ltrim;
+pub use string::nl2br;
+pub use string::rtrim;
+pub use string::str_contains;
+pub use string::str_ends_with;
+pub use string::str_pad;
+pub use string::str_repeat;
+pub use string::str_split;
+pub use string::str_starts_with;
+pub use string::strcasecmp;
+pub use string::strcmp;
+pub use string::stripos;
+pub use string::strlen;
+pub use string::strpos;
+pub use string::strrev;
+pub use string::strripos;
+pub use string::strrpos;
+pub use string::strtolower;
+pub use string::strtoupper;
+pub use string::substr;
+pub use string::trim;
+pub use string::ucfirst;
+pub use string::ucwords;
+pub use string::wordwrap;
+pub use types::get_debug_type;
+pub use types::gettype;
+pub use types::is_array;
+pub use types::is_bool;
+pub use types::is_callable;
+pub use types::is_double;
+pub use types::is_float;
+pub use types::is_int;
+pub use types::is_integer;
+pub use types::is_long;
+pub use types::is_null;
+pub use types::is_numeric;
+pub use types::is_object;
+pub use types::is_scalar;
+pub use types::is_string;
