@@ -1,0 +1,351 @@
+{
+  "config": {
+    "host": "https://plesk.example.com:8443/",
+    "username": "admin",
+    "password": "pleskpw"
+  },
+  "fixtures": [
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (1, 'Ada', 'Lovelace', 'ada@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (2, 'Grace', 'Hopper', 'grace@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO categories (id, slug, name, full_slug, sort, created_at, updated_at) VALUES (1, 'hosting', 'Hosting', 'hosting', 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO products (id, category_id, name, slug, sort, allow_quantity, created_at, updated_at, hidden) VALUES (1, 1, 'Small Plan', 'small-plan', 0, 'disabled', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0)",
+    "INSERT INTO plans (id, name, priceable_type, priceable_id, type, billing_period, billing_unit, sort) VALUES (1, 'Monthly', 'App\\Models\\Product', 1, 'recurring', 1, 'month', 0)",
+    "INSERT INTO orders (id, user_id, currency_code, created_at, updated_at) VALUES (1, 1, 'USD', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (1, 'active', 1, 1, 1, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (2, 'active', 1, 1, 2, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (1, 'Plesk Domain ID', 'domain_id', '77', 'App\\Models\\Service', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (2, 'Plesk ID', 'plesk_id', '33', 'App\\Models\\User', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+  ],
+  "calls": [
+    {
+      "label": "testConfig ok",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"hostname\": \"plesk\"}"
+        }
+      ]
+    },
+    {
+      "label": "testConfig error",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 401,
+          "body": "{\"code\": 1}"
+        }
+      ]
+    },
+    {
+      "label": "getConfig",
+      "method": "getConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "getProductConfig",
+      "method": "getProductConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "getCheckoutConfig",
+      "method": "getCheckoutConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "createServer existing customer",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": 33, \"guid\": \"g-33\"}"
+        },
+        {
+          "status": 201,
+          "body": "{\"id\": 88}"
+        }
+      ]
+    },
+    {
+      "label": "createServer new customer",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {
+          "domain": "example.org"
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"message\": \"no\"}"
+        },
+        {
+          "status": 201,
+          "body": "{\"id\": 34, \"guid\": \"g-34\"}"
+        },
+        {
+          "status": 201,
+          "body": "{\"id\": 89}"
+        }
+      ]
+    },
+    {
+      "label": "createServer domain error",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": 33, \"guid\": \"g-33\"}"
+        },
+        {
+          "status": 400,
+          "body": "{\"message\": \"taken\"}"
+        }
+      ]
+    },
+    {
+      "label": "createServer client create fails",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {
+          "domain": "example.org"
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{}"
+        },
+        {
+          "status": 500,
+          "body": "err"
+        }
+      ]
+    },
+    {
+      "label": "createServer domain response without id",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": 33, \"guid\": \"g-33\"}"
+        },
+        {
+          "status": 201,
+          "body": "{\"ok\": true}"
+        }
+      ]
+    },
+    {
+      "label": "suspend",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {
+          "domain_id": "77"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "suspend error",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {
+          "domain_id": "77"
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "suspend no domain",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "unsuspend",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {
+          "domain_id": "77"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "unsuspend no domain",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "terminate",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {
+          "domain_id": "77"
+        }
+      ],
+      "http": [
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "terminate error",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {
+          "domain_id": "77"
+        }
+      ],
+      "http": [
+        {
+          "status": 500,
+          "body": "x"
+        }
+      ]
+    },
+    {
+      "label": "terminate no domain",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "Unlimited"
+        },
+        {}
+      ],
+      "http": []
+    }
+  ],
+  "now": "2026-12-17 12:00:00"
+}

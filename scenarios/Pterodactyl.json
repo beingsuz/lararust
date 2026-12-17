@@ -1,0 +1,1795 @@
+{
+  "config": {
+    "host": "https://panel.example.com/",
+    "api_key": "ptero-key"
+  },
+  "fixtures": [
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (1, 'Ada', 'Lovelace', 'ada@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (2, 'Grace', 'Hopper', 'grace@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO categories (id, slug, name, full_slug, sort, created_at, updated_at) VALUES (1, 'hosting', 'Hosting', 'hosting', 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO products (id, category_id, name, slug, sort, allow_quantity, created_at, updated_at, hidden) VALUES (1, 1, 'Small Plan', 'small-plan', 0, 'disabled', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0)",
+    "INSERT INTO plans (id, name, priceable_type, priceable_id, type, billing_period, billing_unit, sort) VALUES (1, 'Monthly', 'App\\Models\\Product', 1, 'recurring', 1, 'month', 0)",
+    "INSERT INTO orders (id, user_id, currency_code, created_at, updated_at) VALUES (1, 1, 'USD', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (1, 'active', 1, 1, 1, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (2, 'active', 1, 1, 2, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+  ],
+  "calls": [
+    {
+      "label": "testConfig ok",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        }
+      ]
+    },
+    {
+      "label": "testConfig api error",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"Unauthenticated\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "testConfig error without errors key",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 500,
+          "body": "plain"
+        }
+      ]
+    },
+    {
+      "label": "getConfig",
+      "method": "getConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "getProductConfig v1 with nest values",
+      "method": "getProductConfig",
+      "args": [
+        {
+          "nest_id": "1",
+          "port_array": ""
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 1, \"name\": \"node-a\"}}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 2, \"short\": \"eu\"}}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 1, \"name\": \"Minecraft\"}}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 5, \"name\": \"Paper\"}}]}"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig v1 without nest value",
+      "method": "getProductConfig",
+      "args": [
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 1, \"name\": \"Minecraft\"}}]}"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig v1 egg fetch fails",
+      "method": "getProductConfig",
+      "args": [
+        {
+          "nest_id": "9"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 1, \"name\": \"Minecraft\"}}]}"
+        },
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig v2",
+      "method": "getProductConfig",
+      "args": [
+        {
+          "port_array": "{\"SERVER_PORT\": 1}"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 7, \"name\": \"Rust\"}}]}"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig v2 eggs fail",
+      "method": "getProductConfig",
+      "args": [
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"eggs gone\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig nodes fail",
+      "method": "getProductConfig",
+      "args": [
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"nodes gone\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "createServer auto deploy new user",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 22}}"
+        },
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer auto deploy existing user",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": "",
+          "servername": "My Server",
+          "docker_image": "img:custom",
+          "skip_scripts": true,
+          "oom_killer": true,
+          "cpu_pinning": "0-1",
+          "dedicated_ip": true,
+          "port_range": [
+            "25000-25100"
+          ],
+          "start_on_completion": true
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer location property",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {
+          "location": "4"
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer nest egg",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": "1"
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer nest egg falls back",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": "1"
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer egg unavailable",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": 1}"
+        }
+      ]
+    },
+    {
+      "label": "createServer env overrides",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {
+          "SERVER_JARFILE": "paper.jar"
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer already exists",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 301}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer node allocation",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "3",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 3, \"relationships\": {\"allocations\": {\"data\": [{\"attributes\": {\"id\": 10, \"port\": 25565, \"assigned\": true}}, {\"attributes\": {\"id\": 11, \"port\": 25566, \"assigned\": false}}, {\"attributes\": {\"id\": 12, \"port\": 25567, \"assigned\": false}}]}}}}]}"
+        },
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer node unsuitable",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "3",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 4, \"relationships\": {\"allocations\": {\"data\": [{\"attributes\": {\"id\": 10, \"port\": 1, \"assigned\": false}}]}}}}]}"
+        }
+      ]
+    },
+    {
+      "label": "createServer node no free allocation",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "3",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 3, \"relationships\": {\"allocations\": {\"data\": [{\"attributes\": {\"id\": 10, \"port\": 25565, \"assigned\": true}}]}}}}]}"
+        }
+      ]
+    },
+    {
+      "label": "createServer port array on node",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "1",
+          "node": "3",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "{\"SERVER_PORT\": 25565, \"QUERY_PORT\": 25570, \"NONE\": [25571, 25572]}",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 3, \"relationships\": {\"allocations\": {\"data\": [{\"attributes\": {\"id\": 10, \"port\": 25565, \"assigned\": false}}, {\"attributes\": {\"id\": 11, \"port\": 25570, \"assigned\": false}}, {\"attributes\": {\"id\": 12, \"port\": 25571, \"assigned\": false}}, {\"attributes\": {\"id\": 13, \"port\": 25580, \"assigned\": false}}, {\"attributes\": {\"id\": 14, \"port\": 25600, \"assigned\": false}}]}}}}]}"
+        },
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer port array higher fallback",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "3",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "{\"SERVER_PORT\": 25566}",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 3, \"relationships\": {\"allocations\": {\"data\": [{\"attributes\": {\"id\": 10, \"port\": 25565, \"assigned\": false}}, {\"attributes\": {\"id\": 11, \"port\": 25570, \"assigned\": false}}]}}}}]}"
+        },
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer port array random fallback",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "3",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "{\"SERVER_PORT\": 30000}",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 3, \"relationships\": {\"allocations\": {\"data\": [{\"attributes\": {\"id\": 10, \"port\": 25565, \"assigned\": false}}, {\"attributes\": {\"id\": 11, \"port\": 25570, \"assigned\": false}}, {\"attributes\": {\"id\": 12, \"port\": 25575, \"assigned\": false}}]}}}}]}"
+        },
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer port array not enough",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "3",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "{\"SERVER_PORT\": 1, \"A\": 2}",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 3, \"relationships\": {\"allocations\": {\"data\": [{\"attributes\": {\"id\": 10, \"port\": 1, \"assigned\": false}}]}}}}]}"
+        }
+      ]
+    },
+    {
+      "label": "createServer port array no node picks first fit",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "{\"SERVER_PORT\": 25565, \"X\": [25566]}",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 1, \"relationships\": {\"allocations\": {\"data\": [{\"attributes\": {\"id\": 10, \"port\": 25565, \"assigned\": false}}]}}}}, {\"attributes\": {\"id\": 2, \"relationships\": {\"allocations\": {\"data\": [{\"attributes\": {\"id\": 20, \"port\": 25565, \"assigned\": false}}, {\"attributes\": {\"id\": 21, \"port\": 25566, \"assigned\": false}}]}}}}]}"
+        },
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer port array no node none fit",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "{\"SERVER_PORT\": 25565, \"X\": [25566]}",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 1, \"relationships\": {\"allocations\": {\"data\": [{\"attributes\": {\"id\": 10, \"port\": 25565, \"assigned\": false}}]}}}}, {\"attributes\": {\"id\": 2, \"relationships\": {\"allocations\": {\"data\": [{\"attributes\": {\"id\": 20, \"port\": 25565, \"assigned\": false}}]}}}}]}"
+        }
+      ]
+    },
+    {
+      "label": "createServer port array invalid json",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "{nope",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        }
+      ]
+    },
+    {
+      "label": "createServer port array not array",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "12",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        }
+      ]
+    },
+    {
+      "label": "createServer api error",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"attributes\": {\"id\": 21}}]}"
+        },
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"Validation failed\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "createServer user creation fails",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"email taken\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "suspend",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\", \"allocation\": 10, \"container\": {\"image\": \"img:current\", \"startup_command\": \"run {{X}}\", \"environment\": {\"SERVER_JARFILE\": \"custom.jar\"}}}}"
+        },
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "suspend not found",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "suspend api error",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\", \"allocation\": 10, \"container\": {\"image\": \"img:current\", \"startup_command\": \"run {{X}}\", \"environment\": {\"SERVER_JARFILE\": \"custom.jar\"}}}}"
+        },
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"busy\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "unsuspend",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\", \"allocation\": 10, \"container\": {\"image\": \"img:current\", \"startup_command\": \"run {{X}}\", \"environment\": {\"SERVER_JARFILE\": \"custom.jar\"}}}}"
+        },
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "unsuspend not found",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "terminate",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\", \"allocation\": 10, \"container\": {\"image\": \"img:current\", \"startup_command\": \"run {{X}}\", \"environment\": {\"SERVER_JARFILE\": \"custom.jar\"}}}}"
+        },
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "terminate not found",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "terminate id missing",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"attributes\": {}}"
+        },
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "upgrade",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "2048",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\", \"allocation\": 10, \"container\": {\"image\": \"img:current\", \"startup_command\": \"run {{X}}\", \"environment\": {\"SERVER_JARFILE\": \"custom.jar\"}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "upgrade with nest and properties",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {
+          "nest_id": "1",
+          "cpu_pinning": "0",
+          "startup": "custom {{X}}",
+          "SERVER_PORT": "1"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\", \"allocation\": 10, \"container\": {\"environment\": {}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "upgrade not found",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "upgrade build error",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\", \"allocation\": 10, \"container\": {\"image\": \"img:current\", \"startup_command\": \"run {{X}}\", \"environment\": {\"SERVER_JARFILE\": \"custom.jar\"}}}}"
+        },
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"limits\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "upgrade startup error",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\", \"allocation\": 10, \"container\": {\"image\": \"img:current\", \"startup_command\": \"run {{X}}\", \"environment\": {\"SERVER_JARFILE\": \"custom.jar\"}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        },
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 5, \"docker_image\": \"ghcr.io/pterodactyl/yolks:java_21\", \"startup\": \"java -jar {{SERVER_JARFILE}}\", \"relationships\": {\"variables\": {\"data\": [{\"attributes\": {\"env_variable\": \"SERVER_JARFILE\", \"default_value\": \"server.jar\"}}, {\"attributes\": {\"env_variable\": \"SERVER_PORT\", \"default_value\": \"25565\"}}, {\"attributes\": {\"env_variable\": \"QUERY_PORT\", \"default_value\": \"25565\"}}]}}}}"
+        },
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"startup\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "upgrade egg missing",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "egg_id": "5",
+          "memory": "1024",
+          "swap": "0",
+          "disk": "5000",
+          "io": "500",
+          "cpu": "100",
+          "databases": "1",
+          "backups": "2",
+          "additional_allocations": "0",
+          "node": "",
+          "location_ids": [
+            "1",
+            "2"
+          ],
+          "port_array": "",
+          "nest_id": ""
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\", \"allocation\": 10, \"container\": {\"image\": \"img:current\", \"startup_command\": \"run {{X}}\", \"environment\": {\"SERVER_JARFILE\": \"custom.jar\"}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        },
+        {
+          "status": 200,
+          "body": "{\"nothing\": 1}"
+        }
+      ]
+    },
+    {
+      "label": "getActions",
+      "method": "getActions",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"attributes\": {\"id\": 301, \"identifier\": \"abcd1234\", \"allocation\": 10, \"container\": {\"image\": \"img:current\", \"startup_command\": \"run {{X}}\", \"environment\": {\"SERVER_JARFILE\": \"custom.jar\"}}}}"
+        }
+      ]
+    },
+    {
+      "label": "getActions not found",
+      "method": "getActions",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"The requested resource does not exist.\"}]}"
+        }
+      ]
+    }
+  ],
+  "now": "2026-12-17 12:00:00"
+}

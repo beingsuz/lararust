@@ -1,0 +1,702 @@
+{
+  "config": {
+    "host": "https://enhance.example.com/",
+    "apikey": "enh-key",
+    "orgId": "org-main"
+  },
+  "fixtures": [
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (1, 'Ada', 'Lovelace', 'ada@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (2, 'Grace', 'Hopper', 'grace@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO categories (id, slug, name, full_slug, sort, created_at, updated_at) VALUES (1, 'hosting', 'Hosting', 'hosting', 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO products (id, category_id, name, slug, sort, allow_quantity, created_at, updated_at, hidden) VALUES (1, 1, 'Small Plan', 'small-plan', 0, 'disabled', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0)",
+    "INSERT INTO plans (id, name, priceable_type, priceable_id, type, billing_period, billing_unit, sort) VALUES (1, 'Monthly', 'App\\Models\\Product', 1, 'recurring', 1, 'month', 0)",
+    "INSERT INTO orders (id, user_id, currency_code, created_at, updated_at) VALUES (1, 1, 'USD', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (1, 'active', 1, 1, 1, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (2, 'active', 1, 1, 2, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (1, 'Enhance Subscription ID', 'subscription_id', '501', 'App\\Models\\Service', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (2, 'Enhance Org ID', 'enhance_orgId', 'org-cust-1', 'App\\Models\\User', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+  ],
+  "calls": [
+    {
+      "label": "testConfig ok",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"org-main\"}"
+        }
+      ]
+    },
+    {
+      "label": "testConfig error body",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 403,
+          "body": "{\"error\": \"forbidden\"}"
+        }
+      ]
+    },
+    {
+      "label": "testConfig error empty body",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 500,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "getConfig",
+      "method": "getConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "getProductConfig",
+      "method": "getProductConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"items\": [{\"id\": 1, \"name\": \"Starter\", \"planType\": \"customer\"}, {\"id\": 2, \"name\": \"Pro\", \"planType\": \"reseller\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig error",
+      "method": "getProductConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 401,
+          "body": "no"
+        }
+      ]
+    },
+    {
+      "label": "getCheckoutConfig",
+      "method": "getCheckoutConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "createServer new org",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"org-new\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"login-1\"}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": 900}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "createServer existing org",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": 901}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "createServer with location by name",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "domain": "example.com",
+          "location": "eu-west"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": 902}"
+        },
+        {
+          "status": 200,
+          "body": "{\"items\": [{\"id\": \"g-1\", \"name\": \"us\"}, {\"id\": \"g-2\", \"name\": \"eu-west\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "createServer with location by id",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "domain": "example.com",
+          "location": "g-1"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": 903}"
+        },
+        {
+          "status": 200,
+          "body": "{\"items\": [{\"id\": \"g-1\", \"name\": \"us\"}]}"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "createServer location missing",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "domain": "example.com",
+          "location": "mars"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": 904}"
+        },
+        {
+          "status": 200,
+          "body": "{\"items\": [{\"id\": \"g-1\", \"name\": \"us\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "createServer already created",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "domain": "example.com",
+          "subscription_id": "1"
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "createServer customer error",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 422,
+          "body": "{\"message\": \"bad\"}"
+        }
+      ]
+    },
+    {
+      "label": "createServer subscription error",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 500,
+          "body": "oops"
+        }
+      ]
+    },
+    {
+      "label": "createServer no id in response",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"nothing\": 1}"
+        }
+      ]
+    },
+    {
+      "label": "suspend",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "subscription_id": "501"
+        }
+      ],
+      "http": [
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "suspend no subscription",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "suspend missing property row",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "subscription_id": "502"
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "suspend api error",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "subscription_id": "501"
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "not found"
+        }
+      ]
+    },
+    {
+      "label": "unsuspend",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "subscription_id": "501"
+        }
+      ],
+      "http": [
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "unsuspend no subscription",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "unsuspend missing property row",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "subscription_id": "502"
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "terminate",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "subscription_id": "501"
+        }
+      ],
+      "http": [
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "terminate api error",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "subscription_id": "501"
+        }
+      ],
+      "http": [
+        {
+          "status": 500,
+          "body": "x"
+        }
+      ]
+    },
+    {
+      "label": "terminate no subscription",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "terminate missing property row",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "subscription_id": "502"
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "upgrade",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "subscription_id": "501",
+          "plan": "9"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "upgrade product plan",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "subscription_id": "501"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "upgrade no subscription",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "upgrade missing property row",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "plan": "7"
+        },
+        {
+          "subscription_id": "502"
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "getActions",
+      "method": "getActions",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "plan": "7"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "getActions no subscription property",
+      "method": "getActions",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "plan": "7"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "ssoLink",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"items\": [{\"id\": \"m-1\", \"roles\": [\"Member\"]}, {\"id\": \"m-2\", \"roles\": [\"Owner\"]}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"sso\": \"https://login\"}"
+        }
+      ]
+    },
+    {
+      "label": "ssoLink no owner",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"items\": [{\"id\": \"m-1\", \"roles\": [\"Member\"]}]}"
+        }
+      ]
+    },
+    {
+      "label": "ssoLink error",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 500,
+          "body": "x"
+        }
+      ]
+    },
+    {
+      "label": "ssoLink missing property",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        }
+      ],
+      "http": []
+    }
+  ],
+  "now": "2026-12-17 12:00:00"
+}

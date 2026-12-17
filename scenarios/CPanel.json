@@ -1,0 +1,548 @@
+{
+  "config": {
+    "host": "https://whm.example.com:2087/",
+    "username": "root",
+    "apikey": "whmkey"
+  },
+  "fixtures": [
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (1, 'Ada', 'Lovelace', 'ada@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (2, 'Grace', 'Hopper', 'grace@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO categories (id, slug, name, full_slug, sort, created_at, updated_at) VALUES (1, 'hosting', 'Hosting', 'hosting', 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO products (id, category_id, name, slug, sort, allow_quantity, created_at, updated_at, hidden) VALUES (1, 1, 'Small Plan', 'small-plan', 0, 'disabled', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0)",
+    "INSERT INTO plans (id, name, priceable_type, priceable_id, type, billing_period, billing_unit, sort) VALUES (1, 'Monthly', 'App\\Models\\Product', 1, 'recurring', 1, 'month', 0)",
+    "INSERT INTO orders (id, user_id, currency_code, created_at, updated_at) VALUES (1, 1, 'USD', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (1, 'active', 1, 1, 1, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (2, 'active', 1, 1, 2, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (1, 'cPanel username', 'cpanel_username', 'olduser', 'App\\Models\\Service', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+  ],
+  "calls": [
+    {
+      "label": "testConfig ok",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": {\"acct\": []}}"
+        }
+      ]
+    },
+    {
+      "label": "testConfig http error throws",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 403,
+          "body": "{\"statusmsg\": \"denied\"}"
+        }
+      ]
+    },
+    {
+      "label": "getConfig",
+      "method": "getConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "getProductConfig",
+      "method": "getProductConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"package\": [{\"name\": \"gold\"}, {\"name\": \"silver\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig error",
+      "method": "getProductConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 500,
+          "body": "boom"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig missing key",
+      "method": "getProductConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"x\": 1}"
+        }
+      ]
+    },
+    {
+      "label": "getCheckoutConfig",
+      "method": "getCheckoutConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "createServer ok",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"metadata\": {\"result\": 1}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer package override",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "domain": "example.org",
+          "package": "silver"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"metadata\": {\"result\": 1}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer result 0",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"metadata\": {\"result\": 0, \"reason\": \"nope\"}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer http error",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 500,
+          "body": "err"
+        }
+      ]
+    },
+    {
+      "label": "createServer missing metadata",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"x\": 1}"
+        }
+      ]
+    },
+    {
+      "label": "suspend ok",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "cpanel_username": "olduser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"metadata\": {\"result\": 1}}"
+        }
+      ]
+    },
+    {
+      "label": "suspend refused",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "cpanel_username": "olduser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"metadata\": {\"result\": 0, \"reason\": \"nope\"}}"
+        }
+      ]
+    },
+    {
+      "label": "suspend no account",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "unsuspend ok",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "cpanel_username": "olduser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"metadata\": {\"result\": 1}}"
+        }
+      ]
+    },
+    {
+      "label": "unsuspend refused",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "cpanel_username": "olduser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"metadata\": {\"result\": 0, \"reason\": \"nope\"}}"
+        }
+      ]
+    },
+    {
+      "label": "unsuspend no account",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "terminate ok",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "cpanel_username": "olduser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"metadata\": {\"result\": 1}}"
+        }
+      ]
+    },
+    {
+      "label": "terminate refused",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "cpanel_username": "olduser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"metadata\": {\"result\": 0, \"reason\": \"nope\"}}"
+        }
+      ]
+    },
+    {
+      "label": "terminate server error",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "cpanel_username": "olduser"
+        }
+      ],
+      "http": [
+        {
+          "status": 502,
+          "body": "bad gateway"
+        }
+      ]
+    },
+    {
+      "label": "terminate no account",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "upgrade ok",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "cpanel_username": "olduser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"metadata\": {\"result\": 1}}"
+        }
+      ]
+    },
+    {
+      "label": "upgrade refused",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "cpanel_username": "olduser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"metadata\": {\"result\": 0, \"reason\": \"nope\"}}"
+        }
+      ]
+    },
+    {
+      "label": "upgrade no account",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "getLoginUrl ok",
+      "method": "getLoginUrl",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "cpanel_username": "olduser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": {\"url\": \"https://whm.example.com:2083/cpsess1/login\"}}"
+        }
+      ]
+    },
+    {
+      "label": "getLoginUrl no url",
+      "method": "getLoginUrl",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "cpanel_username": "olduser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": {}}"
+        }
+      ]
+    },
+    {
+      "label": "getLoginUrl no account",
+      "method": "getLoginUrl",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "getActions with account",
+      "method": "getActions",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {
+          "cpanel_username": "olduser"
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "getActions without account",
+      "method": "getActions",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "gold"
+        },
+        {}
+      ],
+      "http": []
+    }
+  ],
+  "now": "2026-12-17 12:00:00"
+}

@@ -1,0 +1,702 @@
+{
+  "config": {
+    "host": "https://da.example.com:2222/",
+    "username": "admin",
+    "password": "adminpw"
+  },
+  "fixtures": [
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (1, 'Ada', 'Lovelace', 'ada@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (2, 'Grace', 'Hopper', 'grace@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO categories (id, slug, name, full_slug, sort, created_at, updated_at) VALUES (1, 'hosting', 'Hosting', 'hosting', 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO products (id, category_id, name, slug, sort, allow_quantity, created_at, updated_at, hidden) VALUES (1, 1, 'Small Plan', 'small-plan', 0, 'disabled', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0)",
+    "INSERT INTO plans (id, name, priceable_type, priceable_id, type, billing_period, billing_unit, sort) VALUES (1, 'Monthly', 'App\\Models\\Product', 1, 'recurring', 1, 'month', 0)",
+    "INSERT INTO orders (id, user_id, currency_code, created_at, updated_at) VALUES (1, 1, 'USD', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (1, 'active', 1, 1, 1, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (2, 'active', 1, 1, 2, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (1, 'DirectAdmin username', 'directadmin_username', 'dauser', 'App\\Models\\Service', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+  ],
+  "calls": [
+    {
+      "label": "testConfig ok",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "list[0]=admin&list[1]=bob"
+        }
+      ]
+    },
+    {
+      "label": "testConfig unauthorized",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 401,
+          "body": "unauthorized"
+        }
+      ]
+    },
+    {
+      "label": "getConfig",
+      "method": "getConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "getProductConfig",
+      "method": "getProductConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "list[0]=starter&list[1]=pro"
+        },
+        {
+          "status": 200,
+          "body": "list[0]=rpack"
+        },
+        {
+          "status": 200,
+          "body": "list[0]=1.2.3.4&list[1]=1.2.3.5"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig reseller denied",
+      "method": "getProductConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "list[0]=starter"
+        },
+        {
+          "status": 403,
+          "body": "no"
+        },
+        {
+          "status": 200,
+          "body": "list[0]=1.2.3.4"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig entities",
+      "method": "getProductConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "list[0]=a%26amp%3Bb"
+        },
+        {
+          "status": 200,
+          "body": "error=0"
+        },
+        {
+          "status": 200,
+          "body": "list[0]=9.9.9.9"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig server error",
+      "method": "getProductConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 500,
+          "body": "boom"
+        }
+      ]
+    },
+    {
+      "label": "getCheckoutConfig",
+      "method": "getCheckoutConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "createServer ok",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=0&text=Account+created"
+        }
+      ]
+    },
+    {
+      "label": "createServer ip from reseller",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "list[0]=198.51.100.7"
+        },
+        {
+          "status": 200,
+          "body": "error=0&text=ok"
+        }
+      ]
+    },
+    {
+      "label": "createServer no ips",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=0"
+        }
+      ]
+    },
+    {
+      "label": "createServer api error",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=1&text=Username+exists"
+        }
+      ]
+    },
+    {
+      "label": "createServer http error",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "domain": "example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 500,
+          "body": "x"
+        }
+      ]
+    },
+    {
+      "label": "createServer no domain",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {}
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=0"
+        }
+      ]
+    },
+    {
+      "label": "suspend ok",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=0&text=Suspended"
+        }
+      ]
+    },
+    {
+      "label": "suspend api error",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=1&text=No+such+user"
+        }
+      ]
+    },
+    {
+      "label": "suspend no account",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "unsuspend ok",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=0"
+        }
+      ]
+    },
+    {
+      "label": "unsuspend api error",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=1&text=Nope"
+        }
+      ]
+    },
+    {
+      "label": "unsuspend no account",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "terminate ok",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=0"
+        }
+      ]
+    },
+    {
+      "label": "terminate api error",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=1&text=Cannot"
+        }
+      ]
+    },
+    {
+      "label": "terminate no account",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "getActions ready",
+      "method": "getActions",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser",
+          "directadmin_password": "plain"
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "getActions incomplete",
+      "method": "getActions",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser"
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "ssoLink ok plain password",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser",
+          "directadmin_password": "plainpw"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=0&details=https%3A%2F%2Fda.example.com%3A2222%2Fapi%2Flogin-keys%2Furls%2Fabc"
+        }
+      ]
+    },
+    {
+      "label": "ssoLink api error",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser",
+          "directadmin_password": "plainpw"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=1&text=Denied"
+        }
+      ]
+    },
+    {
+      "label": "ssoLink api error no text",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser",
+          "directadmin_password": "plainpw"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=1"
+        }
+      ]
+    },
+    {
+      "label": "ssoLink unexpected",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser",
+          "directadmin_password": "plainpw"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "hello=1"
+        }
+      ]
+    },
+    {
+      "label": "ssoLink http error",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser",
+          "directadmin_password": "plainpw"
+        }
+      ],
+      "http": [
+        {
+          "status": 401,
+          "body": "no"
+        }
+      ]
+    },
+    {
+      "label": "ssoLink missing details",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser",
+          "directadmin_password": "plainpw"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=0"
+        }
+      ]
+    },
+    {
+      "label": "ssoLink incomplete",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser"
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "ssoLink encrypted password",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "package": "starter",
+          "ip": "203.0.113.5"
+        },
+        {
+          "directadmin_username": "dauser",
+          "directadmin_password": "eyJpdiI6IjM1dlYzNGRZUGNWSUQyekNmQVZZOGc9PSIsInZhbHVlIjoidmczTmpNNmFxaTNMNzYxK0hCVEQ3dz09IiwibWFjIjoiNDY5MDdhZTA1M2RjNThkZmY4YjdiMWQ2NTc0YzMzMGExOTAzNWMxZDM4Y2Q5MjI4NDcxYjYwMjIwYzAzMTYyZCIsInRhZyI6IiJ9"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "error=0&details=https%3A%2F%2Fda.example.com%2Fkey"
+        }
+      ]
+    },
+    {
+      "label": "accountPassword encrypted",
+      "method": "accountPassword",
+      "args": [
+        "eyJpdiI6IjM1dlYzNGRZUGNWSUQyekNmQVZZOGc9PSIsInZhbHVlIjoidmczTmpNNmFxaTNMNzYxK0hCVEQ3dz09IiwibWFjIjoiNDY5MDdhZTA1M2RjNThkZmY4YjdiMWQ2NTc0YzMzMGExOTAzNWMxZDM4Y2Q5MjI4NDcxYjYwMjIwYzAzMTYyZCIsInRhZyI6IiJ9"
+      ],
+      "http": []
+    },
+    {
+      "label": "accountPassword empty",
+      "method": "accountPassword",
+      "args": [
+        ""
+      ],
+      "http": []
+    },
+    {
+      "label": "accountPassword null",
+      "method": "accountPassword",
+      "args": [
+        null
+      ],
+      "http": []
+    },
+    {
+      "label": "accountPassword plain",
+      "method": "accountPassword",
+      "args": [
+        "notencrypted"
+      ],
+      "http": []
+    }
+  ],
+  "now": "2026-12-17 12:00:00"
+}

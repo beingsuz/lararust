@@ -1,0 +1,847 @@
+{
+  "config": {
+    "host": "https://convoy.example.com/",
+    "api_key": "cv-key"
+  },
+  "fixtures": [
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (1, 'Ada', 'Lovelace', 'ada@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (2, 'Grace', 'Hopper', 'grace@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO categories (id, slug, name, full_slug, sort, created_at, updated_at) VALUES (1, 'hosting', 'Hosting', 'hosting', 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO products (id, category_id, name, slug, sort, allow_quantity, created_at, updated_at, hidden) VALUES (1, 1, 'Small Plan', 'small-plan', 0, 'disabled', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0)",
+    "INSERT INTO plans (id, name, priceable_type, priceable_id, type, billing_period, billing_unit, sort) VALUES (1, 'Monthly', 'App\\Models\\Product', 1, 'recurring', 1, 'month', 0)",
+    "INSERT INTO orders (id, user_id, currency_code, created_at, updated_at) VALUES (1, 1, 'USD', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (1, 'active', 1, 1, 1, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (2, 'active', 1, 1, 2, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO settings (id, key, value, type, settingable_type, settingable_id, created_at, updated_at) VALUES (900, 'node', '3', 'string', 'App\\Models\\Product', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (1, 'Convoy Server UUID', 'server_uuid', 'uuid-1', 'App\\Models\\Service', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+  ],
+  "calls": [
+    {
+      "label": "testConfig ok",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        }
+      ]
+    },
+    {
+      "label": "testConfig error message",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 422,
+          "body": "{\"message\": \"Unauthenticated.\"}"
+        }
+      ]
+    },
+    {
+      "label": "testConfig empty body 200",
+      "method": "testConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "getConfig",
+      "method": "getConfig",
+      "args": [],
+      "http": []
+    },
+    {
+      "label": "getProductConfig",
+      "method": "getProductConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 3, \"name\": \"node-a\"}, {\"id\": 4, \"name\": \"node-b\"}]}"
+        }
+      ]
+    },
+    {
+      "label": "getProductConfig error",
+      "method": "getProductConfig",
+      "args": [],
+      "http": [
+        {
+          "status": 422,
+          "body": "{\"message\": \"nope\"}"
+        }
+      ]
+    },
+    {
+      "label": "getCheckoutConfig",
+      "method": "getCheckoutConfig",
+      "args": [
+        {
+          "__model": "App\\Models\\Product",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"templates\": [[{\"uuid\": \"t1\", \"name\": \"Debian 12\"}, {\"uuid\": \"t2\", \"name\": \"Ubuntu 24\"}]]}]}"
+        }
+      ]
+    },
+    {
+      "label": "getCheckoutConfig error",
+      "method": "getCheckoutConfig",
+      "args": [
+        {
+          "__model": "App\\Models\\Product",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 422,
+          "body": "{\"message\": \"node missing\"}"
+        }
+      ]
+    },
+    {
+      "label": "createServer new user",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "os": "tpl-1",
+          "hostname": "vps.example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 11}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": {\"id\": 5}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": {\"uuid\": \"srv-uuid-9\", \"id\": 77}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer existing user ipv6",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "2",
+          "start_on_create": "0",
+          "node": "3"
+        },
+        {
+          "os": "tpl-1",
+          "hostname": "vps.example.com",
+          "password": "Secret1!x"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 11}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 21}, {\"id\": 22}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 5}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": {\"uuid\": \"srv-uuid-9\", \"id\": 77}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer no ips bandwidth",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "100",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "0",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "os": "tpl-1",
+          "hostname": "vps.example.com",
+          "cpu": "4",
+          "start_on_create": false
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 6}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": {\"uuid\": \"srv-uuid-9\", \"id\": 77}}"
+        }
+      ]
+    },
+    {
+      "label": "createServer missing data",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "0",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "os": "tpl-1",
+          "hostname": "vps.example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 5}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"meta\": 1}"
+        }
+      ]
+    },
+    {
+      "label": "createServer api error",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "0",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "os": "tpl-1",
+          "hostname": "vps.example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 5}]}"
+        },
+        {
+          "status": 422,
+          "body": "{\"message\": \"The hostname is invalid.\"}"
+        }
+      ]
+    },
+    {
+      "label": "createServer user create fails",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "0",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "os": "tpl-1",
+          "hostname": "vps.example.com"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 422,
+          "body": "{\"message\": \"email taken\"}"
+        }
+      ]
+    },
+    {
+      "label": "createServer missing os",
+      "method": "createServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "hostname": "h"
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "upgradeServer",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "server_uuid": "uuid-1",
+          "ipv4": "2",
+          "ipv6": "1"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": {\"node_id\": 3, \"limits\": {\"addresses\": {\"ipv4\": [{\"id\": 11}], \"ipv6\": []}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 12}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 31}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": {\"uuid\": \"uuid-1\"}}"
+        }
+      ]
+    },
+    {
+      "label": "upgradeServer no growth",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "server_uuid": "uuid-1"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": {\"node_id\": 3, \"limits\": {\"addresses\": {\"ipv4\": [{\"id\": 11}], \"ipv6\": [{\"id\": 40}]}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": {\"uuid\": \"uuid-1\"}}"
+        }
+      ]
+    },
+    {
+      "label": "upgradeServer failed update",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "server_uuid": "uuid-1"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": {\"node_id\": 3, \"limits\": {\"addresses\": {\"ipv4\": [{\"id\": 11}], \"ipv6\": []}}}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"ok\": 1}"
+        }
+      ]
+    },
+    {
+      "label": "upgradeServer error",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "server_uuid": "uuid-1"
+        }
+      ],
+      "http": [
+        {
+          "status": 422,
+          "body": "{\"message\": \"gone\"}"
+        }
+      ]
+    },
+    {
+      "label": "upgradeServer no uuid",
+      "method": "upgradeServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "suspend",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "server_uuid": "uuid-1"
+        }
+      ],
+      "http": [
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "suspend error",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "server_uuid": "uuid-1"
+        }
+      ],
+      "http": [
+        {
+          "status": 422,
+          "body": "{\"message\": \"cannot\"}"
+        }
+      ]
+    },
+    {
+      "label": "suspend no uuid",
+      "method": "suspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "unsuspend",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "server_uuid": "uuid-1"
+        }
+      ],
+      "http": [
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "unsuspend no uuid",
+      "method": "unsuspendServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "terminate",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "server_uuid": "uuid-1"
+        }
+      ],
+      "http": [
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "terminate error keeps property",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {
+          "server_uuid": "uuid-1"
+        }
+      ],
+      "http": [
+        {
+          "status": 422,
+          "body": "{\"message\": \"busy\"}"
+        }
+      ]
+    },
+    {
+      "label": "terminate no uuid",
+      "method": "terminateServer",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        },
+        {
+          "cpu": "2",
+          "ram": "2048",
+          "disk": "20480",
+          "bandwidth": "0",
+          "snapshot": "1",
+          "backups": "2",
+          "ipv4": "1",
+          "ipv6": "0",
+          "start_on_create": "1",
+          "node": "3"
+        },
+        {}
+      ],
+      "http": []
+    },
+    {
+      "label": "getActions",
+      "method": "getActions",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": []
+    },
+    {
+      "label": "ssoLink existing user",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 5}]}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": {\"token\": \"tok123\"}}"
+        }
+      ]
+    },
+    {
+      "label": "ssoLink new user",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": {\"id\": 8}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": {\"token\": \"tok456\"}}"
+        }
+      ]
+    },
+    {
+      "label": "ssoLink error",
+      "method": "ssoLink",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 5}]}"
+        },
+        {
+          "status": 422,
+          "body": "{\"message\": \"no sso\"}"
+        }
+      ]
+    }
+  ],
+  "now": "2026-12-17 12:00:00"
+}
