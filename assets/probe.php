@@ -202,7 +202,7 @@ foreach ($classes as $class) {
                 'incrementing' => $model->getIncrementing(),
                 'timestamps' => $model->usesTimestamps(),
                 'fillable' => $model->getFillable(),
-                'guarded' => $model->getGuarded(),
+                'guarded' => array_values((array) ($model->getGuarded() ?: [])),
                 'hidden' => $model->getHidden(),
                 'visible' => $model->getVisible(),
                 'casts' => (object) $model->getCasts(),
