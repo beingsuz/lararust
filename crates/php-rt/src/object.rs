@@ -37,6 +37,14 @@ pub trait Object: Send + Sync {
     fn to_string(&self) -> Option<String> {
         None
     }
+
+    fn instance_of(&self, class: &str) -> bool {
+        same_class(self.class(), class)
+    }
+}
+
+pub fn same_class(a: &str, b: &str) -> bool {
+    a.trim_start_matches('\\').eq_ignore_ascii_case(b.trim_start_matches('\\'))
 }
 
 #[derive(Clone)]
@@ -70,6 +78,10 @@ impl ObjectRef {
 
     pub fn to_string(&self) -> Option<String> {
         self.0.to_string()
+    }
+
+    pub fn instance_of(&self, class: &str) -> bool {
+        self.0.instance_of(class)
     }
 
     pub fn ptr_eq(&self, other: &Self) -> bool {
