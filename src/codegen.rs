@@ -316,9 +316,6 @@ pub fn units(probe: &Probe) -> Vec<Unit> {
     let mut units = Vec::new();
     let mut closures = 0;
     for route in probe.app_routes() {
-        if route.action == "other" && route.source.is_none() {
-            continue;
-        }
         let (file, function) = match (route.controller.as_deref(), route.method.as_deref()) {
             (Some(controller), Some(method)) => {
                 let resource = snake(class_basename(controller).trim_end_matches("Controller"));

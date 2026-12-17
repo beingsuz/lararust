@@ -59,7 +59,7 @@ pub fn binary(rust_app: &Path) -> Result<PathBuf> {
     let target = std::env::var("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| rust_app.join("target"));
-    Ok(target.join("debug").join(name))
+    Ok(std::path::absolute(target.join("debug").join(name))?)
 }
 
 pub fn start(rust_app: &Path, state: &State, workspace: &Workspace) -> Result<Apps> {
