@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use tree_sitter::Node;
@@ -18,6 +18,7 @@ pub struct Scope<'f, 's> {
     pub class: String,
     pub parent: Option<String>,
     pub methods: BTreeSet<String>,
+    pub params: Rc<BTreeMap<String, Vec<(String, Option<String>)>>>,
     pub this: &'static str,
     pub try_depth: usize,
     pub breakables: Vec<Breakable>,
@@ -34,6 +35,7 @@ impl<'f, 's> Scope<'f, 's> {
             class,
             parent,
             methods,
+            params: Rc::new(BTreeMap::new()),
             this: "self",
             try_depth: 0,
             breakables: Vec::new(),

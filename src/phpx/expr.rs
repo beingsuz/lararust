@@ -512,6 +512,45 @@ fn arguments<'t>(scope: &Scope, node: Option<Node<'t>>) -> (Vec<String>, Vec<Nod
     (values, nodes, flagged)
 }
 
+fn argument_names(scope: &Scope, node: Option<Node>) -> Vec<Option<String>> {
+    let Some(node) = node else { return Vec::new() };
+    node.named_children(&mut node.walk())
+        .filter(|a| a.kind() == "argument")
+        .map(|a| a.child_by_field_name("name").map(|n| scope.file.text(n).to_owned()))
+        .collect()
+}
+
+fn own_method_args(scope: &Scope, method: &str, args_node: Option<Node>, values: &[String]) -> String {
+    let names = argument_names(scope, args_node);
+    let Some(params) = scope.params.get(&method.to_ascii_lowercase()) else {
+        return vec_args(values);
+    };
+    if names.iter().all(Option::is_none) {
+        return vec_args(values);
+    }
+    let mut slots: Vec<Option<String>> = vec![None; params.len()];
+    for (i, (name, value)) in names.iter().zip(values).enumerate() {
+        let index = match name {
+            Some(name) => params.iter().position(|(p, _)| p == name),
+            None => Some(i),
+        };
+        if let Some(index) = index.filter(|i| *i < slots.len()) {
+            slots[index] = Some(value.clone());
+        }
+    }
+    let last = slots.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+    let filled: Vec<String> = slots[..last]
+        .iter()
+        .zip(params)
+        .map(|(slot, (_, default))| {
+            slot.clone()
+                .or_else(|| default.clone())
+                .unwrap_or_else(|| NULL.into())
+        })
+        .collect();
+    vec_args(&filled)
+}
+
 fn named_arguments(scope: &Scope, node: Option<Node>) -> Option<String> {
     let file = scope.file;
     let node = node?;
@@ -623,14 +662,15 @@ fn member_call(scope: &Scope, node: Node, nullsafe: bool) -> String {
     let Some(object) = node.child_by_field_name("object") else {
         return file.unsupported(node, "method call");
     };
-    let (values, _, _) = arguments(scope, node.child_by_field_name("arguments"));
+    let args_node = node.child_by_field_name("arguments");
+    let (values, _, _) = arguments(scope, args_node);
     let name_node = node.child_by_field_name("name");
     let static_name = name_node.filter(|n| n.kind() == "name").map(|n| file.text(n).to_owned());
     if file.text(object) == "$this"
         && let Some(name) = &static_name
         && scope.methods.contains(&name.to_ascii_lowercase())
     {
-        return format!("{}.{}({}).await?", scope.this, method_fn(name), vec_args(&values));
+        return format!("{}.{}({}).await?", scope.this, method_fn(name), own_method_args(scope, name, args_node, &values));
     }
     let method = match (&static_name, name_node) {
         (Some(name), _) => format!("{name:?}"),
@@ -674,12 +714,13 @@ fn scoped_call(scope: &Scope, node: Node) -> String {
     let (Some(class), Some(name)) = (node.child_by_field_name("scope"), node.child_by_field_name("name")) else {
         return file.unsupported(node, "static call");
     };
-    let (values, _, _) = arguments(scope, node.child_by_field_name("arguments"));
+    let args_node = node.child_by_field_name("arguments");
+    let (values, _, _) = arguments(scope, args_node);
     let class_text = file.text(class);
     let method = file.text(name);
     match class_text.to_ascii_lowercase().as_str() {
         "self" | "static" if scope.methods.contains(&method.to_ascii_lowercase()) => {
-            format!("{}.{}({}).await?", scope.this, method_fn(method), vec_args(&values))
+            format!("{}.{}({}).await?", scope.this, method_fn(method), own_method_args(scope, method, args_node, &values))
         }
         "parent" => format!(
             "{host}::parent_call(&{}, {:?}, {method:?}, {}).await?",

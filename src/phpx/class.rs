@@ -43,7 +43,23 @@ pub fn translate(file: &File, node: Node) -> ClassOut {
         .filter_map(|m| m.child_by_field_name("name"))
         .map(|n| file.text(n).to_ascii_lowercase())
         .collect();
-    let scope = Scope::new(file, fqcn.clone(), parent.clone(), method_names.clone());
+    let mut scope = Scope::new(file, fqcn.clone(), parent.clone(), method_names.clone());
+    let mut params = std::collections::BTreeMap::new();
+    for method in &methods {
+        let Some(name) = method.child_by_field_name("name") else { continue };
+        let mut list = Vec::new();
+        if let Some(formal) = method.child_by_field_name("parameters") {
+            for param in formal.named_children(&mut formal.walk()) {
+                let Some(pname) = param.child_by_field_name("name") else { continue };
+                let default = param
+                    .child_by_field_name("default_value")
+                    .map(|d| super::expr::expr(&scope, d));
+                list.push((file.text(pname).trim_start_matches('$').to_owned(), default));
+            }
+        }
+        params.insert(file.text(name).to_ascii_lowercase(), list);
+    }
+    scope.params = std::rc::Rc::new(params);
     let host = &file.host;
     let ident = rust_ident(&name);
     let mut out = String::new();
