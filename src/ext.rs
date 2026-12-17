@@ -75,7 +75,7 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
     std::fs::write(
         out.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\nphp-rt = {{ path = {:?} }}\npaymenter-ext = {{ path = {:?} }}\n",
+            "[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[dependencies]\nphp-rt = {{ path = {:?} }}\npaymenter-ext = {{ path = {:?} }}\n",
             runtime_crates.join("php-rt").display().to_string(),
             runtime_crates.join("paymenter-ext").display().to_string()
         ),

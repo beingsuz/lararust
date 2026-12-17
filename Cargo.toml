@@ -29,6 +29,7 @@ tree-sitter-php = "0.25.1"
 ureq = "2"
 walkdir = "2"
 php-rt = { path = "crates/php-rt" }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [workspace]
 members = [".", "crates/php-rt", "crates/paymenter-ext"]

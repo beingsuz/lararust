@@ -7,6 +7,7 @@ mod codegen;
 mod db;
 mod ext;
 mod ext_gate;
+mod ext_install;
 mod gate;
 mod migrations;
 mod models_gen;
@@ -122,6 +123,16 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long)]
         out: PathBuf,
+        #[arg(long, default_value = "crates")]
+        runtime_crates: PathBuf,
+    },
+    #[command(about = "Install an uploaded extension zip: PHP original, Rust conversion, gate")]
+    ExtInstall {
+        zip: PathBuf,
+        #[arg(long)]
+        php_app: PathBuf,
+        #[arg(long)]
+        rust_app: PathBuf,
         #[arg(long, default_value = "crates")]
         runtime_crates: PathBuf,
     },
@@ -312,6 +323,16 @@ fn run(cli: Cli) -> Result<()> {
             for item in &translated.unsupported {
                 eprintln!("unsupported: {item}");
             }
+        }
+        Cmd::ExtInstall { zip, php_app, rust_app, runtime_crates } => {
+            let installed = ext_install::install(&zip, &existing(&php_app)?, &existing(&rust_app)?, &runtime_crates)?;
+            println!(
+                "{} ({}) runs in {}: {}",
+                installed.name,
+                installed.status.kind,
+                installed.status.runs,
+                installed.status.gate.unwrap_or_default()
+            );
         }
         Cmd::ExtGate { crate_dir, php_app, scenario, runtime_crates } => {
             let outcome = ext_gate::run(&existing(&php_app)?, &crate_dir, &scenario, &runtime_crates)?;
