@@ -82,15 +82,6 @@ pub struct Migration {
 }
 
 impl Migration {
-    pub fn is_framework_default(&self) -> bool {
-        matches!(
-            self.name.as_str(),
-            "0001_01_01_000000_create_users_table"
-                | "0001_01_01_000001_create_cache_table"
-                | "0001_01_01_000002_create_jobs_table"
-        )
-    }
-
     pub fn has_unsupported(&self) -> bool {
         self.ops
             .iter()

@@ -29,9 +29,6 @@ pub struct Plan {
 pub fn plan(php_app: &Path, probe: &Probe) -> Result<Plan> {
     let mut items = Vec::new();
     for migration in migrations::load_all(php_app)? {
-        if migration.is_framework_default() {
-            continue;
-        }
         let (_, notes) = migrations::to_rust(&migration);
         let path = if migration.has_unsupported() {
             "manual"

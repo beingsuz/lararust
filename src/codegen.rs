@@ -35,7 +35,14 @@ pub fn scaffold(php_app: &Path, rust_app: &Path, skeleton: &Path, probe: &Probe)
 
     let migrations = migrations::load_all(php_app)?;
     let tables = migrations::replay(&migrations);
-    for migration in migrations.iter().filter(|m| !m.is_framework_default()) {
+    for entry in std::fs::read_dir(rust_app.join("database/migrations"))? {
+        let path = entry?.path();
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        if path.extension().is_some_and(|e| e == "rs") && stem != "mod" {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    for migration in &migrations {
         let (code, notes) = migrations::to_rust(migration);
         let file = format!("database/migrations/{}.rs", migration.name);
         write(rust_app, &file, &code, &mut report)?;
