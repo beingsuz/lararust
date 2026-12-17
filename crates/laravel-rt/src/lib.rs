@@ -90,3 +90,5 @@ async fn times(args: &[Value]) -> Result<Value> {
     }
     Ok(helpers::collection(util::list(items)))
 }
+
+pub use random::set_deterministic;

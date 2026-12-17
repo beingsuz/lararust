@@ -2,11 +2,29 @@ use std::collections::hash_map::RandomState;
 use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
 use std::io::Read;
+use std::sync::Mutex;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
+static DETERMINISTIC: Mutex<Option<i64>> = Mutex::new(None);
+
+pub fn set_deterministic(seed: Option<i64>) {
+    *DETERMINISTIC.lock().expect("rng") = seed;
+}
+
+fn deterministic_next() -> Option<i64> {
+    let mut state = DETERMINISTIC.lock().expect("rng");
+    let current = (*state)?;
+    let next = (current * 1_103_515_245 + 12_345) & 0x7fff_ffff;
+    *state = Some(next);
+    Some(next)
+}
+
 pub fn random_bytes(count: usize) -> Vec<u8> {
+    if DETERMINISTIC.lock().expect("rng").is_some() {
+        return (0..count).map(|_| ((deterministic_next().unwrap_or(0) >> 16) & 0xff) as u8).collect();
+    }
     let mut buffer = vec![0u8; count];
     let filled = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buffer)).is_ok();
     if !filled {
@@ -23,6 +41,9 @@ fn fallback_fill(buffer: &mut [u8]) {
 }
 
 pub fn random_int(max_inclusive: usize) -> usize {
+    if let Some(next) = deterministic_next() {
+        return (next as u64 % (max_inclusive as u64 + 1)) as usize;
+    }
     let bytes = random_bytes(8);
     let word = u64::from_le_bytes(bytes.try_into().expect("eight bytes"));
     (word % (max_inclusive as u64 + 1)) as usize
