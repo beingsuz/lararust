@@ -188,6 +188,63 @@ impl Value {
         }
     }
 
+    fn warning_type(&self) -> &'static str {
+        match self {
+            Value::Bool(true) => "true",
+            Value::Bool(false) => "false",
+            other => other.type_name(),
+        }
+    }
+
+    pub fn index_strict(&self, key: impl Into<Value>) -> Result<Value> {
+        let key = key.into();
+        match self {
+            Value::Array(a) => a.get(&key).cloned().ok_or_else(|| {
+                let shown = match Key::from_value(&key) {
+                    Key::Int(i) => i.to_string(),
+                    Key::Str(s) => format!("\"{s}\""),
+                };
+                Error::of("ErrorException", format!("Undefined array key {shown}"))
+            }),
+            Value::Str(s) => {
+                if matches!(key, Value::Str(_)) && !key.is_numeric() {
+                    return Err(Error::type_error("Cannot access offset of type string on string"));
+                }
+                let len = s.len() as i64;
+                let i = key.to_int();
+                let position = if i < 0 { len + i } else { i };
+                if (0..len).contains(&position) {
+                    Ok(self.index(key))
+                } else {
+                    Err(Error::of("ErrorException", format!("Uninitialized string offset {i}")))
+                }
+            }
+            Value::Object(o) => Ok(o.get(&key.to_php_string())),
+            other => Err(Error::of(
+                "ErrorException",
+                format!("Trying to access array offset on {}", other.warning_type()),
+            )),
+        }
+    }
+
+    pub async fn fetch_index_strict(&self, key: impl Into<Value>) -> Result<Value> {
+        let key = key.into();
+        match self {
+            Value::Object(o) => o.fetch(&key.to_php_string()).await,
+            other => other.index_strict(key),
+        }
+    }
+
+    pub async fn fetch_strict(&self, name: &str) -> Result<Value> {
+        match self {
+            Value::Object(o) => o.fetch(name).await,
+            other => Err(Error::of(
+                "ErrorException",
+                format!("Attempt to read property \"{name}\" on {}", other.warning_type()),
+            )),
+        }
+    }
+
     pub async fn fetch(&self, name: &str) -> Result<Value> {
         match self {
             Value::Object(o) => o.fetch(name).await,
