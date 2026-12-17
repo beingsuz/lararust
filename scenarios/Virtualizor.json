@@ -1,0 +1,27 @@
+{
+  "config": {"key": "apikey", "password": "apipass", "ip": "10.0.0.5", "port": "4085", "client_port": "4083"},
+  "now": "2026-12-17 12:00:00",
+  "fixtures": [
+    "INSERT INTO users (id, first_name, last_name, email, password, created_at, updated_at) VALUES (1, 'Ada', 'Lovelace', 'ada@example.com', 'x', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO categories (id, slug, name, full_slug, sort, created_at, updated_at) VALUES (1, 'vps', 'VPS', 'vps', 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO products (id, category_id, name, slug, sort, allow_quantity, created_at, updated_at, hidden) VALUES (1, 1, 'Small VPS', 'small-vps', 0, 'disabled', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 0)",
+    "INSERT INTO plans (id, name, priceable_type, priceable_id, type, billing_period, billing_unit, sort) VALUES (1, 'Monthly', 'App\\Models\\Product', 1, 'recurring', 1, 'month', 0)",
+    "INSERT INTO orders (id, user_id, currency_code, created_at, updated_at) VALUES (1, 1, 'USD', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO services (id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, created_at, updated_at) VALUES (1, 'active', 1, 1, 1, 'USD', 1, 10, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    "INSERT INTO properties (id, name, key, value, model_type, model_id, created_at, updated_at) VALUES (1, 'Virtualizor Server ID', 'server_id', '101', 'App\\Models\\Service', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+  ],
+  "calls": [
+    {"label": "testConfig ok", "method": "testConfig", "args": [], "http": [{"status": 200, "body": "{\"users\": {\"5\": {\"uid\": 5, \"email\": \"a@b.c\"}}}"}]},
+    {"label": "testConfig server error", "method": "testConfig", "args": [], "http": [{"status": 500, "body": "{\"error\": \"boom\"}"}]},
+    {"label": "getProductConfig", "method": "getProductConfig", "args": [], "http": [
+      {"status": 200, "body": "{\"plans\": {\"1\": {\"plan_name\": \"Basic\"}, \"2\": {\"plan_name\": \"Pro\"}}}"},
+      {"status": 200, "body": "{\"globals\": {\"virts\": {\"kvm\": \"KVM\", \"openvz\": \"OpenVZ\"}}}"}
+    ]},
+    {"label": "suspend", "method": "suspendServer", "args": [{"__model": "App\\Models\\Service", "id": 1}, {}, {"server_id": "101"}], "http": [{"status": 200, "body": "{\"done\": 1}"}]},
+    {"label": "unsuspend", "method": "unsuspendServer", "args": [{"__model": "App\\Models\\Service", "id": 1}, {}, {"server_id": "101"}], "http": [{"status": 200, "body": "{\"done\": 1}"}]},
+    {"label": "suspend without server", "method": "suspendServer", "args": [{"__model": "App\\Models\\Service", "id": 1}, {}, {}], "http": []},
+    {"label": "terminate", "method": "terminateServer", "args": [{"__model": "App\\Models\\Service", "id": 1}, {}, {"server_id": "101"}], "http": [{"status": 200, "body": "{\"done\": 1}"}]},
+    {"label": "terminate refused", "method": "terminateServer", "args": [{"__model": "App\\Models\\Service", "id": 1}, {}, {"server_id": "101"}], "http": [{"status": 200, "body": "{\"done\": 0}"}]},
+    {"label": "getActions", "method": "getActions", "args": [{"__model": "App\\Models\\Service", "id": 1}, {}, {"server_id": "101"}], "http": []}
+  ]
+}
