@@ -126,15 +126,15 @@ pub fn field(name: &str, rules: &[String], probe: &Probe, column: Option<(&str, 
                 Kind::List => format!("min_items({0}), max_items({0})", p(0)),
                 _ => format!("min_length({0}), max_length({0})", p(0)),
             }),
-            "in" => Some(format!("one_of({})", quoted(&params))),
-            "not_in" => Some(format!("not_one_of({})", quoted(&params))),
+            "in" => Some(format!("one_of([{}])", quoted(&params))),
+            "not_in" => Some(format!("not_one_of([{}])", quoted(&params))),
             "enum" => {
                 out.notes.push(format!(
                     "`{name}` used Rule::enum({}); consider a #[derive(Enum)] type",
                     p(0)
                 ));
                 Some(format!(
-                    "one_of({})",
+                    "one_of([{}])",
                     quoted(&split_params(&params[1..].join(",")))
                 ))
             }
@@ -304,7 +304,7 @@ mod tests {
             None,
         );
         assert_eq!(f.ty, "Sometimes<Option<String>>");
-        assert_eq!(f.attrs, vec!["one_of(\"draft\", \"published\")"]);
+        assert_eq!(f.attrs, vec!["one_of([\"draft\", \"published\"])"]);
 
         let f = field(
             "category_id",
