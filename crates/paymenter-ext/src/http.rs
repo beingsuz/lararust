@@ -230,10 +230,9 @@ impl ResponseObject {
     fn request_exception(&self) -> Error {
         let summary: String = self.response.body.chars().take(120).collect();
         let ellipsis = if self.response.body.chars().count() > 120 { " (truncated...)" } else { "" };
-        let reason = reason_phrase(self.response.status);
         Error::of(
             "Illuminate\\Http\\Client\\RequestException",
-            format!("HTTP request returned status code {} {reason}:\n{summary}{ellipsis}\n", self.response.status),
+            format!("HTTP request returned status code {}:\n{summary}{ellipsis}\n", self.response.status),
         )
     }
 
@@ -315,25 +314,6 @@ impl Object for ResponseObject {
 
     fn to_string(&self) -> Option<String> {
         Some(self.response.body.clone())
-    }
-}
-
-fn reason_phrase(status: u16) -> &'static str {
-    match status {
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        402 => "Payment Required",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        409 => "Conflict",
-        422 => "Unprocessable Content",
-        429 => "Too Many Requests",
-        500 => "Internal Server Error",
-        502 => "Bad Gateway",
-        503 => "Service Unavailable",
-        504 => "Gateway Timeout",
-        _ => "",
     }
 }
 
