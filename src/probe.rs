@@ -107,6 +107,9 @@ pub struct Relation {
     pub pivot_table: Option<String>,
     pub foreign_pivot_key: Option<String>,
     pub related_pivot_key: Option<String>,
+    pub related_key: Option<String>,
+    pub morph_type: Option<String>,
+    pub morph_class: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

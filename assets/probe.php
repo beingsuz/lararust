@@ -235,11 +235,17 @@ foreach ($classes as $class) {
                         continue;
                     }
                     $related = $relation->getRelated();
-                    $info = ['name' => $method->name, 'type' => class_basename($relation), 'related' => get_class($related), 'related_table' => $related->getTable()];
+                    $info = ['name' => $method->name, 'type' => class_basename($relation), 'related' => get_class($related), 'related_table' => $related->getTable(), 'related_key' => $related->getKeyName()];
                     foreach (['foreign_key' => 'getForeignKeyName', 'owner_key' => 'getOwnerKeyName', 'local_key' => 'getLocalKeyName'] as $key => $getter) {
                         if (method_exists($relation, $getter)) {
                             $info[$key] = $relation->{$getter}();
                         }
+                    }
+                    if (method_exists($relation, 'getMorphType')) {
+                        $info['morph_type'] = $relation->getMorphType();
+                    }
+                    if (method_exists($relation, 'getMorphClass')) {
+                        $info['morph_class'] = $relation->getMorphClass();
                     }
                     if ($relation instanceof BelongsToMany) {
                         $info['pivot_table'] = $relation->getTable();
