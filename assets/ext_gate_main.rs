@@ -11,6 +11,9 @@ fn normalize<'a>(value: Value) -> php_rt::BoxFuture<'a, php_rt::Result<serde_jso
                 normalize(value.call("all", vec![]).await?).await?
             }
             Value::Object(o) if o.class().contains("Carbon") => value.call("toJSON", vec![]).await?.to_json(),
+            Value::Object(o) if o.class() == "Illuminate\\Support\\HtmlString" => {
+                serde_json::json!({"__html": value.call("toHtml", vec![]).await?.to_php_string()})
+            }
             Value::Object(o) if paymenter_ext::orm::meta::get(o.class()).is_some() => {
                 let class = o.class().to_owned();
                 let attributes = normalize(value.call("toArray", vec![]).await?).await?;

@@ -130,6 +130,9 @@ pub fn run(php_app: &Path, crate_dir: &Path, scenario: &Path, runtime_crates: &P
     let script = dir.join("ext_runner.php");
     std::fs::write(&script, PHP_RUNNER)?;
     php::command(php_app, &fixture_db).arg(&script).arg(php_app).arg("--warmup").output()?;
+    let app_config = marker_json(
+        &php::command(php_app, &fixture_db).arg(&script).arg(php_app).arg("--config").arg(&class).output()?.stdout,
+    )?;
     let before = db::snapshot(&fixture_db)?;
     let mut outcome = Outcome { passed: 0, failed: 0 };
     for (i, call) in scenario["calls"].as_array().into_iter().flatten().enumerate() {
@@ -138,6 +141,7 @@ pub fn run(php_app: &Path, crate_dir: &Path, scenario: &Path, runtime_crates: &P
         if call.get("config").is_none() {
             call["config"] = scenario["config"].clone();
         }
+        call["app_config"] = app_config.clone();
         if call.get("now").is_none() {
             call["now"] = scenario.get("now").cloned().unwrap_or(json!("2026-01-01 00:00:00"));
         }

@@ -89,6 +89,86 @@ impl SqliteRuntime {
     }
 }
 
+impl SqliteRuntime {
+    fn base_url(&self) -> String {
+        self.config
+            .pointer("/app/url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("http://localhost")
+            .trim_end_matches('/')
+            .to_owned()
+    }
+
+    async fn route(&self, args: &[Value]) -> Result<Value> {
+        let name = args.first().map(Value::to_php_string).unwrap_or_default();
+        let Some(uri) = self.config.pointer(&format!("/routes/{}/uri", name.replace('~', "~0").replace('/', "~1"))).and_then(|v| v.as_str()) else {
+            return Err(Error::of(
+                "Symfony\\Component\\Routing\\Exception\\RouteNotFoundException",
+                format!("Route [{name}] not defined."),
+            ));
+        };
+        let params = match args.get(1) {
+            Some(Value::Array(items)) => items.iter().map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>(),
+            Some(Value::Null) | None => Vec::new(),
+            Some(other) => vec![(Key::Int(0), other.clone())],
+        };
+        let mut positional = params.iter().filter(|(k, _)| matches!(k, Key::Int(_))).map(|(_, v)| v.clone()).collect::<std::collections::VecDeque<_>>();
+        let mut used = Vec::new();
+        let mut path = String::new();
+        let mut rest = uri;
+        while let Some(open) = rest.find('{') {
+            path.push_str(&rest[..open]);
+            let close = rest[open..].find('}').map_or(rest.len(), |c| open + c);
+            let placeholder = &rest[open + 1..close];
+            let optional = placeholder.ends_with('?');
+            let key = placeholder.trim_end_matches('?');
+            let named = params.iter().find(|(k, _)| k.to_string() == key).map(|(_, v)| v.clone());
+            let value = match named {
+                Some(v) => {
+                    used.push(key.to_owned());
+                    Some(v)
+                }
+                None => positional.pop_front(),
+            };
+            match value {
+                Some(v) => path.push_str(&self.route_segment(&v).await?),
+                None if optional => {
+                    if path.ends_with('/') {
+                        path.pop();
+                    }
+                }
+                None => {
+                    return Err(Error::of(
+                        "Illuminate\\Routing\\Exceptions\\UrlGenerationException",
+                        format!("Missing required parameter for [Route: {name}] [URI: {uri}] [Missing parameter: {key}]."),
+                    ));
+                }
+            }
+            rest = rest.get(close + 1..).unwrap_or("");
+        }
+        path.push_str(rest);
+        let extra: Vec<(Key, Value)> = params
+            .into_iter()
+            .filter(|(k, _)| matches!(k, Key::Str(s) if !used.contains(s)))
+            .collect();
+        let mut url = format!("{}/{}", self.base_url(), path.trim_start_matches('/'));
+        if !extra.is_empty() {
+            let query = php_rt::builtins::http_build_query(&[Value::from(Array::from_pairs(extra))])?;
+            url.push('?');
+            url.push_str(&query.to_php_string());
+        }
+        Ok(Value::Str(url))
+    }
+
+    async fn route_segment(&self, value: &Value) -> Result<String> {
+        let raw = match value {
+            Value::Object(_) => value.call("getKey", vec![]).await?.to_php_string(),
+            other => other.to_php_string(),
+        };
+        Ok(php_rt::builtins::rawurlencode(&[Value::Str(raw)])?.to_php_string())
+    }
+}
+
 impl Runtime for SqliteRuntime {
     fn http(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse>> {
         Box::pin(async move {
@@ -116,9 +196,15 @@ impl Runtime for SqliteRuntime {
                     Some(Ok(found.cloned().map(Value::from).unwrap_or_else(|| args.get(1).cloned().unwrap_or_default())))
                 }
                 "__" | "trans" => Some(Ok(args.first().cloned().unwrap_or_default())),
-                "route" | "url" => {
-                    let base = self.config.pointer("/app/url").and_then(|v| v.as_str()).unwrap_or("http://localhost");
-                    Some(Ok(Value::Str(format!("{base}/{}", args.first().map(Value::to_php_string).unwrap_or_default()))))
+                "route" => Some(self.route(&args).await),
+                "url" => {
+                    let base = self.base_url();
+                    let path = args.first().map(Value::to_php_string).unwrap_or_default();
+                    Some(Ok(Value::Str(if path.starts_with("http://") || path.starts_with("https://") {
+                        path
+                    } else {
+                        format!("{base}/{}", path.trim_start_matches('/'))
+                    })))
                 }
                 _ => None,
             }

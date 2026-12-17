@@ -42,15 +42,52 @@ function lararust_shuffle($array)
     return $items;
 }
 
-foreach (['Support/Str.php', 'Collections/Arr.php'] as $relative) {
+function lararust_pick_keys($array, $requested)
+{
+    $keys = array_keys($array);
+    $count = count($keys);
+    if ($requested == 1) {
+        return [$keys[lararust_random_int(0, $count - 1)]];
+    }
+    $indexes = array_slice(lararust_shuffle(range(0, $count - 1)), 0, $requested);
+    sort($indexes);
+    return array_map(fn ($index) => $keys[$index], $indexes);
+}
+
+foreach (['Support/Str.php', 'Collections/Arr.php', 'Encryption/Encrypter.php'] as $relative) {
     $source = file_get_contents($appPath . '/vendor/laravel/framework/src/Illuminate/' . $relative);
-    $source = str_replace(['random_bytes(', 'random_int(', '(new Randomizer)->shuffleArray($array)'], ['\\lararust_random_bytes(', '\\lararust_random_int(', '\\lararust_shuffle($array)'], $source);
+    $source = str_replace(['random_bytes(', 'random_int(', '(new Randomizer)->shuffleArray($array)', '(new Randomizer)->pickArrayKeys($array, $requested)'], ['\\lararust_random_bytes(', '\\lararust_random_int(', '\\lararust_shuffle($array)', '\\lararust_pick_keys($array, $requested)'], $source);
     eval('?>' . $source);
 }
 $app = require $appPath . '/bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 
 if ($callPath === '--warmup') {
+    exit(0);
+}
+
+function lararust_boot_extension($class)
+{
+    $extension = new $class([]);
+    if (method_exists($extension, 'boot')) {
+        $extension->boot();
+    }
+    Illuminate\Support\Facades\Route::getRoutes()->refreshNameLookups();
+}
+
+if ($callPath === '--config') {
+    lararust_boot_extension($argv[3]);
+    $routes = [];
+    foreach (Illuminate\Support\Facades\Route::getRoutes() as $route) {
+        if ($route->getName()) {
+            $routes[$route->getName()] = ['uri' => $route->uri(), 'methods' => $route->methods()];
+        }
+    }
+    echo "\n__LARARUST__" . json_encode([
+        'app' => ['url' => config('app.url'), 'key' => config('app.key'), 'cipher' => config('app.cipher'), 'name' => config('app.name')],
+        'settings' => config('settings') ?? [],
+        'routes' => $routes,
+    ]);
     exit(0);
 }
 
@@ -103,6 +140,12 @@ function lararust_normalize($value)
     }
     return $value;
 }
+
+$namespace = substr($call['class'], 0, (int) strrpos($call['class'], '\\'));
+if ($namespace !== '') {
+    eval('namespace ' . $namespace . '; function str_shuffle($string) { return implode(\'\', \\lararust_shuffle(str_split($string))); } function uniqid($prefix = \'\', $more_entropy = false) { return $prefix . sprintf(\'%013x\', \\lararust_next()); } function mt_rand(...$args) { return $args ? \\lararust_random_int($args[0], $args[1]) : \\lararust_next(); } function rand(...$args) { return $args ? \\lararust_random_int($args[0], $args[1]) : \\lararust_next(); } function random_int($min, $max) { return \\lararust_random_int($min, $max); }');
+}
+lararust_boot_extension($call['class']);
 
 $out = ['method' => $call['method']];
 try {

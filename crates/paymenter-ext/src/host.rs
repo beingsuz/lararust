@@ -59,6 +59,9 @@ pub async fn static_call(class: &str, method: &str, args: Vec<Value>) -> Result<
     if let Some(result) = orm::static_call(class, method, args.clone()).await {
         return result;
     }
+    if let Some(result) = crate::paymenter::static_call(class, method, args.clone()).await {
+        return result;
+    }
     if let Some(result) = crate::helpers::static_call(class, method, args.clone()).await {
         return result;
     }
@@ -94,6 +97,9 @@ pub async fn class_const(class: &str, name: &str) -> Result<Value> {
 pub async fn new_object(class: &str, args: Vec<Value>) -> Result<Value> {
     let class = class.trim_start_matches('\\');
     if let Some(result) = orm::new_object(class, args.clone()).await {
+        return result;
+    }
+    if let Some(result) = crate::paymenter::new_object(class, args.clone()).await {
         return result;
     }
     if let Some(result) = crate::helpers::new_object(class, args.clone()).await {
