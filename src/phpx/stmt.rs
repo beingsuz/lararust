@@ -1,0 +1,354 @@
+use std::fmt::Write as _;
+
+use tree_sitter::Node;
+
+use super::expr::{assign_to, expr};
+use super::scope::Scope;
+use super::var;
+
+pub fn block_inner(scope: &Scope, node: Node, indent: &str) -> String {
+    let mut out = String::new();
+    if node.kind() == "compound_statement" || node.kind() == "colon_block" {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            out.push_str(&statement(scope, child, indent));
+        }
+    } else {
+        out.push_str(&statement(scope, node, indent));
+    }
+    out
+}
+
+fn deeper(indent: &str) -> String {
+    format!("{indent}    ")
+}
+
+pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
+    let file = scope.file;
+    match node.kind() {
+        "comment" | "empty_statement" => String::new(),
+        "compound_statement" => format!("{indent}{{\n{}{indent}}}\n", block_inner(scope, node, &deeper(indent))),
+        "expression_statement" => {
+            let Some(inner) = node.named_child(0) else { return String::new() };
+            expression_statement(scope, inner, indent)
+        }
+        "return_statement" => {
+            let value = node
+                .named_child(0)
+                .map(|e| expr(scope, e))
+                .unwrap_or_else(|| "php_rt::Value::Null".into());
+            format!("{indent}{};\n", scope.ret(&value))
+        }
+        "echo_statement" => {
+            let mut out = String::new();
+            for child in node.named_children(&mut node.walk()) {
+                let _ = writeln!(out, "{indent}{}::echo(&{}.try_to_string()?);", file.host, expr(scope, child));
+            }
+            out
+        }
+        "if_statement" => if_statement(scope, node, indent),
+        "foreach_statement" => foreach_statement(scope, node, indent),
+        "while_statement" => while_statement(scope, node, indent),
+        "for_statement" => for_statement(scope, node, indent),
+        "switch_statement" => switch_statement(scope, node, indent),
+        "try_statement" => try_statement(scope, node, indent),
+        "break_statement" | "continue_statement" => jump(scope, node, indent),
+        "unset_statement" => unset(scope, node, indent),
+        other => format!("{indent}{};\n", file.unsupported(node, &format!("statement {other}"))),
+    }
+}
+
+fn expression_statement(scope: &Scope, node: Node, indent: &str) -> String {
+    match node.kind() {
+        "assignment_expression" => {
+            let (Some(left), Some(right)) = (node.child_by_field_name("left"), node.child_by_field_name("right")) else {
+                return String::new();
+            };
+            let value = expr(scope, right);
+            format!("{indent}{}\n", assign_to(scope, left, &value))
+        }
+        _ => format!("{indent}let _ = {};\n", expr(scope, node)),
+    }
+}
+
+fn if_statement(scope: &Scope, node: Node, indent: &str) -> String {
+    let inner = deeper(indent);
+    let condition = node
+        .child_by_field_name("condition")
+        .map(|c| expr(scope, c))
+        .unwrap_or_else(|| "php_rt::Value::Bool(false)".into());
+    let body = node.child_by_field_name("body").map(|b| block_inner(scope, b, &inner)).unwrap_or_default();
+    let mut out = format!("{indent}if {condition}.truthy() {{\n{body}{indent}}}");
+    let mut cursor = node.walk();
+    for alt in node.children_by_field_name("alternative", &mut cursor) {
+        match alt.kind() {
+            "else_if_clause" => {
+                let condition = alt
+                    .child_by_field_name("condition")
+                    .map(|c| expr(scope, c))
+                    .unwrap_or_else(|| "php_rt::Value::Bool(false)".into());
+                let body = alt.child_by_field_name("body").map(|b| block_inner(scope, b, &inner)).unwrap_or_default();
+                let _ = write!(out, " else if {condition}.truthy() {{\n{body}{indent}}}");
+            }
+            "else_clause" => {
+                let body = alt.child_by_field_name("body").map(|b| block_inner(scope, b, &inner)).unwrap_or_default();
+                let _ = write!(out, " else {{\n{body}{indent}}}");
+            }
+            _ => {}
+        }
+    }
+    out.push('\n');
+    out
+}
+
+fn foreach_statement(scope: &Scope, node: Node, indent: &str) -> String {
+    let file = scope.file;
+    let parts: Vec<Node> = node
+        .named_children(&mut node.walk())
+        .filter(|c| c.kind() != "comment")
+        .collect();
+    let body = node.child_by_field_name("body");
+    let iterable = parts.first().copied();
+    let binding = parts.get(1).copied().filter(|b| Some(*b) != body);
+    let (Some(iterable), Some(binding)) = (iterable, binding) else {
+        return format!("{indent}{};\n", file.unsupported(node, "foreach shape"));
+    };
+    let label = scope.tmp("loop");
+    let key_tmp = scope.tmp("k");
+    let value_tmp = scope.tmp("v");
+    let mut assigns = String::new();
+    let inner = deeper(indent);
+    match binding.kind() {
+        "pair" => {
+            let kv: Vec<Node> = binding.named_children(&mut binding.walk()).collect();
+            if let (Some(k), Some(v)) = (kv.first(), kv.last()) {
+                if v.kind() == "by_ref" {
+                    return format!("{indent}{};\n", file.unsupported(node, "foreach by reference"));
+                }
+                let _ = writeln!(assigns, "{inner}{}", assign_to(scope, *k, &key_tmp));
+                let _ = writeln!(assigns, "{inner}{}", assign_to(scope, *v, &value_tmp));
+            }
+        }
+        "by_ref" => return format!("{indent}{};\n", file.unsupported(node, "foreach by reference")),
+        _ => {
+            let _ = writeln!(assigns, "{inner}{}", assign_to(scope, binding, &value_tmp));
+        }
+    }
+    let inner_scope = scope.in_breakable(&label, &format!("continue '{label}"));
+    let body = body.map(|b| block_inner(&inner_scope, b, &inner)).unwrap_or_default();
+    format!(
+        "{indent}'{label}: for ({key_tmp}, {value_tmp}) in {}.iter() {{\n{inner}let _ = (&{key_tmp}, &{value_tmp});\n{assigns}{body}{indent}}}\n",
+        expr(scope, iterable)
+    )
+}
+
+fn while_statement(scope: &Scope, node: Node, indent: &str) -> String {
+    let label = scope.tmp("loop");
+    let condition = node
+        .child_by_field_name("condition")
+        .map(|c| expr(scope, c))
+        .unwrap_or_else(|| "php_rt::Value::Bool(false)".into());
+    let inner_scope = scope.in_breakable(&label, &format!("continue '{label}"));
+    let body = node
+        .child_by_field_name("body")
+        .map(|b| block_inner(&inner_scope, b, &deeper(indent)))
+        .unwrap_or_default();
+    format!("{indent}'{label}: while {condition}.truthy() {{\n{body}{indent}}}\n")
+}
+
+fn for_statement(scope: &Scope, node: Node, indent: &str) -> String {
+    let label = scope.tmp("loop");
+    let next = scope.tmp("next");
+    let inner = deeper(indent);
+    let sequence = |field: &str| -> Vec<Node> {
+        node.child_by_field_name(field)
+            .map(|n| {
+                if n.kind() == "sequence_expression" {
+                    n.named_children(&mut n.walk()).collect()
+                } else {
+                    vec![n]
+                }
+            })
+            .unwrap_or_default()
+    };
+    let init: String = sequence("initialize")
+        .into_iter()
+        .map(|n| expression_statement(scope, n, indent))
+        .collect();
+    let update: String = sequence("update")
+        .into_iter()
+        .map(|n| expression_statement(scope, n, &inner))
+        .collect();
+    let condition = sequence("condition")
+        .last()
+        .map(|c| format!("{}.truthy()", expr(scope, *c)))
+        .unwrap_or_else(|| "true".into());
+    let inner_scope = scope.in_breakable(&label, &format!("break '{next}"));
+    let body = node
+        .child_by_field_name("body")
+        .map(|b| block_inner(&inner_scope, b, &deeper(&inner)))
+        .unwrap_or_default();
+    format!(
+        "{init}{indent}'{label}: loop {{\n{inner}if !({condition}) {{ break; }}\n{inner}'{next}: {{\n{body}{inner}}}\n{update}{indent}}}\n"
+    )
+}
+
+fn switch_statement(scope: &Scope, node: Node, indent: &str) -> String {
+    let file = scope.file;
+    let label = scope.tmp("switch");
+    let subject = scope.tmp("subject");
+    let matched = scope.tmp("matched");
+    let inner = deeper(indent);
+    let condition = node
+        .child_by_field_name("condition")
+        .map(|c| expr(scope, c))
+        .unwrap_or_else(|| "php_rt::Value::Null".into());
+    let inner_scope = scope.in_breakable(&label, &format!("break '{label}"));
+    let mut out = format!(
+        "{indent}'{label}: loop {{\n{inner}let {subject} = {condition};\n{inner}let mut {matched} = false;\n"
+    );
+    let mut default_body = None;
+    if let Some(block) = node.child_by_field_name("body") {
+        for case in block.named_children(&mut block.walk()) {
+            let statements: Vec<Node> = case
+                .named_children(&mut case.walk())
+                .filter(|c| Some(*c) != case.child_by_field_name("value"))
+                .collect();
+            let body: String = statements
+                .iter()
+                .map(|s| statement(&inner_scope, *s, &deeper(&inner)))
+                .collect();
+            match case.kind() {
+                "case_statement" => {
+                    let value = case
+                        .child_by_field_name("value")
+                        .map(|v| expr(scope, v))
+                        .unwrap_or_else(|| "php_rt::Value::Null".into());
+                    let _ = writeln!(
+                        out,
+                        "{inner}if {matched} || {subject}.loose_eq(&{value}) {{\n{inner}    {matched} = true;\n{body}{inner}}}"
+                    );
+                }
+                "default_statement" => {
+                    default_body = Some(body.clone());
+                    let _ = writeln!(out, "{inner}if {matched} {{\n{body}{inner}}}");
+                }
+                "comment" => {}
+                other => {
+                    let _ = writeln!(out, "{inner}{};", file.unsupported(case, &format!("switch {other}")));
+                }
+            }
+        }
+    }
+    if let Some(body) = default_body {
+        let _ = writeln!(out, "{inner}{{\n{body}{inner}}}");
+    }
+    let _ = writeln!(out, "{inner}break '{label};\n{indent}}}");
+    out
+}
+
+fn try_statement(scope: &Scope, node: Node, indent: &str) -> String {
+    let file = scope.file;
+    let inner = deeper(indent);
+    let result = scope.tmp("try");
+    let error = scope.tmp("err");
+    let body_scope = scope.in_try();
+    let body = node
+        .child_by_field_name("body")
+        .map(|b| block_inner(&body_scope, b, &deeper(&inner)))
+        .unwrap_or_default();
+    let mut out = format!(
+        "{indent}let {result}: php_rt::Result<Option<php_rt::Value>> = async {{\n{body}{inner}    #[allow(unreachable_code)]\n{inner}    Ok(None)\n{indent}}}.await;\n"
+    );
+    let _ = writeln!(out, "{indent}match {result} {{");
+    let _ = writeln!(out, "{inner}Ok(Some(value)) => {},", scope.ret("value"));
+    let _ = writeln!(out, "{inner}Ok(None) => {{}}");
+    let mut finally = String::new();
+    for clause in node.named_children(&mut node.walk()) {
+        match clause.kind() {
+            "catch_clause" => {
+                let classes: Vec<String> = clause
+                    .child_by_field_name("type")
+                    .map(|t| {
+                        t.named_children(&mut t.walk())
+                            .map(|n| file.resolve(file.text(n)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let test = if classes.is_empty() {
+                    "true".to_owned()
+                } else {
+                    classes
+                        .iter()
+                        .map(|c| format!("{error}.is({c:?})"))
+                        .collect::<Vec<_>>()
+                        .join(" || ")
+                };
+                let bind = clause
+                    .child_by_field_name("name")
+                    .map(|n| format!("{}{} = php_rt::Value::from_error(&{error});\n", deeper(&inner), var(file.text(n))))
+                    .unwrap_or_default();
+                let body = clause
+                    .child_by_field_name("body")
+                    .map(|b| block_inner(scope, b, &deeper(&inner)))
+                    .unwrap_or_default();
+                let _ = writeln!(out, "{inner}Err({error}) if {test} => {{\n{bind}{body}{inner}}}");
+            }
+            "finally_clause" => {
+                if let Some(b) = clause.named_child(0) {
+                    finally = block_inner(scope, b, indent);
+                }
+            }
+            _ => {}
+        }
+    }
+    let _ = writeln!(out, "{inner}Err({error}) => return Err({error}),\n{indent}}}");
+    out.push_str(&finally);
+    out
+}
+
+fn jump(scope: &Scope, node: Node, indent: &str) -> String {
+    let file = scope.file;
+    let levels = node
+        .named_child(0)
+        .and_then(|n| file.text(n).parse::<usize>().ok())
+        .unwrap_or(1);
+    match scope.jump_target(levels) {
+        Some(target) if node.kind() == "break_statement" => format!("{indent}break '{};\n", target.label),
+        Some(target) => format!("{indent}{};\n", target.continue_to),
+        None => format!("{indent}{};\n", file.unsupported(node, "break/continue across try or out of range")),
+    }
+}
+
+fn unset(scope: &Scope, node: Node, indent: &str) -> String {
+    let file = scope.file;
+    let mut out = String::new();
+    for target in node.named_children(&mut node.walk()) {
+        match target.kind() {
+            "variable_name" => {
+                let _ = writeln!(out, "{indent}{} = php_rt::Value::Null;", var(file.text(target)));
+            }
+            "subscript_expression" => {
+                let parts: Vec<Node> = target.named_children(&mut target.walk()).collect();
+                if let (Some(base), Some(key)) = (parts.first(), parts.get(1)) {
+                    let key_tmp = scope.tmp("key");
+                    let mut pre = Vec::new();
+                    let mut post = Vec::new();
+                    let target = super::expr::place(scope, *base, &mut pre, &mut post);
+                    post.reverse();
+                    let _ = writeln!(
+                        out,
+                        "{indent}{{ let {key_tmp} = {}; {} {target}.array_mut()?.remove(&{key_tmp}); {} }}",
+                        expr(scope, *key),
+                        pre.join(" "),
+                        post.join(" ")
+                    );
+                }
+            }
+            _ => {
+                let _ = writeln!(out, "{indent}{};", file.unsupported(target, "unset target"));
+            }
+        }
+    }
+    out
+}

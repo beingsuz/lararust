@@ -1,0 +1,874 @@
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use php_rt::builtins::{Kind, REGISTRY};
+use tree_sitter::Node;
+
+use super::scope::{Scope, free_variables, locals};
+use super::{File, method_fn, var};
+
+const NULL: &str = "php_rt::Value::Null";
+
+pub fn expr(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    match node.kind() {
+        "parenthesized_expression" => node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into()),
+        "variable_name" => {
+            let name = file.text(node);
+            if name == "$this" { scope.this_value() } else { format!("{}.clone()", var(name)) }
+        }
+        "integer" => integer(file.text(node)),
+        "float" => float(file.text(node)),
+        "boolean" => format!("php_rt::Value::Bool({})", file.text(node).eq_ignore_ascii_case("true")),
+        "null" => NULL.into(),
+        "string" => format!("php_rt::Value::from({:?})", string_literal(file, node)),
+        "encapsed_string" => interpolated(scope, node),
+        "heredoc" | "nowdoc" => heredoc(scope, node),
+        "array_creation_expression" => array(scope, node),
+        "binary_expression" => binary(scope, node),
+        "unary_op_expression" => unary(scope, node),
+        "cast_expression" => cast(scope, node),
+        "conditional_expression" => conditional(scope, node),
+        "assignment_expression" => assignment(scope, node),
+        "augmented_assignment_expression" => augmented(scope, node),
+        "update_expression" => update(scope, node),
+        "function_call_expression" => function_call(scope, node),
+        "member_call_expression" => member_call(scope, node, false),
+        "nullsafe_member_call_expression" => member_call(scope, node, true),
+        "member_access_expression" => member_access(scope, node, false),
+        "nullsafe_member_access_expression" => member_access(scope, node, true),
+        "scoped_call_expression" => scoped_call(scope, node),
+        "class_constant_access_expression" => class_constant(scope, node),
+        "object_creation_expression" => object_creation(scope, node),
+        "anonymous_function" | "arrow_function" => closure(scope, node),
+        "throw_expression" => {
+            let value = node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
+            format!("{{ return Err(php_rt::Error::from_value(&{value})) }}")
+        }
+        "match_expression" => match_expression(scope, node),
+        "subscript_expression" => {
+            let parts: Vec<Node> = node.named_children(&mut node.walk()).collect();
+            match (parts.first(), parts.get(1)) {
+                (Some(base), Some(key)) => format!("{}.fetch_index({}).await?", expr(scope, *base), expr(scope, *key)),
+                _ => file.unsupported(node, "array append used as a value"),
+            }
+        }
+        "name" | "qualified_name" => constant(scope, file.text(node)),
+        other => file.unsupported(node, &format!("expression {other}")),
+    }
+}
+
+fn integer(text: &str) -> String {
+    let clean = text.replace('_', "");
+    let lower = clean.to_ascii_lowercase();
+    let parsed = if let Some(hex) = lower.strip_prefix("0x") {
+        i64::from_str_radix(hex, 16)
+    } else if let Some(bin) = lower.strip_prefix("0b") {
+        i64::from_str_radix(bin, 2)
+    } else if let Some(oct) = lower.strip_prefix("0o") {
+        i64::from_str_radix(oct, 8)
+    } else if lower.len() > 1 && lower.starts_with('0') {
+        i64::from_str_radix(&lower[1..], 8)
+    } else {
+        lower.parse::<i64>()
+    };
+    match parsed {
+        Ok(i) => format!("php_rt::Value::Int({i})"),
+        Err(_) => format!("php_rt::Value::Float({:?})", clean.parse::<f64>().unwrap_or(0.0)),
+    }
+}
+
+fn float(text: &str) -> String {
+    format!("php_rt::Value::Float({:?})", text.replace('_', "").parse::<f64>().unwrap_or(0.0))
+}
+
+pub fn string_literal(file: &File, node: Node) -> String {
+    let text = file.text(node);
+    let text = text.strip_prefix(['b', 'B']).unwrap_or(text);
+    if let Some(inner) = text.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')) {
+        let mut out = String::new();
+        let mut chars = inner.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\\' && matches!(chars.peek(), Some('\\' | '\'')) {
+                out.push(chars.next().unwrap_or_default());
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    } else if let Some(inner) = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+        unescape_double(inner)
+    } else {
+        text.to_owned()
+    }
+}
+
+pub fn unescape_double(s: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c != '\\' || i + 1 >= chars.len() {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let next = chars[i + 1];
+        i += 2;
+        match next {
+            'n' => out.push('\n'),
+            't' => out.push('\t'),
+            'r' => out.push('\r'),
+            'v' => out.push('\x0b'),
+            'e' => out.push('\x1b'),
+            'f' => out.push('\x0c'),
+            '\\' => out.push('\\'),
+            '$' => out.push('$'),
+            '"' => out.push('"'),
+            'x' => {
+                let hex: String = chars[i..].iter().take(2).take_while(|c| c.is_ascii_hexdigit()).collect();
+                if hex.is_empty() {
+                    out.push_str("\\x");
+                } else {
+                    i += hex.len();
+                    out.push(u8::from_str_radix(&hex, 16).unwrap_or(0) as char);
+                }
+            }
+            'u' if chars.get(i) == Some(&'{') => {
+                let code: String = chars[i + 1..].iter().take_while(|c| **c != '}').collect();
+                i += code.len() + 2;
+                out.push(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32).unwrap_or('\u{fffd}'));
+            }
+            '0'..='7' => {
+                let oct: String = std::iter::once(next)
+                    .chain(chars[i..].iter().copied().take(2).take_while(|c| ('0'..='7').contains(c)))
+                    .collect();
+                i += oct.len() - 1;
+                out.push(u8::from_str_radix(&oct, 8).unwrap_or(0) as char);
+            }
+            other => {
+                out.push('\\');
+                out.push(other);
+            }
+        }
+    }
+    out
+}
+
+fn interpolated(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let tmp = scope.tmp("s");
+    let mut body = String::new();
+    for part in node.named_children(&mut node.walk()) {
+        match part.kind() {
+            "string_content" => {
+                let _ = write!(body, "{tmp}.push_str({:?}); ", file.text(part));
+            }
+            "escape_sequence" => {
+                let _ = write!(body, "{tmp}.push_str({:?}); ", unescape_double(file.text(part)));
+            }
+            _ => {
+                let _ = write!(body, "{tmp}.push_str(&{}.try_to_string()?); ", expr(scope, part));
+            }
+        }
+    }
+    format!("php_rt::Value::Str({{ let mut {tmp} = String::new(); {body}{tmp} }})")
+}
+
+fn heredoc(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let body: Vec<Node> = node
+        .named_children(&mut node.walk())
+        .filter(|c| c.kind() == "heredoc_body" || c.kind() == "nowdoc_body")
+        .collect();
+    let Some(body) = body.first() else {
+        return "php_rt::Value::from(\"\")".into();
+    };
+    if node.kind() == "nowdoc" || body.named_children(&mut body.walk()).all(|c| c.kind() == "string_content" || c.kind() == "nowdoc_string") {
+        let text = file.text(*body);
+        let text = text.strip_prefix('\n').unwrap_or(text);
+        let text = text.strip_suffix('\n').unwrap_or(text);
+        return format!("php_rt::Value::from({:?})", if node.kind() == "nowdoc" { text.to_owned() } else { unescape_double(text) });
+    }
+    interpolated(scope, *body)
+}
+
+fn array(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let mut items = Vec::new();
+    for element in node.named_children(&mut node.walk()) {
+        if element.kind() != "array_element_initializer" {
+            continue;
+        }
+        let parts: Vec<Node> = element.named_children(&mut element.walk()).collect();
+        match parts.as_slice() {
+            [spread] if spread.kind() == "variadic_unpacking" => {
+                let inner = spread.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
+                items.push(format!("php_rt::Spread({inner})"));
+            }
+            [value] => items.push(format!("(None, {})", expr(scope, *value))),
+            [key, value] if value.kind() != "by_ref" => {
+                items.push(format!("(Some({}), {})", expr(scope, *key), expr(scope, *value)))
+            }
+            _ => return file.unsupported(element, "array element"),
+        }
+    }
+    if items.iter().any(|i| i.starts_with("php_rt::Spread")) {
+        let pushes: String = items
+            .iter()
+            .map(|i| match i.strip_prefix("php_rt::Spread") {
+                Some(spread) => format!("__a.spread({spread})?; "),
+                None => format!("__a.entry{i}; "),
+            })
+            .collect();
+        return format!("{{ let mut __a = php_rt::ArrayBuilder::default(); {pushes}__a.build() }}");
+    }
+    format!("php_rt::Value::array([{}])", items.join(", "))
+}
+
+fn binary(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let (Some(left), Some(right), Some(op)) = (
+        node.child_by_field_name("left"),
+        node.child_by_field_name("right"),
+        node.child_by_field_name("operator"),
+    ) else {
+        return file.unsupported(node, "binary expression");
+    };
+    let op = file.text(op).to_ascii_lowercase();
+    if op == "instanceof" {
+        let class = match right.kind() {
+            "name" | "qualified_name" => format!("{:?}", resolve_class(scope, file.text(right))),
+            _ => format!("&{}.to_php_string()", expr(scope, right)),
+        };
+        return format!("php_rt::Value::Bool({}::instance_of(&{}, {class}))", file.host, expr(scope, left));
+    }
+    let l = expr(scope, left);
+    let r = expr(scope, right);
+    match op.as_str() {
+        "+" => format!("{l}.add(&{r})?"),
+        "-" => format!("{l}.sub(&{r})?"),
+        "*" => format!("{l}.mul(&{r})?"),
+        "/" => format!("{l}.div(&{r})?"),
+        "%" => format!("{l}.rem(&{r})?"),
+        "**" => format!("{l}.pow(&{r})?"),
+        "." => format!("{l}.concat(&{r})?"),
+        "==" => format!("php_rt::Value::Bool({l}.loose_eq(&{r}))"),
+        "!=" | "<>" => format!("php_rt::Value::Bool(!{l}.loose_eq(&{r}))"),
+        "===" => format!("php_rt::Value::Bool({l}.strict_eq(&{r}))"),
+        "!==" => format!("php_rt::Value::Bool(!{l}.strict_eq(&{r}))"),
+        "<" => format!("php_rt::Value::Bool({l}.lt(&{r}))"),
+        "<=" => format!("php_rt::Value::Bool({l}.le(&{r}))"),
+        ">" => format!("php_rt::Value::Bool({l}.gt(&{r}))"),
+        ">=" => format!("php_rt::Value::Bool({l}.ge(&{r}))"),
+        "<=>" => format!("php_rt::Value::Int({l}.spaceship(&{r}))"),
+        "&&" | "and" => format!("php_rt::Value::Bool({l}.truthy() && {r}.truthy())"),
+        "||" | "or" => format!("php_rt::Value::Bool({l}.truthy() || {r}.truthy())"),
+        "xor" => format!("php_rt::Value::Bool({l}.truthy() ^ {r}.truthy())"),
+        "??" => {
+            let tmp = scope.tmp("c");
+            format!("{{ let {tmp} = {l}; if {tmp}.is_null() {{ {r} }} else {{ {tmp} }} }}")
+        }
+        "&" => format!("php_rt::Value::Int({l}.to_int() & {r}.to_int())"),
+        "|" => format!("php_rt::Value::Int({l}.to_int() | {r}.to_int())"),
+        "^" => format!("php_rt::Value::Int({l}.to_int() ^ {r}.to_int())"),
+        "<<" => format!("php_rt::Value::Int({l}.to_int().wrapping_shl({r}.to_int() as u32))"),
+        ">>" => format!("php_rt::Value::Int({l}.to_int().wrapping_shr({r}.to_int() as u32))"),
+        other => file.unsupported(node, &format!("operator {other}")),
+    }
+}
+
+fn unary(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let operator = node.child_by_field_name("operator").map(|o| file.text(o)).unwrap_or_default();
+    let Some(argument) = node.child_by_field_name("argument").or_else(|| node.named_child(0)) else {
+        return file.unsupported(node, "unary expression");
+    };
+    let value = expr(scope, argument);
+    match operator {
+        "!" => format!("php_rt::Value::Bool(!{value}.truthy())"),
+        "-" => format!("{value}.neg()?"),
+        "+" => format!("{value}.add(&php_rt::Value::Int(0))?"),
+        "~" => format!("php_rt::Value::Int(!{value}.to_int())"),
+        "@" => value,
+        other => file.unsupported(node, &format!("unary {other}")),
+    }
+}
+
+fn cast(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let kind = node
+        .child_by_field_name("type")
+        .map(|t| file.text(t).to_ascii_lowercase())
+        .unwrap_or_default();
+    let value = node.child_by_field_name("value").map(|v| expr(scope, v)).unwrap_or_else(|| NULL.into());
+    match kind.trim() {
+        "int" | "integer" => format!("php_rt::Value::Int({value}.to_int())"),
+        "float" | "double" | "real" => format!("php_rt::Value::Float({value}.to_float())"),
+        "bool" | "boolean" => format!("php_rt::Value::Bool({value}.truthy())"),
+        "string" | "binary" => format!("php_rt::Value::Str({value}.try_to_string()?)"),
+        "array" => format!("php_rt::Value::Array({value}.to_array())"),
+        "object" => format!("{}::to_object({value})", file.host),
+        other => file.unsupported(node, &format!("cast {other}")),
+    }
+}
+
+fn conditional(scope: &Scope, node: Node) -> String {
+    let condition = node.child_by_field_name("condition").map(|c| expr(scope, c)).unwrap_or_else(|| NULL.into());
+    let alternative = node.child_by_field_name("alternative").map(|c| expr(scope, c)).unwrap_or_else(|| NULL.into());
+    match node.child_by_field_name("body") {
+        Some(body) => format!("if {condition}.truthy() {{ {} }} else {{ {alternative} }}", expr(scope, body)),
+        None => {
+            let tmp = scope.tmp("c");
+            format!("{{ let {tmp} = {condition}; if {tmp}.truthy() {{ {tmp} }} else {{ {alternative} }} }}")
+        }
+    }
+}
+
+fn assignment(scope: &Scope, node: Node) -> String {
+    let (Some(left), Some(right)) = (node.child_by_field_name("left"), node.child_by_field_name("right")) else {
+        return scope.file.unsupported(node, "assignment");
+    };
+    let tmp = scope.tmp("a");
+    let value = expr(scope, right);
+    format!("{{ let {tmp} = {value}; {} {tmp} }}", assign_to(scope, left, &format!("{tmp}.clone()")))
+}
+
+fn augmented(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let (Some(left), Some(right), Some(op)) = (
+        node.child_by_field_name("left"),
+        node.child_by_field_name("right"),
+        node.child_by_field_name("operator"),
+    ) else {
+        return file.unsupported(node, "compound assignment");
+    };
+    let current = expr(scope, left);
+    let rhs = expr(scope, right);
+    let tmp = scope.tmp("a");
+    let op = file.text(op);
+    let computed = match op {
+        "+=" => format!("{current}.add(&{rhs})?"),
+        "-=" => format!("{current}.sub(&{rhs})?"),
+        "*=" => format!("{current}.mul(&{rhs})?"),
+        "/=" => format!("{current}.div(&{rhs})?"),
+        "%=" => format!("{current}.rem(&{rhs})?"),
+        "**=" => format!("{current}.pow(&{rhs})?"),
+        ".=" => format!("{current}.concat(&{rhs})?"),
+        "|=" => format!("php_rt::Value::Int({current}.to_int() | {rhs}.to_int())"),
+        "&=" => format!("php_rt::Value::Int({current}.to_int() & {rhs}.to_int())"),
+        "??=" => {
+            let existing = scope.tmp("c");
+            return format!(
+                "{{ let {existing} = {current}; if {existing}.is_null() {{ let {tmp} = {rhs}; {} {tmp} }} else {{ {existing} }} }}",
+                assign_to(scope, left, &format!("{tmp}.clone()"))
+            );
+        }
+        other => return file.unsupported(node, &format!("operator {other}")),
+    };
+    format!("{{ let {tmp} = {computed}; {} {tmp} }}", assign_to(scope, left, &format!("{tmp}.clone()")))
+}
+
+fn update(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let Some(argument) = node.child_by_field_name("argument") else {
+        return file.unsupported(node, "update expression");
+    };
+    let operator = node.child_by_field_name("operator").map(|o| file.text(o)).unwrap_or("++");
+    let prefix = node.child(0).is_some_and(|c| !c.is_named());
+    let method = if operator == "++" { "add" } else { "sub" };
+    let old = scope.tmp("old");
+    let new = scope.tmp("new");
+    let current = expr(scope, argument);
+    let assign = assign_to(scope, argument, &format!("{new}.clone()"));
+    let result = if prefix { new.clone() } else { old.clone() };
+    format!(
+        "{{ let {old} = {current}; let {new} = if {old}.is_null() && {:?} == \"add\" {{ php_rt::Value::Int(1) }} else {{ {old}.{method}(&php_rt::Value::Int(1))? }}; {assign} {result} }}",
+        method
+    )
+}
+
+pub fn assign_to(scope: &Scope, left: Node, value: &str) -> String {
+    let file = scope.file;
+    match left.kind() {
+        "variable_name" => format!("{} = {value};", var(file.text(left))),
+        "member_access_expression" | "nullsafe_member_access_expression" => {
+            let object = left.child_by_field_name("object").map(|o| expr(scope, o)).unwrap_or_else(|| NULL.into());
+            let name = property_name(scope, left);
+            format!("{object}.set_prop(&{name}, {value})?;")
+        }
+        "subscript_expression" => {
+            let mut pre = Vec::new();
+            let mut post = Vec::new();
+            let target = place(scope, left, &mut pre, &mut post);
+            let tmp = scope.tmp("v");
+            post.reverse();
+            format!("{{ let {tmp} = {value}; {} *{target} = {tmp}; {} }}", pre.join(" "), post.join(" "))
+        }
+        "list_literal" | "array_creation_expression" => destructure(scope, left, value),
+        "parenthesized_expression" => match left.named_child(0) {
+            Some(inner) => assign_to(scope, inner, value),
+            None => format!("{};", file.unsupported(left, "assignment target")),
+        },
+        _ => format!("{};", file.unsupported(left, "assignment target")),
+    }
+}
+
+fn destructure(scope: &Scope, left: Node, value: &str) -> String {
+    let tmp = scope.tmp("list");
+    let mut out = format!("{{ let {tmp} = {value}; ");
+    let mut position = 0;
+    for element in left.named_children(&mut left.walk()) {
+        let target = if element.kind() == "array_element_initializer" {
+            element.named_children(&mut element.walk()).collect::<Vec<_>>()
+        } else {
+            vec![element]
+        };
+        match target.as_slice() {
+            [target] => {
+                out.push_str(&assign_to(scope, *target, &format!("{tmp}.index({position})")));
+                position += 1;
+            }
+            [key, target] => out.push_str(&assign_to(scope, *target, &format!("{tmp}.index({})", expr(scope, *key)))),
+            _ => {}
+        }
+        out.push(' ');
+    }
+    out.push('}');
+    out
+}
+
+pub fn place(scope: &Scope, node: Node, pre: &mut Vec<String>, post: &mut Vec<String>) -> String {
+    let file = scope.file;
+    match node.kind() {
+        "variable_name" => format!("(&mut {})", var(file.text(node))),
+        "subscript_expression" => {
+            let parts: Vec<Node> = node.named_children(&mut node.walk()).collect();
+            let Some(base) = parts.first() else {
+                return file.unsupported(node, "subscript target");
+            };
+            let base = place(scope, *base, pre, post);
+            match parts.get(1) {
+                Some(key) => {
+                    let tmp = scope.tmp("k");
+                    pre.push(format!("let {tmp} = {};", expr(scope, *key)));
+                    format!("{base}.index_mut({tmp}.clone())?")
+                }
+                None => format!("{base}.push_mut()?"),
+            }
+        }
+        "member_access_expression" | "nullsafe_member_access_expression" => {
+            let object = scope.tmp("o");
+            let prop = scope.tmp("p");
+            let name = scope.tmp("n");
+            pre.push(format!(
+                "let {object} = {}; let {name} = {}; let mut {prop} = {object}.fetch(&{name}).await?;",
+                node.child_by_field_name("object").map(|o| expr(scope, o)).unwrap_or_else(|| NULL.into()),
+                property_name(scope, node)
+            ));
+            post.push(format!("{object}.set_prop(&{name}, {prop})?;"));
+            format!("(&mut {prop})")
+        }
+        _ => file.unsupported(node, "reference target"),
+    }
+}
+
+fn property_name(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    match node.child_by_field_name("name") {
+        Some(name) if name.kind() == "name" => format!("{:?}.to_owned()", file.text(name)),
+        Some(name) => format!("{}.to_php_string()", expr(scope, name)),
+        None => "String::new()".into(),
+    }
+}
+
+fn arguments<'t>(scope: &Scope, node: Option<Node<'t>>) -> (Vec<String>, Vec<Node<'t>>, bool) {
+    let file = scope.file;
+    let mut values = Vec::new();
+    let mut nodes = Vec::new();
+    let mut flagged = false;
+    let Some(node) = node else { return (values, nodes, flagged) };
+    for argument in node.named_children(&mut node.walk()) {
+        if argument.kind() != "argument" {
+            continue;
+        }
+        let inner: Vec<Node> = argument
+            .named_children(&mut argument.walk())
+            .filter(|c| Some(*c) != argument.child_by_field_name("name"))
+            .collect();
+        let Some(value) = inner.last() else { continue };
+        if value.kind() == "variadic_unpacking" {
+            values.push(format!("{{ {} }}", file.unsupported(argument, "argument unpacking")));
+            flagged = true;
+        } else {
+            values.push(expr(scope, *value));
+        }
+        if argument.child_by_field_name("name").is_some() {
+            flagged = true;
+        }
+        nodes.push(*value);
+    }
+    (values, nodes, flagged)
+}
+
+fn named_arguments(scope: &Scope, node: Option<Node>) -> Option<String> {
+    let file = scope.file;
+    let node = node?;
+    let mut pairs = Vec::new();
+    let mut any = false;
+    for argument in node.named_children(&mut node.walk()) {
+        if argument.kind() != "argument" {
+            continue;
+        }
+        let value = argument
+            .named_children(&mut argument.walk())
+            .filter(|c| Some(*c) != argument.child_by_field_name("name"))
+            .last()?;
+        match argument.child_by_field_name("name") {
+            Some(name) => {
+                any = true;
+                pairs.push(format!("(Some(php_rt::Value::from({:?})), {})", file.text(name), expr(scope, value)));
+            }
+            None => pairs.push(format!("(None, {})", expr(scope, value))),
+        }
+    }
+    any.then(|| format!("php_rt::Value::array([{}])", pairs.join(", ")))
+}
+
+fn vec_args(values: &[String]) -> String {
+    format!("vec![{}]", values.join(", "))
+}
+
+fn function_call(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let Some(function) = node.child_by_field_name("function") else {
+        return file.unsupported(node, "call");
+    };
+    let args_node = node.child_by_field_name("arguments");
+    let (values, nodes, flagged) = arguments(scope, args_node);
+    if !matches!(function.kind(), "name" | "qualified_name") {
+        return format!("php_rt::invoke(&{}, {}).await?", expr(scope, function), vec_args(&values));
+    }
+    let raw = file.text(function).trim_start_matches('\\');
+    let name = raw.rsplit('\\').next().unwrap_or(raw).to_ascii_lowercase();
+    match name.as_str() {
+        "isset" => {
+            let checks: Vec<String> = values.iter().map(|v| format!("!{v}.is_null()")).collect();
+            return format!("php_rt::Value::Bool({})", if checks.is_empty() { "false".into() } else { checks.join(" && ") });
+        }
+        "empty" => return format!("php_rt::Value::Bool(!{}.truthy())", values.first().cloned().unwrap_or_else(|| NULL.into())),
+        "func_get_args" => return "php_rt::Value::from(args.clone())".into(),
+        "compact" => {
+            let pairs: Vec<String> = nodes
+                .iter()
+                .filter(|n| n.kind() == "string")
+                .map(|n| {
+                    let name = string_literal(file, *n);
+                    format!("(Some(php_rt::Value::from({name:?})), {}.clone())", var(&name))
+                })
+                .collect();
+            return format!("php_rt::Value::array([{}])", pairs.join(", "));
+        }
+        _ => {}
+    }
+    if flagged {
+        if let Some(named) = named_arguments(scope, args_node) {
+            return format!("{}::function_named({name:?}, {named}).await?", file.host);
+        }
+    }
+    let Some((_, kind)) = REGISTRY.iter().find(|(n, _)| *n == name) else {
+        return format!("{}::function({name:?}, {}).await?", file.host, vec_args(&values));
+    };
+    let path = format!("php_rt::builtins::{name}");
+    let slice = |v: &[String]| format!("&[{}]", v.join(", "));
+    match kind {
+        Kind::Plain => format!("{path}({})?", slice(&values)),
+        Kind::Async => format!("{path}({}).await?", slice(&values)),
+        Kind::RefFirst | Kind::AsyncRefFirst => {
+            let Some(first) = nodes.first() else {
+                return file.unsupported(node, "by-reference builtin without target");
+            };
+            let mut pre = Vec::new();
+            let mut post = Vec::new();
+            let target = place(scope, *first, &mut pre, &mut post);
+            post.reverse();
+            let tmp = scope.tmp("r");
+            let wait = if matches!(kind, Kind::AsyncRefFirst) { ".await" } else { "" };
+            format!(
+                "{{ {} let {tmp} = {path}({target}, {}){wait}?; {} {tmp} }}",
+                pre.join(" "),
+                slice(&values[1..]),
+                post.join(" ")
+            )
+        }
+        Kind::Matches => match nodes.get(2) {
+            Some(matches) => {
+                let mut pre = Vec::new();
+                let mut post = Vec::new();
+                let target = place(scope, *matches, &mut pre, &mut post);
+                post.reverse();
+                let tmp = scope.tmp("r");
+                let mut rest: Vec<String> = values[..2].to_vec();
+                rest.extend(values[3..].iter().cloned());
+                format!("{{ {} let {tmp} = {path}({}, Some({target}))?; {} {tmp} }}", pre.join(" "), slice(&rest), post.join(" "))
+            }
+            None => format!("{path}({}, None)?", slice(&values)),
+        },
+    }
+}
+
+fn member_call(scope: &Scope, node: Node, nullsafe: bool) -> String {
+    let file = scope.file;
+    let Some(object) = node.child_by_field_name("object") else {
+        return file.unsupported(node, "method call");
+    };
+    let (values, _, _) = arguments(scope, node.child_by_field_name("arguments"));
+    let name_node = node.child_by_field_name("name");
+    let static_name = name_node.filter(|n| n.kind() == "name").map(|n| file.text(n).to_owned());
+    if file.text(object) == "$this"
+        && let Some(name) = &static_name
+        && scope.methods.contains(&name.to_ascii_lowercase())
+    {
+        return format!("{}.{}({}).await?", scope.this, method_fn(name), vec_args(&values));
+    }
+    let method = match (&static_name, name_node) {
+        (Some(name), _) => format!("{name:?}"),
+        (None, Some(n)) => format!("&{}.to_php_string()", expr(scope, n)),
+        (None, None) => "\"\"".into(),
+    };
+    let target = expr(scope, object);
+    if nullsafe {
+        let tmp = scope.tmp("o");
+        format!(
+            "{{ let {tmp} = {target}; if {tmp}.is_null() {{ {NULL} }} else {{ {tmp}.call({method}, {}).await? }} }}",
+            vec_args(&values)
+        )
+    } else {
+        format!("{target}.call({method}, {}).await?", vec_args(&values))
+    }
+}
+
+fn member_access(scope: &Scope, node: Node, nullsafe: bool) -> String {
+    let object = node.child_by_field_name("object").map(|o| expr(scope, o)).unwrap_or_else(|| NULL.into());
+    let name = property_name(scope, node);
+    if nullsafe {
+        let tmp = scope.tmp("o");
+        format!("{{ let {tmp} = {object}; if {tmp}.is_null() {{ {NULL} }} else {{ {tmp}.fetch(&{name}).await? }} }}")
+    } else {
+        format!("{object}.fetch(&{name}).await?")
+    }
+}
+
+fn resolve_class(scope: &Scope, name: &str) -> String {
+    match name.to_ascii_lowercase().as_str() {
+        "self" | "static" => scope.class.clone(),
+        "parent" => scope.parent.clone().unwrap_or_default(),
+        _ => scope.file.resolve(name),
+    }
+}
+
+fn scoped_call(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let host = &file.host;
+    let (Some(class), Some(name)) = (node.child_by_field_name("scope"), node.child_by_field_name("name")) else {
+        return file.unsupported(node, "static call");
+    };
+    let (values, _, _) = arguments(scope, node.child_by_field_name("arguments"));
+    let class_text = file.text(class);
+    let method = file.text(name);
+    match class_text.to_ascii_lowercase().as_str() {
+        "self" | "static" if scope.methods.contains(&method.to_ascii_lowercase()) => {
+            format!("{}.{}({}).await?", scope.this, method_fn(method), vec_args(&values))
+        }
+        "parent" => format!(
+            "{host}::parent_call(&{}, {:?}, {method:?}, {}).await?",
+            scope.this_value(),
+            scope.parent.clone().unwrap_or_default(),
+            vec_args(&values)
+        ),
+        _ => {
+            let class = if matches!(class.kind(), "name" | "qualified_name" | "relative_scope") {
+                format!("{:?}", resolve_class(scope, class_text))
+            } else {
+                format!("&{}.to_php_string()", expr(scope, class))
+            };
+            format!("{host}::static_call({class}, {method:?}, {}).await?", vec_args(&values))
+        }
+    }
+}
+
+fn class_constant(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let parts: Vec<Node> = node.named_children(&mut node.walk()).collect();
+    let (Some(class), Some(name)) = (parts.first(), parts.last()) else {
+        return file.unsupported(node, "class constant");
+    };
+    let constant = file.text(*name);
+    let class_text = file.text(*class);
+    if constant.eq_ignore_ascii_case("class") {
+        return format!("php_rt::Value::from({:?})", resolve_class(scope, class_text));
+    }
+    if matches!(class_text.to_ascii_lowercase().as_str(), "self" | "static") {
+        return format!("Self::constant({constant:?}).await?");
+    }
+    format!("{}::class_const({:?}, {constant:?}).await?", file.host, resolve_class(scope, class_text))
+}
+
+fn object_creation(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let children: Vec<Node> = node.named_children(&mut node.walk()).collect();
+    let args_node = children.iter().find(|c| c.kind() == "arguments").copied();
+    let (values, _, _) = arguments(scope, args_node);
+    let Some(class) = children.iter().find(|c| c.kind() != "arguments") else {
+        return file.unsupported(node, "new");
+    };
+    match class.kind() {
+        "name" | "qualified_name" => {
+            let text = file.text(*class);
+            if matches!(text.to_ascii_lowercase().as_str(), "self" | "static") {
+                return format!("Self::create({}).await?", vec_args(&values));
+            }
+            let fqcn = resolve_class(scope, text);
+            let short = fqcn.rsplit('\\').next().unwrap_or(&fqcn);
+            if short.ends_with("Exception") || short.ends_with("Error") || short == "Throwable" {
+                format!("php_rt::Value::new_exception({fqcn:?}, {})", vec_args(&values))
+            } else {
+                format!("{}::new_object({fqcn:?}, {}).await?", file.host, vec_args(&values))
+            }
+        }
+        "anonymous_class" => file.unsupported(node, "anonymous class"),
+        _ => format!("{}::new_object(&{}.to_php_string(), {}).await?", file.host, expr(scope, *class), vec_args(&values)),
+    }
+}
+
+fn closure(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let params = node.child_by_field_name("parameters");
+    let body = node.child_by_field_name("body");
+    let mut param_names = BTreeSet::new();
+    if let Some(params) = params {
+        for p in params.named_children(&mut params.walk()) {
+            if let Some(n) = p.child_by_field_name("name") {
+                param_names.insert(file.text(n).trim_start_matches('$').to_owned());
+            }
+        }
+    }
+    let mut captures = BTreeSet::new();
+    if node.kind() == "arrow_function" {
+        if let Some(body) = body {
+            free_variables(file, body, &mut captures);
+        }
+        captures.retain(|c| !param_names.contains(c) && scope.locals.contains(c));
+    } else if let Some(uses) = node.named_children(&mut node.walk()).find(|c| c.kind() == "anonymous_function_use_clause") {
+        for used in uses.named_children(&mut uses.walk()) {
+            if used.kind() == "by_ref" {
+                file.unsupported(used, "closure captures by reference");
+            }
+            let name = file.text(used).trim_start_matches(['&', '$']).trim_start_matches('$').to_owned();
+            captures.insert(name);
+        }
+    }
+    let mut inner_scope = scope.nested_closure();
+    let mut inner_locals = BTreeSet::new();
+    if let Some(body) = body {
+        locals(file, body, &mut inner_locals);
+    }
+    inner_locals.extend(param_names.iter().cloned());
+    inner_locals.extend(captures.iter().cloned());
+    inner_scope.locals = inner_locals;
+    let outer_captures: String = captures
+        .iter()
+        .map(|c| format!("let __cap_{0} = {1}.clone(); ", super::rust_ident(c), var(c)))
+        .collect();
+    let inner_captures: String = captures
+        .iter()
+        .map(|c| format!("let __cap_{0} = __cap_{0}.clone(); ", super::rust_ident(c)))
+        .collect();
+    let rebind: String = captures
+        .iter()
+        .map(|c| format!("let mut {} = __cap_{};\n", var(c), super::rust_ident(c)))
+        .collect();
+    let mut declared = param_names.clone();
+    declared.extend(captures.iter().cloned());
+    let prologue = super::class::prologue_with(&inner_scope, params, body, "", &declared);
+    let body_code = match body {
+        Some(b) if node.kind() == "arrow_function" => format!("Ok({})\n", expr(&inner_scope, b)),
+        Some(b) => format!(
+            "{}#[allow(unreachable_code)]\nOk(php_rt::Value::Null)\n",
+            super::stmt::block_inner(&inner_scope, b, "")
+        ),
+        None => "Ok(php_rt::Value::Null)\n".into(),
+    };
+    format!(
+        "{{ {outer_captures}let this = {}; php_rt::Value::closure(move |args: Vec<php_rt::Value>| {{ {inner_captures}let this = this.clone(); async move {{\nlet _ = &this;\n{rebind}{prologue}{body_code}}} }}) }}",
+        scope.arc()
+    )
+}
+
+fn match_expression(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let subject = node.child_by_field_name("condition").map(|c| expr(scope, c)).unwrap_or_else(|| NULL.into());
+    let tmp = scope.tmp("m");
+    let mut out = format!("{{ let {tmp} = {subject}; ");
+    let mut default = format!(
+        "return Err(php_rt::Error::of(\"UnhandledMatchError\", format!(\"Unhandled match case {{}}\", {tmp}.to_json())))"
+    );
+    let mut first = true;
+    if let Some(block) = node.child_by_field_name("body") {
+        for arm in block.named_children(&mut block.walk()) {
+            let result = arm
+                .child_by_field_name("return_expression")
+                .map(|r| expr(scope, r))
+                .unwrap_or_else(|| NULL.into());
+            match arm.kind() {
+                "match_conditional_expression" => {
+                    let conditions: Vec<String> = arm
+                        .child_by_field_name("conditional_expressions")
+                        .map(|list| {
+                            list.named_children(&mut list.walk())
+                                .map(|c| format!("{tmp}.strict_eq(&{})", expr(scope, c)))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let keyword = if first { "if" } else { "else if" };
+                    let _ = write!(out, "{keyword} {} {{ {result} }} ", conditions.join(" || "));
+                    first = false;
+                }
+                "match_default_expression" => default = result,
+                "comment" => {}
+                other => {
+                    file.unsupported(arm, &format!("match arm {other}"));
+                }
+            }
+        }
+    }
+    if first {
+        let _ = write!(out, "{{ {default} }} }}");
+    } else {
+        let _ = write!(out, "else {{ {default} }} }}");
+    }
+    out
+}
+
+fn constant(scope: &Scope, name: &str) -> String {
+    let bare = name.trim_start_matches('\\');
+    match bare.to_ascii_uppercase().as_str() {
+        "PHP_EOL" => "php_rt::Value::from(\"\\n\")".into(),
+        "PHP_INT_MAX" => "php_rt::Value::Int(i64::MAX)".into(),
+        "PHP_INT_MIN" => "php_rt::Value::Int(i64::MIN)".into(),
+        "PHP_INT_SIZE" => "php_rt::Value::Int(8)".into(),
+        "PHP_FLOAT_EPSILON" => "php_rt::Value::Float(f64::EPSILON)".into(),
+        "M_PI" => "php_rt::Value::Float(std::f64::consts::PI)".into(),
+        "NAN" => "php_rt::Value::Float(f64::NAN)".into(),
+        "INF" => "php_rt::Value::Float(f64::INFINITY)".into(),
+        "TRUE" => "php_rt::Value::Bool(true)".into(),
+        "FALSE" => "php_rt::Value::Bool(false)".into(),
+        "NULL" => NULL.into(),
+        upper => match php_rt::constant(upper) {
+            Some(value) => format!("php_rt::Value::Int({value})"),
+            None => format!("{}::constant({bare:?})", scope.file.host),
+        },
+    }
+}
+

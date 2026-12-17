@@ -1,0 +1,138 @@
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use tree_sitter::Node;
+
+use super::File;
+
+#[derive(Clone)]
+pub struct Breakable {
+    pub label: String,
+    pub continue_to: String,
+}
+
+#[derive(Clone)]
+pub struct Scope<'f, 's> {
+    pub file: &'f File<'s>,
+    pub class: String,
+    pub parent: Option<String>,
+    pub methods: BTreeSet<String>,
+    pub this: &'static str,
+    pub try_depth: usize,
+    pub breakables: Vec<Breakable>,
+    pub try_boundaries: Vec<usize>,
+    pub in_closure: bool,
+    pub locals: BTreeSet<String>,
+    pub tmp: Rc<Cell<usize>>,
+}
+
+impl<'f, 's> Scope<'f, 's> {
+    pub fn new(file: &'f File<'s>, class: String, parent: Option<String>, methods: BTreeSet<String>) -> Self {
+        Self {
+            file,
+            class,
+            parent,
+            methods,
+            this: "self",
+            try_depth: 0,
+            breakables: Vec::new(),
+            try_boundaries: Vec::new(),
+            in_closure: false,
+            locals: BTreeSet::new(),
+            tmp: Rc::new(Cell::new(0)),
+        }
+    }
+
+    pub fn tmp(&self, prefix: &str) -> String {
+        let n = self.tmp.get();
+        self.tmp.set(n + 1);
+        format!("__{prefix}{n}")
+    }
+
+    pub fn this_value(&self) -> String {
+        format!("{}.this()", self.this)
+    }
+
+    pub fn arc(&self) -> String {
+        if self.in_closure { "this.clone()".into() } else { "self.arc()".into() }
+    }
+
+    pub fn ret(&self, value: &str) -> String {
+        if self.try_depth > 0 {
+            format!("return Ok(Some({value}))")
+        } else {
+            format!("return Ok({value})")
+        }
+    }
+
+    pub fn in_try(&self) -> Self {
+        let mut s = self.clone();
+        s.try_depth += 1;
+        s.try_boundaries.push(s.breakables.len());
+        s
+    }
+
+    pub fn in_breakable(&self, label: &str, continue_to: &str) -> Self {
+        let mut s = self.clone();
+        s.breakables.push(Breakable { label: label.into(), continue_to: continue_to.into() });
+        s
+    }
+
+    pub fn jump_target(&self, levels: usize) -> Option<&Breakable> {
+        let index = self.breakables.len().checked_sub(levels)?;
+        let boundary = self.try_boundaries.last().copied().unwrap_or(0);
+        if index < boundary {
+            return None;
+        }
+        self.breakables.get(index)
+    }
+
+    pub fn nested_closure(&self) -> Self {
+        let mut s = self.clone();
+        s.this = "this";
+        s.try_depth = 0;
+        s.breakables.clear();
+        s.try_boundaries.clear();
+        s.in_closure = true;
+        s
+    }
+}
+
+pub fn locals(file: &File, body: Node, out: &mut BTreeSet<String>) {
+    let mut cursor = body.walk();
+    for child in body.named_children(&mut cursor) {
+        match child.kind() {
+            "arrow_function" => {}
+            "anonymous_function" => {
+                if let Some(uses) = child
+                    .named_children(&mut child.walk())
+                    .find(|c| c.kind() == "anonymous_function_use_clause")
+                {
+                    locals(file, uses, out);
+                }
+            }
+            "variable_name" => {
+                let name = file.text(child).trim_start_matches('$').to_owned();
+                if name != "this" {
+                    out.insert(name);
+                }
+            }
+            _ => locals(file, child, out),
+        }
+    }
+}
+
+pub fn free_variables(file: &File, node: Node, out: &mut BTreeSet<String>) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if child.kind() == "variable_name" {
+            let name = file.text(child).trim_start_matches('$').to_owned();
+            if name != "this" {
+                out.insert(name);
+            }
+        } else {
+            free_variables(file, child, out);
+        }
+    }
+}

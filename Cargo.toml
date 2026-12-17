@@ -28,6 +28,7 @@ tree-sitter = "0.27.2"
 tree-sitter-php = "0.25.1"
 ureq = "2"
 walkdir = "2"
+php-rt = { path = "crates/php-rt" }
 
 [workspace]
-members = [".", "crates/php-rt"]
+members = [".", "crates/php-rt", "crates/paymenter-ext"]

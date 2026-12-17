@@ -5,11 +5,13 @@ mod analyze;
 mod cases;
 mod codegen;
 mod db;
+mod ext;
 mod gate;
 mod migrations;
 mod models_gen;
 mod naming;
 mod php;
+mod phpx;
 mod port;
 mod probe;
 mod record;
@@ -112,6 +114,16 @@ enum Cmd {
     },
     /// Check that PHP, Composer, and Cargo are available.
     Doctor,
+    #[command(about = "Translate one PHP file to Rust over php-rt and print it")]
+    Translate { file: PathBuf },
+    #[command(about = "Convert a Paymenter extension folder into a Rust crate")]
+    Ext {
+        dir: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "crates")]
+        runtime_crates: PathBuf,
+    },
 }
 
 fn main() {
@@ -280,6 +292,30 @@ fn run(cli: Cli) -> Result<()> {
             php_url,
         } => serve(&rust_app, port, php_url)?,
         Cmd::Doctor => doctor()?,
+        Cmd::Translate { file } => {
+            let source = std::fs::read_to_string(&file)?;
+            let translated = phpx::translate(&source, &phpx::Options::default());
+            for class in &translated.classes {
+                println!("{}", class.rust);
+            }
+            for item in &translated.unsupported {
+                eprintln!("unsupported: {item}");
+            }
+        }
+        Cmd::Ext { dir, out, runtime_crates } => {
+            let report = ext::convert(&dir, &out, &runtime_crates)?;
+            println!(
+                "{} {} -> {} ({} classes, {} unsupported)",
+                report.kind,
+                report.extension,
+                out.display(),
+                report.classes.len(),
+                report.unsupported.len()
+            );
+            for item in &report.unsupported {
+                println!("  unsupported: {item}");
+            }
+        }
     }
     Ok(())
 }
