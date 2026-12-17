@@ -1,0 +1,16 @@
+[package]
+name = "paymenter-ext"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Host runtime for Paymenter extensions translated to Rust"
+
+[dependencies]
+php-rt = { path = "../php-rt" }
+laravel-rt = { path = "../laravel-rt" }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+
+[features]
+sqlite = ["dep:rusqlite"]

@@ -1,0 +1,113 @@
+use php_rt::{Error, Result, Value};
+
+use crate::{base, http, orm, runtime::runtime};
+
+pub fn echo(text: &str) {
+    if let Ok(rt) = runtime() {
+        rt.echo(text);
+    }
+}
+
+pub fn instance_of(value: &Value, class: &str) -> bool {
+    match value {
+        Value::Object(o) => o.instance_of(class) || crate::classes::is_subclass(o.class(), class),
+        _ => false,
+    }
+}
+
+pub fn to_object(value: Value) -> Value {
+    value
+}
+
+pub async fn function(name: &str, args: Vec<Value>) -> Result<Value> {
+    match name {
+        "abort" => {
+            let status = args.first().map(Value::to_int).unwrap_or(500);
+            let message = args.get(1).map(Value::to_php_string).unwrap_or_default();
+            return Err(Error::Abort { status: u16::try_from(status).unwrap_or(500), message });
+        }
+        "abort_if" | "abort_unless" => {
+            let condition = args.first().is_some_and(Value::truthy);
+            if condition == (name == "abort_if") {
+                let rest = args.into_iter().skip(1).collect();
+                return Box::pin(function("abort", rest)).await;
+            }
+            return Ok(Value::Null);
+        }
+        "report" | "logger" | "info" | "dump" => return Ok(Value::Null),
+        _ => {}
+    }
+    if let Some(result) = crate::helpers::function(name, args.clone()).await {
+        return result;
+    }
+    if let Some(result) = runtime()?.function(name, args).await {
+        return result;
+    }
+    Err(Error::of("Error", format!("Call to undefined function {name}()")))
+}
+
+pub async fn function_named(name: &str, args: Value) -> Result<Value> {
+    let positional = args.iter().into_iter().map(|(_, v)| v).collect();
+    function(name, positional).await
+}
+
+pub async fn static_call(class: &str, method: &str, args: Vec<Value>) -> Result<Value> {
+    let class = class.trim_start_matches('\\');
+    if let Some(result) = http::static_call(class, method, args.clone()).await {
+        return result;
+    }
+    if let Some(result) = orm::static_call(class, method, args.clone()).await {
+        return result;
+    }
+    if let Some(result) = crate::helpers::static_call(class, method, args.clone()).await {
+        return result;
+    }
+    if let Some(result) = runtime()?.static_call(class, method, args).await {
+        return result;
+    }
+    Err(Error::of("Error", format!("Class \"{class}\" not found or has no static method {method}()")))
+}
+
+pub async fn parent_call(this: &Value, parent: &str, method: &str, args: Vec<Value>) -> Result<Value> {
+    let parent = parent.trim_start_matches('\\');
+    if let Some(result) = base::call(this, parent, method, args.clone()).await {
+        return result;
+    }
+    if let Some(result) = orm::parent_call(this, parent, method, args.clone()).await {
+        return result;
+    }
+    let class = this.object().map(|o| o.class().to_owned()).unwrap_or_default();
+    Err(Error::of(
+        "BadMethodCallException",
+        format!("Call to undefined method {class}::{method}()"),
+    ))
+}
+
+pub async fn class_const(class: &str, name: &str) -> Result<Value> {
+    let class = class.trim_start_matches('\\');
+    if let Some(result) = runtime()?.class_const(class, name).await {
+        return result;
+    }
+    Err(Error::of("Error", format!("Undefined constant {class}::{name}")))
+}
+
+pub async fn new_object(class: &str, args: Vec<Value>) -> Result<Value> {
+    let class = class.trim_start_matches('\\');
+    if let Some(result) = orm::new_object(class, args.clone()).await {
+        return result;
+    }
+    if let Some(result) = crate::helpers::new_object(class, args.clone()).await {
+        return result;
+    }
+    if let Some(result) = crate::classes::create(class, args.clone()).await {
+        return result;
+    }
+    if let Some(result) = runtime()?.new_object(class, args).await {
+        return result;
+    }
+    Err(Error::of("Error", format!("Class \"{class}\" not found")))
+}
+
+pub fn constant(name: &str) -> Value {
+    runtime().ok().and_then(|rt| rt.constant(name)).unwrap_or_else(|| Value::Str(name.to_owned()))
+}
