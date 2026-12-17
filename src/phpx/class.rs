@@ -21,6 +21,10 @@ pub fn translate(file: &File, node: Node) -> ClassOut {
         .child_by_field_name("name")
         .map(|n| file.text(n).to_owned())
         .unwrap_or_default();
+    translate_named(file, node, name)
+}
+
+pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
     let namespace = file.namespace.borrow().clone();
     let fqcn = if namespace.is_empty() { name.clone() } else { format!("{namespace}\\{name}") };
     let parent = node
@@ -29,7 +33,9 @@ pub fn translate(file: &File, node: Node) -> ClassOut {
         .and_then(|b| b.named_children(&mut b.walk()).next())
         .map(|n| file.resolve(file.text(n)));
     let meta = attributes(file, node);
-    let body = node.child_by_field_name("body");
+    let body = node
+        .child_by_field_name("body")
+        .or_else(|| node.named_children(&mut node.walk()).find(|c| c.kind() == "declaration_list"));
     let members: Vec<Node> = body
         .map(|b| b.named_children(&mut b.walk()).collect())
         .unwrap_or_default();

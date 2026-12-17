@@ -54,6 +54,9 @@ pub fn expr(scope: &Scope, node: Node) -> String {
             }
         }
         "name" | "qualified_name" => constant(scope, file.text(node)),
+        "require_expression" | "require_once_expression" | "include_expression" | "include_once_expression" => {
+            require(scope, node)
+        }
         other => file.unsupported(node, &format!("expression {other}")),
     }
 }
@@ -778,7 +781,14 @@ fn object_creation(scope: &Scope, node: Node) -> String {
                 format!("{}::new_object({fqcn:?}, {}).await?", file.host, vec_args(&values))
             }
         }
-        "anonymous_class" => file.unsupported(node, "anonymous class"),
+        "anonymous_class" => {
+            let name = file.anonymous_class(*class);
+            let anon_args = class
+                .named_children(&mut class.walk())
+                .find(|c| c.kind() == "arguments");
+            let (anon_values, _, _) = arguments(scope, anon_args);
+            format!("{name}::create({}).await?", vec_args(&anon_values))
+        }
         _ => format!("{}::new_object(&{}.to_php_string(), {}).await?", file.host, expr(scope, *class), vec_args(&values)),
     }
 }
@@ -913,3 +923,44 @@ fn constant(scope: &Scope, name: &str) -> String {
     }
 }
 
+
+fn static_path(scope: &Scope, node: Node) -> Option<String> {
+    let file = scope.file;
+    match node.kind() {
+        "string" | "encapsed_string" => Some(string_literal(file, node)),
+        "name" if file.text(node) == "__DIR__" => {
+            let dir = std::path::Path::new(&file.file_id).parent().map(|p| p.display().to_string()).unwrap_or_default();
+            Some(dir)
+        }
+        "parenthesized_expression" => static_path(scope, node.named_child(0)?),
+        "binary_expression" if node.child_by_field_name("operator").is_some_and(|o| file.text(o) == ".") => {
+            let left = static_path(scope, node.child_by_field_name("left")?)?;
+            let right = static_path(scope, node.child_by_field_name("right")?)?;
+            Some(format!("{left}{right}"))
+        }
+        _ => None,
+    }
+}
+
+fn normalize_path(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
+fn require(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let Some(target) = node.named_child(0).and_then(|t| static_path(scope, t)) else {
+        return file.unsupported(node, "require with a dynamic path");
+    };
+    let path = normalize_path(&target);
+    format!("file_{}(vec![]).await?", super::rust_ident(&path))
+}

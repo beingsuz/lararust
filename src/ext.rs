@@ -48,15 +48,19 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
     if files.is_empty() {
         bail!("no PHP files in {}", dir.display());
     }
-    let options = phpx::Options { host: "__host".into() };
     let mut classes = Vec::new();
+    let mut mains = Vec::new();
     let mut unsupported = Vec::new();
     for file in &files {
         let source = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
-        let translated = phpx::translate(&source, &options);
         let relative = file.strip_prefix(dir).unwrap_or(file).display().to_string();
+        let options = phpx::Options { host: "__host".into(), file_id: relative.clone() };
+        let translated = phpx::translate(&source, &options);
         unsupported.extend(translated.unsupported.into_iter().map(|u| format!("{relative}: {u}")));
         classes.extend(translated.classes);
+        if let Some(main) = translated.main {
+            mains.push((relative, main));
+        }
     }
     let main = classes
         .iter()
@@ -76,7 +80,7 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
             runtime_crates.join("paymenter-ext").display().to_string()
         ),
     )?;
-    std::fs::write(out.join("src/lib.rs"), lib_rs(&classes, &meta, &kind))?;
+    std::fs::write(out.join("src/lib.rs"), lib_rs(&classes, &mains, &meta, &kind))?;
     let report = Report {
         extension: name,
         kind,
@@ -89,7 +93,12 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
     Ok(report)
 }
 
-fn lib_rs(classes: &[ClassOut], meta: &std::collections::BTreeMap<String, String>, kind: &str) -> String {
+fn lib_rs(
+    classes: &[ClassOut],
+    mains: &[(String, String)],
+    meta: &std::collections::BTreeMap<String, String>,
+    kind: &str,
+) -> String {
     let mut out = String::from(
         "#![allow(unused_mut, unused_variables, unused_assignments, unreachable_code, unused_braces, unused_parens, non_snake_case, clippy::all)]\n\nuse paymenter_ext::host as __host;\n\n",
     );
@@ -97,6 +106,15 @@ fn lib_rs(classes: &[ClassOut], meta: &std::collections::BTreeMap<String, String
         out.push_str(&class.rust);
         out.push('\n');
     }
+    for (_, main) in mains {
+        out.push_str(main);
+        out.push('\n');
+    }
+    let files: Vec<String> = mains
+        .iter()
+        .map(|(path, _)| format!("({path:?}, file_{} as paymenter_ext::classes::Constructor)", phpx::rust_ident(path)))
+        .collect();
+    let _ = writeln!(out, "pub const FILES: &[(&str, paymenter_ext::classes::Constructor)] = &[{}];", files.join(", "));
     let _ = writeln!(out, "pub const KIND: &str = {kind:?};");
     let main = classes.iter().find(|c| kind_of(c).is_some());
     let _ = writeln!(out, "pub const CLASS: &str = {:?};", main.map(|c| c.fqcn.as_str()).unwrap_or_default());

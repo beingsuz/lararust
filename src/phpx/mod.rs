@@ -12,11 +12,12 @@ pub use class::ClassOut;
 
 pub struct Options {
     pub host: String,
+    pub file_id: String,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { host: "__host".into() }
+        Self { host: "__host".into(), file_id: "file".into() }
     }
 }
 
@@ -24,6 +25,7 @@ impl Default for Options {
 pub struct FileOut {
     pub namespace: String,
     pub classes: Vec<ClassOut>,
+    pub main: Option<String>,
     pub unsupported: Vec<String>,
 }
 
@@ -39,12 +41,18 @@ pub fn translate(source: &str, options: &Options) -> FileOut {
         namespace: RefCell::new(String::new()),
         uses: RefCell::new(BTreeMap::new()),
         unsupported: RefCell::new(Vec::new()),
+        anonymous: RefCell::new(Vec::new()),
+        file_id: options.file_id.clone(),
     };
     let mut classes = Vec::new();
-    file.visit_top(tree.root_node(), &mut classes);
+    let mut statements = Vec::new();
+    file.visit_top(tree.root_node(), &mut classes, &mut statements);
+    let main = (!statements.is_empty()).then(|| file.main(&statements));
+    classes.extend(file.anonymous.take());
     FileOut {
         namespace: file.namespace.take(),
         classes,
+        main,
         unsupported: file.unsupported.take(),
     }
 }
@@ -55,9 +63,39 @@ pub(crate) struct File<'s> {
     pub namespace: RefCell<String>,
     pub uses: RefCell<BTreeMap<String, String>>,
     pub unsupported: RefCell<Vec<String>>,
+    pub anonymous: RefCell<Vec<ClassOut>>,
+    pub file_id: String,
 }
 
 impl<'s> File<'s> {
+    pub fn anonymous_class(&self, node: Node) -> String {
+        let name = format!("Anon_{}_{}", rust_ident(&self.file_id), self.anonymous.borrow().len());
+        let class = class::translate_named(self, node, name.clone());
+        self.anonymous.borrow_mut().push(class);
+        name
+    }
+
+    fn main(&self, statements: &[Node]) -> String {
+        let scope = scope::Scope::new(self, String::new(), None, Default::default());
+        let mut locals = std::collections::BTreeSet::new();
+        for statement in statements {
+            scope::locals(self, *statement, &mut locals);
+        }
+        let mut scope = scope;
+        scope.locals = locals.clone();
+        let mut body = String::new();
+        for name in &locals {
+            body.push_str(&format!("        let mut {} = php_rt::Value::Null;\n", var(name)));
+        }
+        for statement in statements {
+            body.push_str(&stmt::statement(&scope, *statement, "        "));
+        }
+        format!(
+            "pub fn file_{}(args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n    Box::pin(async move {{\n        let _ = &args;\n{body}        #[allow(unreachable_code)]\n        Ok(php_rt::Value::Null)\n    }})\n}}\n",
+            rust_ident(&self.file_id)
+        )
+    }
+
     pub fn text(&self, node: Node) -> &'s str {
         node.utf8_text(self.src).unwrap_or_default()
     }
@@ -94,7 +132,7 @@ impl<'s> File<'s> {
         }
     }
 
-    fn visit_top(&self, node: Node, classes: &mut Vec<ClassOut>) {
+    fn visit_top<'t>(&self, node: Node<'t>, classes: &mut Vec<ClassOut>, statements: &mut Vec<Node<'t>>) {
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
             match child.kind() {
@@ -103,16 +141,16 @@ impl<'s> File<'s> {
                         *self.namespace.borrow_mut() = self.text(name).to_owned();
                     }
                     if let Some(body) = child.child_by_field_name("body") {
-                        self.visit_top(body, classes);
+                        self.visit_top(body, classes, statements);
                     }
                 }
                 "namespace_use_declaration" => self.collect_uses(child),
                 "class_declaration" => classes.push(class::translate(self, child)),
-                "php_tag" | "comment" | "text_interpolation" => {}
-                "expression_statement" if self.text(child).contains("require") => {}
-                other => {
-                    self.unsupported(child, &format!("top-level {other}"));
+                "php_tag" | "comment" | "text_interpolation" | "declare_statement" => {}
+                "function_definition" => {
+                    self.unsupported(child, "top-level function");
                 }
+                _ => statements.push(child),
             }
         }
     }
