@@ -820,6 +820,133 @@
       ]
     },
     {
+      "label": "setupAgreement",
+      "method": "setupAgreement",
+      "args": [
+        {
+          "__request": {
+            "method": "GET",
+            "uri": "/extensions/stripe/setup-agreement",
+            "query": {
+              "setup_intent": "seti_aaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_aaaaaaaaaaaaaaaaaaaaaaaa\", \"status\": \"succeeded\", \"metadata\": {\"user_id\": \"1\"}}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_aaaaaaaaaaaaaaaaaaaaaaaa\", \"payment_method\": \"pm_card\", \"latest_attempt\": null}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"pm_card\", \"type\": \"card\", \"card\": {\"brand\": \"visa\", \"last4\": \"4242\", \"exp_year\": 2030, \"exp_month\": 2}}"
+        }
+      ],
+      "auth": 1
+    },
+    {
+      "label": "setupAgreement not succeeded",
+      "method": "setupAgreement",
+      "args": [
+        {
+          "__request": {
+            "method": "GET",
+            "uri": "/extensions/stripe/setup-agreement",
+            "query": {
+              "setup_intent": "seti_aaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_aaaaaaaaaaaaaaaaaaaaaaaa\", \"status\": \"requires_action\", \"metadata\": {\"user_id\": \"1\"}}"
+        }
+      ],
+      "auth": 1
+    },
+    {
+      "label": "setupAgreement other user",
+      "method": "setupAgreement",
+      "args": [
+        {
+          "__request": {
+            "method": "GET",
+            "uri": "/extensions/stripe/setup-agreement",
+            "query": {
+              "setup_intent": "seti_aaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"id\": \"seti_aaaaaaaaaaaaaaaaaaaaaaaa\", \"status\": \"succeeded\", \"metadata\": {\"user_id\": \"2\"}}"
+        }
+      ],
+      "auth": 1
+    },
+    {
+      "label": "setupAgreement bad format",
+      "method": "setupAgreement",
+      "args": [
+        {
+          "__request": {
+            "method": "GET",
+            "uri": "/extensions/stripe/setup-agreement",
+            "query": {
+              "setup_intent": "seti_short"
+            }
+          }
+        }
+      ],
+      "http": [],
+      "auth": 1
+    },
+    {
+      "label": "setupAgreement missing",
+      "method": "setupAgreement",
+      "args": [
+        {
+          "__request": {
+            "method": "GET",
+            "uri": "/extensions/stripe/setup-agreement"
+          }
+        }
+      ],
+      "http": [],
+      "auth": 1
+    },
+    {
+      "label": "setupAgreement api error",
+      "method": "setupAgreement",
+      "args": [
+        {
+          "__request": {
+            "method": "GET",
+            "uri": "/extensions/stripe/setup-agreement",
+            "query": {
+              "setup_intent": "seti_aaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"error\": {\"type\": \"invalid_request_error\", \"message\": \"Bad\"}}"
+        }
+      ],
+      "auth": 1
+    },
+    {
       "label": "webhook invalid signature",
       "method": "webhook",
       "args": [

@@ -967,6 +967,172 @@
       ]
     },
     {
+      "label": "setupAgreement",
+      "method": "setupAgreement",
+      "args": [
+        {
+          "__request": {
+            "method": "GET",
+            "uri": "/extensions/paypal/setup-agreement",
+            "query": {
+              "approval_token_id": "TOKEN123"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"access_token\": \"tok_abc\", \"token_type\": \"Bearer\"}"
+        },
+        {
+          "status": 201,
+          "body": "{\"id\": \"vault_new\", \"payment_source\": {\"paypal\": {\"email_address\": \"ada@paypal.test\"}}}"
+        }
+      ],
+      "auth": 1
+    },
+    {
+      "label": "setupAgreement existing token updated",
+      "method": "setupAgreement",
+      "args": [
+        {
+          "__request": {
+            "method": "GET",
+            "uri": "/extensions/paypal/setup-agreement",
+            "query": {
+              "approval_token_id": "TOKEN456"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"access_token\": \"tok_abc\", \"token_type\": \"Bearer\"}"
+        },
+        {
+          "status": 201,
+          "body": "{\"id\": \"vault_abc\", \"payment_source\": {\"paypal\": {\"email_address\": \"new@paypal.test\"}}}"
+        }
+      ],
+      "auth": 1
+    },
+    {
+      "label": "setupAgreement missing token",
+      "method": "setupAgreement",
+      "args": [
+        {
+          "__request": {
+            "method": "GET",
+            "uri": "/extensions/paypal/setup-agreement"
+          }
+        }
+      ],
+      "http": [],
+      "auth": 1
+    },
+    {
+      "label": "setupAgreement token too long",
+      "method": "setupAgreement",
+      "args": [
+        {
+          "__request": {
+            "method": "GET",
+            "uri": "/extensions/paypal/setup-agreement",
+            "query": {
+              "approval_token_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            }
+          }
+        }
+      ],
+      "http": [],
+      "auth": 1
+    },
+    {
+      "label": "setupAgreement vault failure",
+      "method": "setupAgreement",
+      "args": [
+        {
+          "__request": {
+            "method": "GET",
+            "uri": "/extensions/paypal/setup-agreement",
+            "query": {
+              "approval_token_id": "TOKEN123"
+            }
+          }
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"access_token\": \"tok_abc\", \"token_type\": \"Bearer\"}"
+        },
+        {
+          "status": 500,
+          "body": "{\"name\": \"ERR\"}"
+        }
+      ],
+      "auth": 1
+    },
+    {
+      "label": "request get",
+      "method": "request",
+      "args": [
+        "get",
+        "https://api-m.paypal.com/v2/checkout/orders/ORDER-1"
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"access_token\": \"tok_abc\", \"token_type\": \"Bearer\"}"
+        },
+        {
+          "status": 200,
+          "body": "{\"id\": \"ORDER-1\"}"
+        }
+      ]
+    },
+    {
+      "label": "request post",
+      "method": "request",
+      "args": [
+        "post",
+        "https://api-m.paypal.com/v2/checkout/orders",
+        {
+          "intent": "CAPTURE"
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"access_token\": \"tok_abc\", \"token_type\": \"Bearer\"}"
+        },
+        {
+          "status": 201,
+          "body": "{\"id\": \"ORDER-2\"}"
+        }
+      ]
+    },
+    {
+      "label": "request empty body",
+      "method": "request",
+      "args": [
+        "delete",
+        "https://api-m.paypal.com/v3/vault/payment-tokens/x"
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"access_token\": \"tok_abc\", \"token_type\": \"Bearer\"}"
+        },
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
       "label": "refund",
       "method": "refund",
       "args": [

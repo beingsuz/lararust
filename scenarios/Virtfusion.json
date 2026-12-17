@@ -463,6 +463,135 @@
       "http": []
     },
     {
+      "label": "request get",
+      "method": "request",
+      "args": [
+        "/connect"
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"msg\": \"ok\"}"
+        }
+      ]
+    },
+    {
+      "label": "request post",
+      "method": "request",
+      "args": [
+        "/servers",
+        "post",
+        {
+          "x": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 201,
+          "body": "{\"data\": {\"id\": 1}}"
+        }
+      ]
+    },
+    {
+      "label": "request empty body",
+      "method": "request",
+      "args": [
+        "/servers/1",
+        "delete"
+      ],
+      "http": [
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "request error",
+      "method": "request",
+      "args": [
+        "/connect"
+      ],
+      "http": [
+        {
+          "status": 500,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "getUser existing",
+      "method": "getUser",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": {\"id\": 12}}"
+        }
+      ]
+    },
+    {
+      "label": "getUser created",
+      "method": "getUser",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{}"
+        },
+        {
+          "status": 201,
+          "body": "{\"data\": {\"id\": 13}}"
+        }
+      ]
+    },
+    {
+      "label": "getUser creation fails",
+      "method": "getUser",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 2
+        }
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{}"
+        },
+        {
+          "status": 500,
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "label": "getUser without id",
+      "method": "getUser",
+      "args": [
+        {
+          "__model": "App\\Models\\Service",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": {}}"
+        }
+      ]
+    },
+    {
       "label": "ssoLink",
       "method": "ssoLink",
       "args": [

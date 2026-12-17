@@ -1759,6 +1759,63 @@
       ]
     },
     {
+      "label": "request get",
+      "method": "request",
+      "args": [
+        "/api/application/nodes"
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        }
+      ]
+    },
+    {
+      "label": "request post",
+      "method": "request",
+      "args": [
+        "/api/application/users",
+        "post",
+        {
+          "email": "a@b.c"
+        }
+      ],
+      "http": [
+        {
+          "status": 201,
+          "body": "{\"attributes\": {\"id\": 1}}"
+        }
+      ]
+    },
+    {
+      "label": "request empty body",
+      "method": "request",
+      "args": [
+        "/api/application/servers/1",
+        "delete"
+      ],
+      "http": [
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "request error",
+      "method": "request",
+      "args": [
+        "/api/application/nodes"
+      ],
+      "http": [
+        {
+          "status": 404,
+          "body": "{\"errors\": [{\"code\": \"NotFoundHttpException\", \"status\": \"404\", \"detail\": \"boom\"}]}"
+        }
+      ]
+    },
+    {
       "label": "getActions",
       "method": "getActions",
       "args": [

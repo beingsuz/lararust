@@ -779,6 +779,98 @@
       "http": []
     },
     {
+      "label": "request get",
+      "method": "request",
+      "args": [
+        "servers"
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [1]}"
+        }
+      ]
+    },
+    {
+      "label": "request post with data",
+      "method": "request",
+      "args": [
+        "users",
+        "post",
+        {
+          "a": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 201,
+          "body": "{\"data\": {\"id\": 3}}"
+        }
+      ]
+    },
+    {
+      "label": "request empty success body",
+      "method": "request",
+      "args": [
+        "servers"
+      ],
+      "http": [
+        {
+          "status": 204,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "label": "request error",
+      "method": "request",
+      "args": [
+        "servers"
+      ],
+      "http": [
+        {
+          "status": 422,
+          "body": "{\"message\": \"denied\"}"
+        }
+      ]
+    },
+    {
+      "label": "getOrCreateUser existing",
+      "method": "getOrCreateUser",
+      "args": [
+        {
+          "__model": "App\\Models\\User",
+          "id": 1
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": [{\"id\": 5}]}"
+        }
+      ]
+    },
+    {
+      "label": "getOrCreateUser new",
+      "method": "getOrCreateUser",
+      "args": [
+        {
+          "__model": "App\\Models\\User",
+          "id": 2
+        }
+      ],
+      "http": [
+        {
+          "status": 200,
+          "body": "{\"data\": []}"
+        },
+        {
+          "status": 200,
+          "body": "{\"data\": {\"id\": 8}}"
+        }
+      ]
+    },
+    {
       "label": "ssoLink existing user",
       "method": "ssoLink",
       "args": [
