@@ -237,6 +237,15 @@ impl Value {
 
     pub async fn fetch_strict(&self, name: &str) -> Result<Value> {
         match self {
+            Value::Object(o) if o.class() == "stdClass" => {
+                let missing = o
+                    .to_array()
+                    .is_some_and(|a| a.as_array().is_some_and(|a| a.get_key(&Key::from_str(name)).is_none()));
+                if missing {
+                    return Err(Error::of("ErrorException", format!("Undefined property: stdClass::${name}")));
+                }
+                o.fetch(name).await
+            }
             Value::Object(o) => o.fetch(name).await,
             other => Err(Error::of(
                 "ErrorException",

@@ -90,6 +90,44 @@ impl SqliteRuntime {
 }
 
 impl SqliteRuntime {
+    fn translate(&self, args: &[Value]) -> Value {
+        let key = args.first().map(Value::to_php_string).unwrap_or_default();
+        let found = self
+            .config
+            .pointer("/lang/json")
+            .and_then(|json| json.get(&key))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+            .or_else(|| {
+                let mut parts = key.split('.');
+                let group = parts.next()?;
+                let mut node = self.config.pointer("/lang/groups")?.get(group)?;
+                for part in parts {
+                    node = node.get(part)?;
+                }
+                node.as_str().map(str::to_owned)
+            });
+        let Some(mut line) = found else { return Value::Str(key) };
+        if let Some(Value::Array(replace)) = args.get(1) {
+            let mut pairs: Vec<(String, String)> = replace.iter().map(|(k, v)| (k.to_string(), v.to_php_string())).collect();
+            pairs.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+            for (name, value) in pairs {
+                let mut capitalized = value.clone();
+                if let Some(first) = capitalized.get(..1) {
+                    capitalized = format!("{}{}", first.to_uppercase(), &value[1..]);
+                }
+                line = line
+                    .replace(&format!(":{name}"), &value)
+                    .replace(&format!(":{}", name.to_uppercase()), &value.to_uppercase())
+                    .replace(&format!(":{}", {
+                        let mut c = name.chars();
+                        c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+                    }), &capitalized);
+            }
+        }
+        Value::Str(line)
+    }
+
     fn base_url(&self) -> String {
         self.config
             .pointer("/app/url")
@@ -188,10 +226,11 @@ impl SqliteRuntime {
 impl Runtime for SqliteRuntime {
     fn http(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse>> {
         Box::pin(async move {
-            self.recorded.lock().expect("recorded").push(request.clone());
-            self.responses.lock().expect("responses").pop_front().ok_or_else(|| {
+            let response = self.responses.lock().expect("responses").pop_front().ok_or_else(|| {
                 Error::of("OutOfBoundsException", "A request was made, but the response sequence is empty.")
-            })
+            })?;
+            self.recorded.lock().expect("recorded").push(request.clone());
+            Ok(response)
         })
     }
 
@@ -211,8 +250,13 @@ impl Runtime for SqliteRuntime {
                     let found = key.split('.').try_fold(&self.config, |node, part| node.get(part));
                     Some(Ok(found.cloned().map(Value::from).unwrap_or_else(|| args.get(1).cloned().unwrap_or_default())))
                 }
-                "__" | "trans" => Some(Ok(args.first().cloned().unwrap_or_default())),
+                "__" | "trans" => Some(Ok(self.translate(&args))),
                 "route" => Some(self.route(&args).await),
+                "__route_has" => {
+                    let name = args.first().map(Value::to_php_string).unwrap_or_default();
+                    let exists = self.config.get("routes").and_then(|r| r.get(&name)).is_some();
+                    Some(Ok(Value::Bool(exists)))
+                }
                 "url" => {
                     let base = self.base_url();
                     let path = args.first().map(Value::to_php_string).unwrap_or_default();

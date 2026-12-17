@@ -97,7 +97,7 @@ pub fn json_last_error_msg(_args: &[Value]) -> Result<Value> {
 
 fn fail(code: i64, flags: i64, failure: Value) -> Result<Value> {
     if flags & THROW_ON_ERROR != 0 {
-        return Err(Error::Exception { class: "JsonException".into(), message: error_message(code).into(), code });
+        return Err(Error::Exception { class: "JsonException".into(), message: error_message(code).into(), code, response: None });
     }
     LAST_ERROR.with(|c| c.set(code));
     Ok(failure)

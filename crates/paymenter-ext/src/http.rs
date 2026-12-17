@@ -148,8 +148,14 @@ impl PendingRequest {
             "acceptjson" => self.modify(|p| set_header(&mut p.headers, "Accept", "application/json".into())),
             "contenttype" => self.modify(|p| set_header(&mut p.headers, "Content-Type", arg(&args, 0).to_php_string())),
             "withoutverifying" => self.modify(|p| p.verify = false),
-            "asform" => self.modify(|p| p.format = "form"),
-            "asjson" => self.modify(|p| p.format = "json"),
+            "asform" => self.modify(|p| {
+                p.format = "form";
+                set_header(&mut p.headers, "Content-Type", "application/x-www-form-urlencoded".into());
+            }),
+            "asjson" => self.modify(|p| {
+                p.format = "json";
+                set_header(&mut p.headers, "Content-Type", "application/json".into());
+            }),
             "asmultipart" => self.modify(|p| p.format = "multipart"),
             "withbody" => {
                 let content_type = if args.len() > 1 { arg(&args, 1).to_php_string() } else { "application/json".into() };
@@ -236,6 +242,7 @@ impl ResponseObject {
             "Illuminate\\Http\\Client\\RequestException",
             format!("HTTP request returned status code {}:\n{summary}{ellipsis}\n", self.response.status),
         )
+        .with_response(self.this())
     }
 
     async fn dispatch(&self, method: &str, args: Vec<Value>) -> Result<Value> {

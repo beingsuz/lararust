@@ -83,7 +83,14 @@ if ($callPath === '--config') {
             $routes[$route->getName()] = ['uri' => $route->uri(), 'methods' => $route->methods()];
         }
     }
+    $groups = [];
+    $langPath = lang_path(config('app.locale'));
+    foreach (glob($langPath . '/*.php') ?: [] as $file) {
+        $groups[basename($file, '.php')] = require $file;
+    }
+    $jsonFile = lang_path(config('app.locale') . '.json');
     echo "\n__LARARUST__" . json_encode([
+        'lang' => ['groups' => $groups, 'json' => file_exists($jsonFile) ? json_decode(file_get_contents($jsonFile), true) : []],
         'app' => ['url' => config('app.url'), 'key' => config('app.key'), 'cipher' => config('app.cipher'), 'name' => config('app.name')],
         'settings' => config('settings') ?? [],
         'routes' => $routes,

@@ -1,18 +1,36 @@
+use crate::Value;
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error("{class}: {message}")]
-    Exception { class: String, message: String, code: i64 },
+    Exception { class: String, message: String, code: i64, response: Option<Box<Value>> },
     #[error("abort {status}: {message}")]
     Abort { status: u16, message: String },
 }
 
 impl Error {
     pub fn exception(message: impl Into<String>) -> Self {
-        Self::Exception { class: "Exception".into(), message: message.into(), code: 0 }
+        Self::Exception { class: "Exception".into(), message: message.into(), code: 0, response: None }
     }
 
     pub fn of(class: impl Into<String>, message: impl Into<String>) -> Self {
-        Self::Exception { class: class.into(), message: message.into(), code: 0 }
+        Self::Exception { class: class.into(), message: message.into(), code: 0, response: None }
+    }
+
+    pub fn with_response(self, response: Value) -> Self {
+        match self {
+            Self::Exception { class, message, code, .. } => {
+                Self::Exception { class, message, code, response: Some(Box::new(response)) }
+            }
+            other => other,
+        }
+    }
+
+    pub fn response(&self) -> Option<&Value> {
+        match self {
+            Self::Exception { response, .. } => response.as_deref(),
+            Self::Abort { .. } => None,
+        }
     }
 
     pub fn type_error(message: impl Into<String>) -> Self {

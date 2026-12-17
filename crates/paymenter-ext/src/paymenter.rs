@@ -44,6 +44,10 @@ impl Object for HtmlString {
 
 pub async fn static_call(class: &str, method: &str, args: Vec<Value>) -> Option<Result<Value>> {
     match class {
+        "Filament\\Notifications\\Notification" if method.eq_ignore_ascii_case("make") => {
+            Some(Ok(Value::Object(ObjectRef(Arc::new(Fluent { class: "Filament\\Notifications\\Notification".into() })))))
+        }
+        "Illuminate\\Support\\Facades\\Route" | "Route" => route_facade(method, &args).await,
         "App\\Helpers\\ExtensionHelper" | "ExtensionHelper" => extension_helper(method, args).await,
         "Illuminate\\Support\\Facades\\Crypt" | "Crypt" => crate::crypt::static_call(method, &args).await,
         _ => None,
@@ -216,6 +220,17 @@ pub async fn saved(model: &Value, class: &str, created: bool, dirty: &php_rt::Ar
 }
 
 async fn settle(transaction: &Value) -> Result<()> {
+    settle_invoice(transaction).await?;
+    if transaction.fetch("status").await?.to_php_string() == "failed" {
+        let invoice = host::static_call("App\\Models\\Invoice", "find", vec![transaction.fetch("invoice_id").await?]).await?;
+        if !invoice.is_null() {
+            invoice_notification(&invoice, "invoice_payment_failed").await?;
+        }
+    }
+    Ok(())
+}
+
+async fn settle_invoice(transaction: &Value) -> Result<()> {
     let invoice_id = transaction.fetch("invoice_id").await?;
     let invoice = host::static_call("App\\Models\\Invoice", "find", vec![invoice_id.clone()]).await?;
     if invoice.is_null() {
@@ -560,5 +575,33 @@ pub async fn function(name: &str, args: Vec<Value>) -> Option<Result<Value>> {
         }
         "http_response_code" => Some(Ok(Value::Bool(true))),
         _ => None,
+    }
+}
+
+async fn route_facade(method: &str, args: &[Value]) -> Option<Result<Value>> {
+    match method.to_ascii_lowercase().as_str() {
+        "has" => Some(match crate::runtime::runtime() {
+            Ok(runtime) => runtime
+                .function("__route_has", vec![arg(args, 0)])
+                .await
+                .unwrap_or_else(|| Ok(Value::Bool(false))),
+            Err(e) => Err(e),
+        }),
+        "getroutes" => Some(Ok(Value::Object(ObjectRef(Arc::new(Opaque { class: "Illuminate\\Routing\\RouteCollection".into() }))))),
+        _ => None,
+    }
+}
+
+pub struct Fluent {
+    class: String,
+}
+
+impl Object for Fluent {
+    fn class(&self) -> &str {
+        &self.class
+    }
+
+    fn call<'a>(&'a self, _method: &'a str, _args: Vec<Value>) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move { Ok(Value::Object(ObjectRef(Arc::new(Fluent { class: self.class.clone() })))) })
     }
 }

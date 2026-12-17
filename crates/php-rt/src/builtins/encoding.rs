@@ -310,3 +310,29 @@ pub fn parse_str(args: &[Value], out: &mut Value) -> Result<Value> {
     *out = result;
     Ok(Value::Null)
 }
+
+pub fn hash_equals(args: &[Value]) -> Result<Value> {
+    let known = match args.first() {
+        Some(Value::Str(s)) => s.as_bytes(),
+        other => {
+            return Err(Error::type_error(format!(
+                "hash_equals(): Argument #1 ($known_string) must be of type string, {} given",
+                other.map_or_else(|| "null".into(), super::args::given_name)
+            )));
+        }
+    };
+    let user = match args.get(1) {
+        Some(Value::Str(s)) => s.as_bytes(),
+        other => {
+            return Err(Error::type_error(format!(
+                "hash_equals(): Argument #2 ($user_string) must be of type string, {} given",
+                other.map_or_else(|| "null".into(), super::args::given_name)
+            )));
+        }
+    };
+    let mut difference = known.len() ^ user.len();
+    for (a, b) in known.iter().zip(user) {
+        difference |= usize::from(a ^ b);
+    }
+    Ok(Value::Bool(difference == 0))
+}

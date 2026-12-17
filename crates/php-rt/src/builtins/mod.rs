@@ -187,6 +187,7 @@ builtins! {
         "crc32" => encoding::crc32,
         "hash" => encoding::hash,
         "hash_hmac" => encoding::hash_hmac,
+        "hash_equals" => encoding::hash_equals,
         "base64_encode" => encoding::base64_encode,
         "base64_decode" => encoding::base64_decode,
         "bin2hex" => encoding::bin2hex,
@@ -367,6 +368,7 @@ pub use encoding::bin2hex;
 pub use encoding::crc32;
 pub use encoding::hash;
 pub use encoding::hash_hmac;
+pub use encoding::hash_equals;
 pub use encoding::hex2bin;
 pub use encoding::http_build_query;
 pub use encoding::md5;

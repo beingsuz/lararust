@@ -8,6 +8,7 @@ pub struct ExceptionObject {
     message: String,
     code: i64,
     previous: RwLock<Value>,
+    response: Value,
 }
 
 impl Object for ExceptionObject {
@@ -19,6 +20,7 @@ impl Object for ExceptionObject {
         match name {
             "message" => Value::Str(self.message.clone()),
             "code" => Value::Int(self.code),
+            "response" => self.response.clone(),
             _ => Value::Null,
         }
     }
@@ -52,7 +54,37 @@ impl Value {
             message: args.first().map(Value::to_php_string).unwrap_or_default(),
             code: args.get(1).map(Value::to_int).unwrap_or_default(),
             previous: RwLock::new(args.get(2).cloned().unwrap_or_default()),
+            response: Value::Null,
         }))
+    }
+
+    pub fn try_new_exception(class: &str, args: Vec<Value>) -> Result<Value> {
+        let base = if class.trim_start_matches('\\').ends_with("Error") && !class.ends_with("ErrorException") { "Error" } else { "Exception" };
+        if let Some(message) = args.first()
+            && matches!(message, Value::Array(_))
+        {
+            return Err(Error::type_error(format!(
+                "{base}::__construct(): Argument #1 ($message) must be of type string, array given"
+            )));
+        }
+        if let Some(code) = args.get(1) {
+            let accepted = match code {
+                Value::Null | Value::Int(_) | Value::Bool(_) => true,
+                Value::Float(f) => f.fract() == 0.0,
+                Value::Str(_) => code.is_numeric(),
+                _ => false,
+            };
+            if !accepted {
+                return Err(Error::type_error(format!(
+                    "{base}::__construct(): Argument #2 ($code) must be of type int, {} given",
+                    match code {
+                        Value::Object(o) => o.class().to_owned(),
+                        other => other.type_name().to_owned(),
+                    }
+                )));
+            }
+        }
+        Ok(Self::new_exception(class, args))
     }
 
     pub fn from_error(error: &Error) -> Value {
@@ -60,7 +92,13 @@ impl Value {
             Error::Exception { code, .. } => *code,
             Error::Abort { status, .. } => i64::from(*status),
         };
-        Value::new_exception(error.class(), vec![Value::Str(error.message().to_owned()), Value::Int(code)])
+        Value::Object(ObjectRef::new(ExceptionObject {
+            class: error.class().trim_start_matches('\\').to_owned(),
+            message: error.message().to_owned(),
+            code,
+            previous: RwLock::new(Value::Null),
+            response: error.response().cloned().unwrap_or_default(),
+        }))
     }
 }
 
@@ -71,6 +109,7 @@ impl Error {
                 class: o.class().to_owned(),
                 message: o.get("message").to_php_string(),
                 code: o.get("code").to_int(),
+                response: Some(o.get("response")).filter(|r| !r.is_null()).map(Box::new),
             },
             other => Error::of("Error", format!("Can only throw objects, {} given", other.type_name())),
         }

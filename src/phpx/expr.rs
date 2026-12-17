@@ -874,7 +874,7 @@ fn object_creation(scope: &Scope, node: Node) -> String {
             let fqcn = resolve_class(scope, text);
             let short = fqcn.rsplit('\\').next().unwrap_or(&fqcn);
             if short.ends_with("Exception") || short.ends_with("Error") || short == "Throwable" {
-                format!("php_rt::Value::new_exception({fqcn:?}, {})", vec_args(&values))
+                format!("php_rt::Value::try_new_exception({fqcn:?}, {})?", vec_args(&values))
             } else {
                 format!("{}::new_object({fqcn:?}, {}).await?", file.host, vec_args(&values))
             }

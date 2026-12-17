@@ -54,8 +54,20 @@ pub async fn function_named(name: &str, args: Value) -> Result<Value> {
     function(name, positional).await
 }
 
+fn facade_alias(class: &str) -> &str {
+    match class {
+        "Str" => "Illuminate\\Support\\Str",
+        "Arr" => "Illuminate\\Support\\Arr",
+        "Carbon" => "Carbon\\Carbon",
+        "Http" => "Illuminate\\Support\\Facades\\Http",
+        "Route" => "Illuminate\\Support\\Facades\\Route",
+        "Crypt" => "Illuminate\\Support\\Facades\\Crypt",
+        other => other,
+    }
+}
+
 pub async fn static_call(class: &str, method: &str, args: Vec<Value>) -> Result<Value> {
-    let class = class.trim_start_matches('\\');
+    let class = facade_alias(class.trim_start_matches('\\'));
     if let Some(result) = http::static_call(class, method, args.clone()).await {
         return result;
     }
