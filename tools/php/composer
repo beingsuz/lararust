@@ -1,0 +1,2 @@
+#!/bin/sh
+exec docker run --rm -i --user "$(id -u):$(id -g)" --network host -e HOME=/tmp -e COMPOSER_HOME=/tmp/composer -v "$HOME:$HOME" -w "$PWD" lararust-php:8.4 composer "$@"

@@ -1,0 +1,8 @@
+#!/bin/sh
+set --  "$@"
+envs=""
+for k in APP_ENV APP_DEBUG APP_KEY DB_CONNECTION DB_DATABASE DB_HOST DB_PORT DB_USERNAME DB_PASSWORD DB_URL CACHE_STORE SESSION_DRIVER QUEUE_CONNECTION MAIL_MAILER BROADCAST_CONNECTION LOG_CHANNEL OCTANE_SERVER; do
+  eval "v=\${$k+set}"
+  [ "$v" = set ] && envs="$envs -e $k"
+done
+exec docker run --rm -i --user "$(id -u):$(id -g)" --network host -e HOME=/tmp $envs -v "$HOME:$HOME" -v /tmp:/tmp -w "$PWD" lararust-php:8.4 php "$@"
