@@ -6,6 +6,7 @@ mod cases;
 mod codegen;
 mod db;
 mod ext;
+mod ext_gate;
 mod gate;
 mod migrations;
 mod models_gen;
@@ -121,6 +122,16 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long)]
         out: PathBuf,
+        #[arg(long, default_value = "crates")]
+        runtime_crates: PathBuf,
+    },
+    #[command(about = "Run a converted extension against the PHP original on a scenario")]
+    ExtGate {
+        crate_dir: PathBuf,
+        #[arg(long)]
+        php_app: PathBuf,
+        #[arg(long)]
+        scenario: PathBuf,
         #[arg(long, default_value = "crates")]
         runtime_crates: PathBuf,
     },
@@ -300,6 +311,12 @@ fn run(cli: Cli) -> Result<()> {
             }
             for item in &translated.unsupported {
                 eprintln!("unsupported: {item}");
+            }
+        }
+        Cmd::ExtGate { crate_dir, php_app, scenario, runtime_crates } => {
+            let outcome = ext_gate::run(&existing(&php_app)?, &crate_dir, &scenario, &runtime_crates)?;
+            if outcome.failed > 0 {
+                bail!("{} calls differ", outcome.failed);
             }
         }
         Cmd::Ext { dir, out, runtime_crates } => {
