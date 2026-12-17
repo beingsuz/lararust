@@ -12,6 +12,7 @@ pub async fn call(c: &Collection, method: &str, a: &[Value]) -> Outcome {
     let items = c.items();
     match method {
         "first" => Some(first(&items, &arg(a, 0), arg(a, 1)).await),
+        "random" => Some(random(c, &items, a)),
         "last" => Some(last(&items, &arg(a, 0), arg(a, 1)).await),
         "firstWhere" => Some(first_where(&items, a).await),
         "where" => Some(filter_where(c, &items, a).await),
@@ -295,4 +296,35 @@ fn split_group_spec(spec: &Value) -> (Value, Option<Value>) {
 
 async fn nested_group(group: &Value, next: &Value, preserve: bool) -> Result<Value> {
     group.call("groupBy", vec![next.clone(), Value::Bool(preserve)]).await
+}
+
+fn random(c: &Collection, items: &Array, a: &[Value]) -> Result<Value> {
+    let number = arg(a, 0);
+    let requested = if number.is_null() { 1 } else { number.to_int() };
+    let count = items.len() as i64;
+    if requested > count {
+        return Err(php_rt::Error::of(
+            "InvalidArgumentException",
+            format!("You requested {requested} items, but there are only {count} items available."),
+        ));
+    }
+    if count == 0 || (!number.is_null() && requested <= 0) {
+        return Ok(if number.is_null() { Value::Null } else { c.fresh(Array::new()) });
+    }
+    let entries: Vec<(Key, Value)> = items.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let picked = crate::random::pick_keys(entries.len(), requested as usize);
+    if number.is_null() {
+        return Ok(entries[picked[0]].1.clone());
+    }
+    let preserve = arg(a, 1).truthy();
+    let mut out = Array::new();
+    for index in picked {
+        let (key, value) = &entries[index];
+        if preserve {
+            out.insert_key(key.clone(), value.clone());
+        } else {
+            out.push(value.clone());
+        }
+    }
+    Ok(c.fresh(out))
 }
