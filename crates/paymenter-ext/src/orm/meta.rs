@@ -120,6 +120,20 @@ pub fn install(models: &serde_json::Value) {
         };
         registry.insert(class.to_ascii_lowercase(), Arc::new(meta));
     }
+    for child in ["App\\Models\\Gateway", "App\\Models\\Server"] {
+        let parent = registry.get("app\\models\\extension").cloned();
+        if let (Some(parent), Some(meta)) = (parent, registry.get(&child.to_ascii_lowercase()).cloned()) {
+            let mut meta = (*meta).clone();
+            for (name, relation) in &parent.relations {
+                let mut relation = relation.clone();
+                if relation.morph_class.is_some() {
+                    relation.morph_class = Some(child.to_owned());
+                }
+                meta.relations.entry(name.clone()).or_insert(relation);
+            }
+            registry.insert(child.to_ascii_lowercase(), Arc::new(meta));
+        }
+    }
 }
 
 pub fn get(class: &str) -> Option<Arc<ModelMeta>> {

@@ -69,6 +69,11 @@ impl Query {
         self
     }
 
+    pub fn scoped_in(mut self, column: &str, values: Vec<Value>) -> Self {
+        self.clauses.push((false, Clause::In { column: column.into(), values, negate: false }));
+        self
+    }
+
     fn add_where(&mut self, or: bool, args: &[Value]) -> Result<()> {
         if let (Value::Array(pairs), 1) = (arg(args, 0), args.len()) {
             for (k, v) in pairs.iter() {
@@ -283,6 +288,16 @@ impl BuilderObject {
         match method {
             "get" | "all" => query.get().await,
             "first" => query.first().await,
+            "each" => {
+                let callback = arg(&args, 0);
+                for (index, model) in query.models().await?.into_iter().enumerate() {
+                    let outcome = php_rt::invoke(&callback, vec![model, Value::Int(index as i64)]).await?;
+                    if matches!(outcome, Value::Bool(false)) {
+                        break;
+                    }
+                }
+                Ok(Value::Bool(true))
+            }
             "firstorfail" | "findorfail" | "find" => {
                 let query = if method == "firstorfail" {
                     query
@@ -294,10 +309,12 @@ impl BuilderObject {
                 };
                 let found = query.first().await?;
                 if found.is_null() && method != "find" {
-                    return Err(Error::of(
-                        "Illuminate\\Database\\Eloquent\\ModelNotFoundException",
-                        format!("No query results for model [{}].", query.meta.class),
-                    ));
+                    let message = if method == "findorfail" {
+                        format!("No query results for model [{}] {}", query.meta.class, arg(&args, 0).to_php_string())
+                    } else {
+                        format!("No query results for model [{}].", query.meta.class)
+                    };
+                    return Err(Error::of("Illuminate\\Database\\Eloquent\\ModelNotFoundException", message));
                 }
                 Ok(found)
             }

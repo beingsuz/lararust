@@ -415,3 +415,150 @@ async fn credit_item(invoice: &Value, item: &Value) -> Result<()> {
     }
     Ok(())
 }
+
+pub struct View {
+    name: String,
+    data: std::sync::Mutex<php_rt::Array>,
+}
+
+impl Object for View {
+    fn class(&self) -> &str {
+        "Illuminate\\View\\View"
+    }
+
+    fn call<'a>(&'a self, method: &'a str, args: Vec<Value>) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move {
+            match method.to_ascii_lowercase().as_str() {
+                "name" | "getname" => Ok(Value::Str(self.name.clone())),
+                "getdata" => Ok(Value::from(self.data.lock().expect("view").clone())),
+                "with" => {
+                    self.data.lock().expect("view").insert(arg(&args, 0), arg(&args, 1));
+                    Ok(Value::Null)
+                }
+                _ => Err(php_rt::Error::of(
+                    "BadMethodCallException",
+                    format!("Method Illuminate\\View\\View::{method} does not exist."),
+                )),
+            }
+        })
+    }
+}
+
+pub struct JsonResponse {
+    data: Value,
+    status: i64,
+}
+
+impl Object for JsonResponse {
+    fn class(&self) -> &str {
+        "Illuminate\\Http\\JsonResponse"
+    }
+
+    fn call<'a>(&'a self, method: &'a str, _args: Vec<Value>) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move {
+            match method.to_ascii_lowercase().as_str() {
+                "getstatuscode" => Ok(Value::Int(self.status)),
+                "getcontent" => php_rt::builtins::json_encode(&[self.data.clone()]),
+                "getdata" => Ok(self.data.clone()),
+                _ => Err(php_rt::Error::of(
+                    "BadMethodCallException",
+                    format!("Method Illuminate\\Http\\JsonResponse::{method} does not exist."),
+                )),
+            }
+        })
+    }
+}
+
+pub struct ResponseFactory;
+
+impl Object for ResponseFactory {
+    fn class(&self) -> &str {
+        "Illuminate\\Routing\\ResponseFactory"
+    }
+
+    fn call<'a>(&'a self, method: &'a str, args: Vec<Value>) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move {
+            match method.to_ascii_lowercase().as_str() {
+                "json" => {
+                    let status = if args.len() > 1 { arg(&args, 1).to_int() } else { 200 };
+                    Ok(Value::Object(ObjectRef(Arc::new(JsonResponse { data: arg(&args, 0), status }))))
+                }
+                _ => Err(php_rt::Error::of(
+                    "BadMethodCallException",
+                    format!("Method Illuminate\\Routing\\ResponseFactory::{method} does not exist."),
+                )),
+            }
+        })
+    }
+}
+
+pub struct RedirectResponse {
+    target: String,
+}
+
+impl Object for RedirectResponse {
+    fn class(&self) -> &str {
+        "Illuminate\\Http\\RedirectResponse"
+    }
+
+    fn call<'a>(&'a self, method: &'a str, _args: Vec<Value>) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move {
+            match method.to_ascii_lowercase().as_str() {
+                "with" | "witherrors" | "withinput" => Ok(Value::Object(ObjectRef(Arc::new(RedirectResponse { target: self.target.clone() })))),
+                "gettargeturl" => Ok(Value::Str(self.target.clone())),
+                "getstatuscode" => Ok(Value::Int(302)),
+                _ => Err(php_rt::Error::of(
+                    "BadMethodCallException",
+                    format!("Method Illuminate\\Http\\RedirectResponse::{method} does not exist."),
+                )),
+            }
+        })
+    }
+}
+
+pub struct Redirector;
+
+impl Object for Redirector {
+    fn class(&self) -> &str {
+        "Illuminate\\Routing\\Redirector"
+    }
+
+    fn call<'a>(&'a self, method: &'a str, args: Vec<Value>) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move {
+            let target = match method.to_ascii_lowercase().as_str() {
+                "route" => host::function("route", vec![arg(&args, 0), arg(&args, 1)]).await?.to_php_string(),
+                "to" | "away" => host::function("url", vec![arg(&args, 0)]).await?.to_php_string(),
+                _ => {
+                    return Err(php_rt::Error::of(
+                        "BadMethodCallException",
+                        format!("Method Illuminate\\Routing\\Redirector::{method} does not exist."),
+                    ));
+                }
+            };
+            Ok(Value::Object(ObjectRef(Arc::new(RedirectResponse { target }))))
+        })
+    }
+}
+
+pub async fn function(name: &str, args: Vec<Value>) -> Option<Result<Value>> {
+    match name {
+        "view" => {
+            let data = match arg(&args, 1) {
+                Value::Array(a) => (*a).clone(),
+                _ => php_rt::Array::new(),
+            };
+            Some(Ok(Value::Object(ObjectRef(Arc::new(View { name: arg(&args, 0).to_php_string(), data: std::sync::Mutex::new(data) })))))
+        }
+        "response" => Some(Ok(Value::Object(ObjectRef(Arc::new(ResponseFactory))))),
+        "redirect" => {
+            if args.is_empty() {
+                return Some(Ok(Value::Object(ObjectRef(Arc::new(Redirector)))));
+            }
+            Some(host::function("url", vec![arg(&args, 0)]).await.map(|target| {
+                Value::Object(ObjectRef(Arc::new(RedirectResponse { target: target.to_php_string() })))
+            }))
+        }
+        "http_response_code" => Some(Ok(Value::Bool(true))),
+        _ => None,
+    }
+}

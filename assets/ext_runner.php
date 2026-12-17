@@ -148,6 +148,15 @@ function lararust_normalize($value)
     if ($value instanceof Carbon) {
         return $value->toJSON();
     }
+    if ($value instanceof Illuminate\Http\JsonResponse) {
+        return ['__json' => lararust_normalize(json_decode($value->getContent(), true)), '__status' => $value->getStatusCode()];
+    }
+    if ($value instanceof Illuminate\Http\RedirectResponse) {
+        return ['__redirect' => $value->getTargetUrl()];
+    }
+    if ($value instanceof stdClass) {
+        return ['__object' => lararust_normalize(get_object_vars($value))];
+    }
     if ($value instanceof Illuminate\Contracts\View\View) {
         return ['__view' => $value->name()];
     }

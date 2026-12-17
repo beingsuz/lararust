@@ -613,6 +613,11 @@ fn function_call(scope: &Scope, node: Node) -> String {
         }
         "empty" => return format!("php_rt::Value::Bool(!{}.truthy())", values.first().cloned().unwrap_or_else(|| NULL.into())),
         "func_get_args" => return "php_rt::Value::from(args.clone())".into(),
+        "once" if values.len() == 1 => {
+            let position = node.start_position();
+            let site = format!("{}:{}:{}", file.file_id, position.row, position.column);
+            return format!("{}::once(&{}, {site:?}, {}).await?", file.host, scope.this_value(), values[0]);
+        }
         "compact" => {
             let pairs: Vec<String> = nodes
                 .iter()

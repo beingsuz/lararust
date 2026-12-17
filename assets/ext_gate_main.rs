@@ -14,6 +14,20 @@ fn normalize<'a>(value: Value) -> php_rt::BoxFuture<'a, php_rt::Result<serde_jso
             Value::Object(o) if o.class() == "Illuminate\\Support\\HtmlString" => {
                 serde_json::json!({"__html": value.call("toHtml", vec![]).await?.to_php_string()})
             }
+            Value::Object(o) if o.class() == "Illuminate\\View\\View" => {
+                serde_json::json!({"__view": value.call("name", vec![]).await?.to_php_string()})
+            }
+            Value::Object(o) if o.class() == "Illuminate\\Http\\JsonResponse" => {
+                let status = value.call("getStatusCode", vec![]).await?.to_int();
+                let data = normalize(value.call("getData", vec![]).await?).await?;
+                serde_json::json!({"__json": data, "__status": status})
+            }
+            Value::Object(o) if o.class() == "Illuminate\\Http\\RedirectResponse" => {
+                serde_json::json!({"__redirect": value.call("getTargetUrl", vec![]).await?.to_php_string()})
+            }
+            Value::Object(o) if o.class() == "stdClass" => {
+                serde_json::json!({"__object": normalize(o.to_array().unwrap_or_default()).await?})
+            }
             Value::Object(o) if paymenter_ext::orm::meta::get(o.class()).is_some() => {
                 let class = o.class().to_owned();
                 let attributes = normalize(value.call("toArray", vec![]).await?).await?;

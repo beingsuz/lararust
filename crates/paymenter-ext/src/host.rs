@@ -37,6 +37,9 @@ pub async fn function(name: &str, args: Vec<Value>) -> Result<Value> {
         "report" | "logger" | "info" | "dump" => return Ok(Value::Null),
         _ => {}
     }
+    if let Some(result) = Box::pin(crate::paymenter::function(name, args.clone())).await {
+        return result;
+    }
     if let Some(result) = crate::helpers::function(name, args.clone()).await {
         return result;
     }
@@ -116,4 +119,27 @@ pub async fn new_object(class: &str, args: Vec<Value>) -> Result<Value> {
 
 pub fn constant(name: &str) -> Value {
     runtime().ok().and_then(|rt| rt.constant(name)).unwrap_or_else(|| Value::Str(name.to_owned()))
+}
+
+type OnceEntry = (std::sync::Weak<dyn php_rt::Object>, usize, String, Value);
+
+static ONCE: std::sync::Mutex<Vec<OnceEntry>> = std::sync::Mutex::new(Vec::new());
+
+pub async fn once(this: &Value, site: &str, callback: Value) -> Result<Value> {
+    let (weak, address) = match this {
+        Value::Object(o) => (std::sync::Arc::downgrade(&o.0), std::sync::Arc::as_ptr(&o.0) as *const () as usize),
+        _ => (std::sync::Weak::<crate::paymenter::Opaque>::new() as std::sync::Weak<dyn php_rt::Object>, 0),
+    };
+    let known = ONCE
+        .lock()
+        .expect("once")
+        .iter()
+        .find(|(w, a, s, _)| *a == address && s == site && (address == 0 || w.upgrade().is_some()))
+        .map(|(_, _, _, v)| v.clone());
+    if let Some(value) = known {
+        return Ok(value);
+    }
+    let value = php_rt::invoke(&callback, vec![]).await?;
+    ONCE.lock().expect("once").push((weak, address, site.to_owned(), value.clone()));
+    Ok(value)
 }

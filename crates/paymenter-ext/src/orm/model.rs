@@ -71,7 +71,7 @@ impl ModelObject {
         self.attribute(&self.meta.key)
     }
 
-    fn relation_query(&self, relation: &RelationMeta) -> Result<Query> {
+    async fn relation_query(&self, relation: &RelationMeta) -> Result<Query> {
         let related = meta::get(&relation.related).ok_or_else(|| {
             Error::of("Error", format!("model {} is not registered", relation.related))
         })?;
@@ -95,6 +95,12 @@ impl ModelObject {
                 query.defaults.clear();
                 query
             }
+            "HasManyThrough" if self.meta.class == "App\\Models\\Service" && relation.name == "invoices" => {
+                let sql = "select invoice_id from invoice_items where reference_type = 'App\\Models\\Service' and reference_id = ?".to_owned();
+                let rows = runtime()?.select(sql, vec![self.key_value()]).await?;
+                let ids: Vec<Value> = rows.iter().map(|r| r.index("invoice_id")).collect();
+                Query::new(related).scoped_in("id", ids)
+            }
             other => {
                 return Err(Error::of(
                     "LararustUnsupported",
@@ -108,9 +114,22 @@ impl ModelObject {
         if let Some(loaded) = self.state.lock().expect("model").relations.get(&relation.name) {
             return Ok(loaded.clone());
         }
-        let query = self.relation_query(relation)?;
+        if relation.kind == "MorphTo" {
+            let morph_class = self.attribute(relation.morph_type.as_deref().unwrap_or_default());
+            let foreign = relation.foreign_key.clone().unwrap_or_default();
+            let found = match meta::get(&morph_class.to_php_string()) {
+                Some(target) if !morph_class.is_null() => {
+                    let owner = target.key.clone();
+                    Query::new(target).scoped(&owner, self.attribute(&foreign)).first().await?
+                }
+                _ => Value::Null,
+            };
+            self.state.lock().expect("model").relations.insert(relation.name.clone(), found.clone());
+            return Ok(found);
+        }
+        let query = self.relation_query(relation).await?;
         let value = match relation.kind.as_str() {
-            "HasMany" | "MorphMany" | "BelongsToMany" => query.get().await?,
+            "HasMany" | "MorphMany" | "BelongsToMany" | "HasManyThrough" => query.get().await?,
             _ => query.first().await?,
         };
         self.state.lock().expect("model").relations.insert(relation.name.clone(), value.clone());
@@ -358,7 +377,7 @@ impl ModelObject {
                 Ok(self.this())
             }
             _ => match self.meta.relation(method).cloned() {
-                Some(relation) => Ok(BuilderObject::wrap(self.relation_query(&relation)?)),
+                Some(relation) => Ok(BuilderObject::wrap(self.relation_query(&relation).await?)),
                 None => Err(Error::of(
                     "BadMethodCallException",
                     format!("Call to undefined method {}::{method}()", self.meta.class),
