@@ -227,6 +227,9 @@ builtins! {
         "array_key_exists" => array::array_key_exists,
         "key_exists" => array::key_exists,
         "array_key_first" => array::array_key_first,
+        "key" => array_ref::key,
+        "current" => array_ref::current,
+        "pos" => array_ref::current,
         "array_key_last" => array::array_key_last,
         "in_array" => array::in_array,
         "array_search" => array::array_search,
@@ -300,6 +303,7 @@ pub use array::array_flip;
 pub use array::array_is_list;
 pub use array::array_key_exists;
 pub use array::array_key_first;
+pub use array_ref::{current, current as pos, key};
 pub use array::array_key_last;
 pub use array::array_keys;
 pub use array::array_merge;
