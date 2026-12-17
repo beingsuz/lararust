@@ -1,15 +1,17 @@
 mod array;
+mod callable;
 mod convert;
 mod error;
-mod object;
+pub mod object;
 mod ops;
 mod value;
 
 pub mod builtins;
 
 pub use array::{Array, Key};
+pub use callable::{Closure, arg, invoke};
 pub use error::{Error, Result};
-pub use object::{Object, ObjectRef};
+pub use object::{BoxFuture, Object, ObjectRef};
 pub use value::Value;
 
 #[macro_export]

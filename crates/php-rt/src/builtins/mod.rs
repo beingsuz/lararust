@@ -1,4 +1,4 @@
-use crate::{Result, Value};
+use crate::{Error, Result, Value};
 
 pub fn count(v: &Value) -> Result<Value> {
     match v {
@@ -45,4 +45,11 @@ pub fn shortest_float(f: f64) -> String {
 pub fn var_export_float(f: f64) -> String {
     let s = shortest_float(f);
     if s.contains(['.', 'E', 'N', 'I']) { s } else { format!("{s}.0") }
+}
+
+pub async fn dispatch(name: &str, args: Vec<Value>) -> Result<Value> {
+    match name.trim_start_matches('\\').to_ascii_lowercase().as_str() {
+        "count" => count(&crate::arg(&args, 0)),
+        other => Err(Error::of("Error", format!("Call to undefined function {other}()"))),
+    }
 }
