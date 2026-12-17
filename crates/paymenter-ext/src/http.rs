@@ -169,7 +169,9 @@ impl PendingRequest {
             "withoptions" | "withmiddleware" | "beforesending" | "throw" | "throwif" => Ok(self.this()),
             "get" | "head" | "delete" | "post" | "put" | "patch" => {
                 let url = arg(&args, 0).to_php_string();
-                self.send(&method.to_ascii_uppercase(), &url, arg(&args, 1)).await
+                let data = arg(&args, 1);
+                let data = if method == "delete" && !data.truthy() { Value::Null } else { data };
+                self.send(&method.to_ascii_uppercase(), &url, data).await
             }
             "send" => {
                 let options = arg(&args, 2);
