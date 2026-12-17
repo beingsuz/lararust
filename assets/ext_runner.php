@@ -9,6 +9,44 @@ use Illuminate\Support\Facades\Http;
 [$script, $appPath, $callPath] = $argv;
 
 require $appPath . '/vendor/autoload.php';
+
+$GLOBALS['lararust_rng'] = 42;
+
+function lararust_next()
+{
+    $GLOBALS['lararust_rng'] = ($GLOBALS['lararust_rng'] * 1103515245 + 12345) & 0x7fffffff;
+    return $GLOBALS['lararust_rng'];
+}
+
+function lararust_random_int($min, $max)
+{
+    return $min + lararust_next() % ($max - $min + 1);
+}
+
+function lararust_random_bytes($count)
+{
+    $bytes = '';
+    for ($i = 0; $i < $count; $i++) {
+        $bytes .= chr((lararust_next() >> 16) & 0xff);
+    }
+    return $bytes;
+}
+
+function lararust_shuffle($array)
+{
+    $items = array_values($array);
+    for ($i = count($items) - 1; $i > 0; $i--) {
+        $j = lararust_random_int(0, $i);
+        [$items[$i], $items[$j]] = [$items[$j], $items[$i]];
+    }
+    return $items;
+}
+
+foreach (['Support/Str.php', 'Collections/Arr.php'] as $relative) {
+    $source = file_get_contents($appPath . '/vendor/laravel/framework/src/Illuminate/' . $relative);
+    $source = str_replace(['random_bytes(', 'random_int(', '(new Randomizer)->shuffleArray($array)'], ['\\lararust_random_bytes(', '\\lararust_random_int(', '\\lararust_shuffle($array)'], $source);
+    eval('?>' . $source);
+}
 $app = require $appPath . '/bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 

@@ -84,6 +84,7 @@ fn main() {
         },
     }));
     paymenter_ext::install(runtime.clone());
+    laravel_rt::set_deterministic(Some(42));
     let now = call.get("now").and_then(|n| n.as_str()).unwrap_or("2026-01-01 00:00:00").to_owned();
     let mut out = pollster::block_on(async {
         let frozen = laravel_rt::static_call("Carbon\\Carbon", "parse", vec![Value::from(now)]).await;
