@@ -129,6 +129,7 @@ pub fn run(php_app: &Path, crate_dir: &Path, scenario: &Path, runtime_crates: &P
     let binary = runner(crate_dir, &dir, runtime_crates)?;
     let script = dir.join("ext_runner.php");
     std::fs::write(&script, PHP_RUNNER)?;
+    php::command(php_app, &fixture_db).arg(&script).arg(php_app).arg("--warmup").output()?;
     let before = db::snapshot(&fixture_db)?;
     let mut outcome = Outcome { passed: 0, failed: 0 };
     for (i, call) in scenario["calls"].as_array().into_iter().flatten().enumerate() {

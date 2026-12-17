@@ -12,6 +12,10 @@ require $appPath . '/vendor/autoload.php';
 $app = require $appPath . '/bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 
+if ($callPath === '--warmup') {
+    exit(0);
+}
+
 $call = json_decode(file_get_contents($callPath), true);
 Carbon::setTestNow(Carbon::parse($call['now'] ?? '2026-01-01 00:00:00'));
 
@@ -82,7 +86,7 @@ $out['requests'] = array_map(function ($pair) {
         $headers[$lower] = implode(', ', $values);
     }
     ksort($headers);
-    return ['method' => $request->method(), 'url' => $request->url(), 'headers' => $headers, 'body' => $request->body()];
+    return ['method' => $request->method(), 'url' => $request->url(), 'headers' => (object) $headers, 'body' => $request->body()];
 }, Http::recorded()->all());
 
 echo "\n__LARARUST__" . json_encode($out);

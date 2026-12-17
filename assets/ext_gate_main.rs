@@ -107,7 +107,7 @@ fn main() {
             serde_json::json!({
                 "method": r.method,
                 "url": r.url,
-                "headers": headers.into_iter().collect::<serde_json::Map<_, _>>(),
+                "headers": headers.into_iter().map(|(k, v)| (k, serde_json::Value::String(v))).collect::<serde_json::Map<_, _>>(),
                 "body": r.body.unwrap_or_default(),
             })
         })
