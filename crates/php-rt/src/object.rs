@@ -15,6 +15,10 @@ pub trait Object: Send + Sync {
         Value::Null
     }
 
+    fn fetch<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move { Ok(self.get(name)) })
+    }
+
     fn set(&self, name: &str, value: Value) -> Result<()> {
         let _ = value;
         Err(Error::exception(format!("cannot set {}::${name}", self.class())))
@@ -65,6 +69,11 @@ impl ObjectRef {
 
     pub fn set(&self, name: &str, value: Value) -> Result<()> {
         self.0.set(name, value)
+    }
+
+    pub async fn fetch(&self, name: &str) -> Result<Value> {
+        let object = self.0.clone();
+        object.fetch(name).await
     }
 
     pub async fn call(&self, method: &str, args: Vec<Value>) -> Result<Value> {

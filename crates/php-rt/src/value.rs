@@ -188,6 +188,21 @@ impl Value {
         }
     }
 
+    pub async fn fetch(&self, name: &str) -> Result<Value> {
+        match self {
+            Value::Object(o) => o.fetch(name).await,
+            other => Ok(other.prop(name)),
+        }
+    }
+
+    pub async fn fetch_index(&self, key: impl Into<Value>) -> Result<Value> {
+        let key = key.into();
+        match self {
+            Value::Object(o) => o.fetch(&key.to_php_string()).await,
+            other => Ok(other.index(key)),
+        }
+    }
+
     pub fn set_prop(&self, name: &str, value: impl Into<Value>) -> Result<()> {
         match self {
             Value::Object(o) => o.set(name, value.into()),
