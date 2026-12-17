@@ -14,6 +14,8 @@ pub struct Report {
     pub kind: String,
     pub crate_name: String,
     pub classes: Vec<String>,
+    pub class: String,
+    pub methods: Vec<String>,
     pub meta: std::collections::BTreeMap<String, String>,
     pub unsupported: Vec<String>,
 }
@@ -70,6 +72,8 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
     let name = main.name.clone();
     let crate_name = crate_name(&kind, &name);
     let meta = main.meta.clone();
+    let main_class = main.fqcn.clone();
+    let main_methods = main.methods.clone();
     std::fs::create_dir_all(out.join("src"))?;
     let runtime_crates = std::path::absolute(runtime_crates)?;
     std::fs::write(
@@ -86,6 +90,8 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
         kind,
         crate_name,
         classes: classes.iter().map(|c| c.fqcn.clone()).collect(),
+        class: main_class,
+        methods: main_methods,
         meta,
         unsupported,
     };

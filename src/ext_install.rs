@@ -196,7 +196,22 @@ fn install_from(scratch: &Path, zip_path: &Path, php_app: &Path, rust_app: &Path
             Err(error) => status.gate = Some(format!("gate error: {error:#}")),
         }
     } else {
-        status.gate = Some("no scenario; runs in PHP until one passes".into());
+        let gated = crate::ext_scenario::generate(php_app, &crate_dir, &kind, &report.class, &report.methods)
+            .and_then(|scenario| crate::ext_gate::run(php_app, &crate_dir, &scenario, runtime_crates));
+        match gated {
+            Ok(outcome) if outcome.failed == 0 && outcome.passed > 0 => {
+                status.runs = "native".into();
+                status.gate = Some(format!("auto scenario: {} of {} calls match", outcome.passed, outcome.passed));
+            }
+            Ok(outcome) => {
+                status.gate = Some(format!(
+                    "auto scenario: {} of {} calls differ; runs in PHP",
+                    outcome.failed,
+                    outcome.passed + outcome.failed
+                ));
+            }
+            Err(error) => status.gate = Some(format!("auto scenario failed to run: {error:#}")),
+        }
     }
     let mut registry = load(rust_app)?;
     registry.insert(name.clone(), status.clone());

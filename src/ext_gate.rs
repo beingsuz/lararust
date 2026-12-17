@@ -114,7 +114,7 @@ fn diff(path: &str, php: &Value, rust: &Value, out: &mut Vec<String>) {
 pub fn run(php_app: &Path, crate_dir: &Path, scenario: &Path, runtime_crates: &Path) -> Result<Outcome> {
     let scenario: Value = serde_json::from_str(&std::fs::read_to_string(scenario)?)?;
     let report: Value = serde_json::from_str(&std::fs::read_to_string(crate_dir.join("lararust-report.json"))?)?;
-    let class = scenario["class"].as_str().or(report["classes"][0].as_str()).unwrap_or_default().to_owned();
+    let class = scenario["class"].as_str().or(report["class"].as_str()).or(report["classes"][0].as_str()).unwrap_or_default().to_owned();
     let dir = std::path::absolute(crate_dir.join(".gate"))?;
     std::fs::create_dir_all(&dir)?;
     let fixtures: Vec<String> = scenario["fixtures"]

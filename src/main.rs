@@ -8,6 +8,7 @@ mod db;
 mod ext;
 mod ext_gate;
 mod ext_install;
+mod ext_scenario;
 mod gate;
 mod migrations;
 mod models_gen;
