@@ -67,6 +67,10 @@ async fn run(call: serde_json::Value) -> serde_json::Value {
     let outcome: php_rt::Result<serde_json::Value> = async {
         let config = Value::from(call.get("config").cloned().unwrap_or(serde_json::json!([])));
         let extension = host::new_object(call["class"].as_str().unwrap_or_default(), vec![config]).await?;
+        if let Some(id) = call.get("auth").filter(|a| !a.is_null()) {
+            let user = host::static_call("App\\Models\\User", "find", vec![Value::from(id.clone())]).await?;
+            paymenter_ext::paymenter::set_auth_user(Some(user));
+        }
         let mut args = Vec::new();
         for arg in call.get("args").and_then(|a| a.as_array()).cloned().unwrap_or_default() {
             args.push(resolve(arg).await?);

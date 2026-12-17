@@ -86,6 +86,77 @@ impl Request {
     }
 }
 
+fn attribute_name(field: &str) -> String {
+    field.replace('_', " ")
+}
+
+async fn message(key: &str, field: &str, extra: Vec<(&str, Value)>) -> Result<String> {
+    let mut replace = Array::new();
+    replace.insert_key(Key::from_str("attribute"), Value::from(attribute_name(field)));
+    for (name, value) in extra {
+        replace.insert_key(Key::from_str(name), value);
+    }
+    Ok(crate::host::function("__", vec![Value::from(key), Value::from(replace)]).await?.to_php_string())
+}
+
+impl Request {
+    async fn validate(&self, rules: &Value) -> Result<Value> {
+        laravel_rt::random_bytes(18);
+        let input = self.input_all();
+        let mut errors: Vec<String> = Vec::new();
+        let mut validated = Array::new();
+        for (field, rule) in rules.iter() {
+            let field = field.to_php_string();
+            let list: Vec<String> = match &rule {
+                Value::Array(items) => items.values().map(Value::to_php_string).collect(),
+                other => other.to_php_string().split('|').map(str::to_owned).collect(),
+            };
+            let value = input.index(&field);
+            let blank = value.is_null() || matches!(&value, Value::Str(s) if s.trim().is_empty()) || matches!(&value, Value::Array(a) if a.is_empty());
+            if blank {
+                if list.iter().any(|r| r == "required") {
+                    errors.push(message("validation.required", &field, vec![]).await?);
+                }
+                continue;
+            }
+            let before = errors.len();
+            for rule in &list {
+                let (name, parameter) = rule.split_once(':').unwrap_or((rule.as_str(), ""));
+                match name {
+                    "string" if !matches!(value, Value::Str(_)) => {
+                        errors.push(message("validation.string", &field, vec![]).await?)
+                    }
+                    "max" => {
+                        let limit: i64 = parameter.parse().unwrap_or(0);
+                        if matches!(&value, Value::Str(s) if s.chars().count() as i64 > limit) {
+                            errors.push(message("validation.max.string", &field, vec![("max", Value::Int(limit))]).await?);
+                        }
+                    }
+                    "regex" => {
+                        let pattern = parameter.to_owned();
+                        let matched = php_rt::builtins::preg_match(&[Value::from(pattern), Value::Str(value.to_php_string())], None)?;
+                        if matched.to_int() != 1 {
+                            errors.push(message("validation.regex", &field, vec![]).await?);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if errors.len() == before {
+                validated.insert_key(Key::from_str(&field), value);
+            }
+        }
+        if let Some(first) = errors.first() {
+            let mut text = first.clone();
+            if errors.len() > 1 {
+                text.push_str(&format!(" (and {} more error{})", errors.len() - 1, if errors.len() > 2 { "s" } else { "" }));
+            }
+            return Err(php_rt::Error::of("Illuminate\\Validation\\ValidationException", text));
+        }
+        Ok(Value::from(validated))
+    }
+}
+
 async fn data_get(target: Value, key: Value, default: Value) -> Result<Value> {
     laravel_rt::function("data_get", vec![target, key, default]).await.unwrap_or(Ok(Value::Null))
 }
@@ -138,6 +209,7 @@ impl Object for Request {
                         key => data_get(decoded, key, arg(&args, 1)).await,
                     }
                 }
+                "validate" => self.validate(&arg(&args, 0)).await,
                 "isjson" => Ok(Value::Bool(self.is_json())),
                 "method" | "getmethod" => Ok(Value::Str(self.method.clone())),
                 "path" => Ok(Value::Str(self.uri.trim_matches('/').to_owned())),

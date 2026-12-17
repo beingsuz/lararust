@@ -47,6 +47,7 @@ pub async fn static_call(class: &str, method: &str, args: Vec<Value>) -> Option<
         "Filament\\Notifications\\Notification" if method.eq_ignore_ascii_case("make") => {
             Some(Ok(Value::Object(ObjectRef(Arc::new(Fluent { class: "Filament\\Notifications\\Notification".into() })))))
         }
+        "Illuminate\\Support\\Facades\\Auth" | "Auth" => auth_facade(method).await,
         "Illuminate\\Support\\Facades\\Route" | "Route" => route_facade(method, &args).await,
         "App\\Helpers\\ExtensionHelper" | "ExtensionHelper" => extension_helper(method, args).await,
         "Illuminate\\Support\\Facades\\Crypt" | "Crypt" => crate::crypt::static_call(method, &args).await,
@@ -566,6 +567,7 @@ pub async fn function(name: &str, args: Vec<Value>) -> Option<Result<Value>> {
         }
         "response" => Some(Ok(Value::Object(ObjectRef(Arc::new(ResponseFactory))))),
         "redirect" => {
+            touch_session();
             if args.is_empty() {
                 return Some(Ok(Value::Object(ObjectRef(Arc::new(Redirector)))));
             }
@@ -603,5 +605,36 @@ impl Object for Fluent {
 
     fn call<'a>(&'a self, _method: &'a str, _args: Vec<Value>) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move { Ok(Value::Object(ObjectRef(Arc::new(Fluent { class: self.class.clone() })))) })
+    }
+}
+
+static AUTH_USER: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+static SESSION_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn touch_session() {
+    if !SESSION_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        laravel_rt::random_bytes(42);
+    }
+}
+
+pub fn set_auth_user(user: Option<Value>) {
+    if user.is_some() {
+        touch_session();
+    }
+    *AUTH_USER.lock().expect("auth") = user;
+}
+
+async fn auth_facade(method: &str) -> Option<Result<Value>> {
+    let user = AUTH_USER.lock().expect("auth").clone();
+    match method.to_ascii_lowercase().as_str() {
+        "user" => Some(Ok(user.unwrap_or_default())),
+        "id" => Some(match user {
+            Some(user) => user.fetch("id").await,
+            None => Ok(Value::Null),
+        }),
+        "check" => Some(Ok(Value::Bool(user.is_some()))),
+        "guest" => Some(Ok(Value::Bool(user.is_none()))),
+        _ => None,
     }
 }

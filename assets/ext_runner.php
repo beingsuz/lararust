@@ -191,6 +191,10 @@ if ($namespace !== '') {
 }
 lararust_boot_extension($call['class']);
 
+if (!empty($call['auth'])) {
+    Illuminate\Support\Facades\Auth::setUser(App\Models\User::find($call['auth']));
+}
+
 $out = ['method' => $call['method']];
 try {
     $extension = new $call['class']($call['config'] ?? []);
