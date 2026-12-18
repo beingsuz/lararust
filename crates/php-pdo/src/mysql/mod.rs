@@ -136,7 +136,7 @@ impl Db {
     }
 
     pub fn exec(&mut self, sql: &str) -> Result<i64, DbError> {
-        let response = self.wire.query(sql.as_bytes()).map_err(wire_error)?;
+        let response = self.wire.query(&php_rt::bytes::to_bytes(sql)).map_err(wire_error)?;
         let affected = match response {
             Response::Ok(ok) => ok.affected_rows as i64,
             Response::Rows(_) => {
@@ -149,7 +149,7 @@ impl Db {
     }
 
     pub fn query(&mut self, sql: &str, fetch_table_names: bool) -> Result<Outcome, DbError> {
-        let response = self.wire.query(sql.as_bytes()).map_err(wire_error)?;
+        let response = self.wire.query(&php_rt::bytes::to_bytes(sql)).map_err(wire_error)?;
         let outcome = match response {
             Response::Ok(ok) => Outcome { result: None, row_count: Some(ok.affected_rows as i64) },
             Response::Rows(result) => {
@@ -169,7 +169,7 @@ impl Db {
     }
 
     pub fn prepare(&mut self, sql: &str) -> Result<Prepared, DbError> {
-        self.wire.prepare(sql.as_bytes()).map_err(wire_error)
+        self.wire.prepare(&php_rt::bytes::to_bytes(sql)).map_err(wire_error)
     }
 
     pub fn is_unsupported(error: &DbError) -> bool {
@@ -267,10 +267,7 @@ fn bit_value(bytes: &[u8], native: bool) -> Value {
 }
 
 fn lossy(bytes: Vec<u8>) -> Value {
-    match String::from_utf8(bytes) {
-        Ok(s) => Value::Str(s),
-        Err(e) => Value::Str(String::from_utf8_lossy(e.as_bytes()).into_owned()),
-    }
+    Value::Str(php_rt::bytes::from_vec(bytes))
 }
 
 fn atoll(text: &str) -> i64 {
@@ -366,7 +363,7 @@ pub fn bin_param(param: &Bound) -> Result<BinParam, DbError> {
     }
     Ok(match &param.value {
         Value::Null => BinParam::Null,
-        Value::Str(s) => BinParam::Bytes(s.clone().into_bytes()),
+        Value::Str(s) => BinParam::Bytes(php_rt::bytes::to_bytes(s).into_owned()),
         Value::Int(i) => BinParam::Int(*i),
         Value::Bool(b) => BinParam::Tiny(*b),
         Value::Float(f) => BinParam::Double(*f),

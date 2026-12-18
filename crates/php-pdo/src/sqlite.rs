@@ -116,8 +116,8 @@ impl Db {
                     Ok(ValueRef::Null) | Err(_) => (Value::Null, SQLITE_NULL),
                     Ok(ValueRef::Integer(n)) => (Value::Int(n), SQLITE_INTEGER),
                     Ok(ValueRef::Real(f)) => (Value::Float(f), SQLITE_FLOAT),
-                    Ok(ValueRef::Text(t)) => (Value::Str(String::from_utf8_lossy(t).into_owned()), SQLITE_TEXT),
-                    Ok(ValueRef::Blob(b)) => (Value::Str(String::from_utf8_lossy(b).into_owned()), SQLITE_BLOB),
+                    Ok(ValueRef::Text(t)) => (Value::Str(php_rt::bytes::from_bytes(t)), SQLITE_TEXT),
+                    Ok(ValueRef::Blob(b)) => (Value::Str(php_rt::bytes::from_bytes(b)), SQLITE_BLOB),
                 };
                 values.push(value);
                 kinds.push(kind);
@@ -180,8 +180,11 @@ fn bind_value(param: &Bound) -> Result<ToSqlOutput<'static>, DbError> {
     Ok(ToSqlOutput::Owned(match param.base_kind() {
         PARAM_NULL => Sql::Null,
         PARAM_INT | PARAM_BOOL => Sql::Integer(value.to_int()),
-        PARAM_LOB => Sql::Blob(value.try_to_string().map_err(crate::error::php)?.into_bytes()),
-        _ => Sql::Text(value.try_to_string().map_err(crate::error::php)?),
+        PARAM_LOB => Sql::Blob(php_rt::bytes::into_bytes(value.try_to_string().map_err(crate::error::php)?)),
+        _ => {
+            let text = value.try_to_string().map_err(crate::error::php)?;
+            if php_rt::bytes::is_utf8(&text) { Sql::Text(text) } else { Sql::Blob(php_rt::bytes::into_bytes(text)) }
+        }
     }))
 }
 
