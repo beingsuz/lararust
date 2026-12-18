@@ -337,6 +337,7 @@ fn try_statement(scope: &Scope, node: Node, indent: &str) -> String {
     let file = scope.file;
     let inner = deeper(indent);
     let result = scope.tmp("try");
+    let handled = scope.tmp("handled");
     let error = scope.tmp("err");
     let body_scope = scope.in_try();
     let body = node
@@ -344,41 +345,36 @@ fn try_statement(scope: &Scope, node: Node, indent: &str) -> String {
         .map(|b| block_inner(&body_scope, b, &deeper(&inner)))
         .unwrap_or_default();
     let mut out = format!(
-        "{indent}let {result}: php_rt::Result<Option<php_rt::Value>> = async {{\n{body}{inner}    #[allow(unreachable_code)]\n{inner}    Ok(None)\n{indent}}}.await;\n"
+        "{indent}let {result}: php_rt::Result<php_rt::Flow> = async {{\n{body}{inner}    #[allow(unreachable_code)]\n{inner}    Ok(php_rt::Flow::Normal)\n{indent}}}.await;\n"
     );
-    let _ = writeln!(out, "{indent}match {result} {{");
-    let _ = writeln!(out, "{inner}Ok(Some(value)) => {},", scope.ret("value"));
-    let _ = writeln!(out, "{inner}Ok(None) => {{}}");
+    let _ = writeln!(out, "{indent}let {handled}: php_rt::Result<php_rt::Flow> = match {result} {{");
+    let _ = writeln!(out, "{inner}Ok(flow) => Ok(flow),");
     let mut finally = String::new();
     for clause in node.named_children(&mut node.walk()) {
         match clause.kind() {
             "catch_clause" => {
                 let classes: Vec<String> = clause
                     .child_by_field_name("type")
-                    .map(|t| {
-                        t.named_children(&mut t.walk())
-                            .map(|n| file.resolve(file.text(n)))
-                            .collect()
-                    })
+                    .map(|t| t.named_children(&mut t.walk()).map(|n| file.resolve(file.text(n))).collect())
                     .unwrap_or_default();
                 let test = if classes.is_empty() {
                     "true".to_owned()
                 } else {
-                    classes
-                        .iter()
-                        .map(|c| format!("{error}.is({c:?})"))
-                        .collect::<Vec<_>>()
-                        .join(" || ")
+                    classes.iter().map(|c| format!("{error}.is({c:?})")).collect::<Vec<_>>().join(" || ")
                 };
+                let catch_scope = scope.in_try();
                 let bind = clause
                     .child_by_field_name("name")
-                    .map(|n| format!("{}{}\n", deeper(&inner), scope.write(file.text(n), &format!("php_rt::Value::from_error(&{error})"))))
+                    .map(|n| format!("{}{}\n", deeper(&inner), catch_scope.write(file.text(n), &format!("php_rt::Value::from_error(&{error})"))))
                     .unwrap_or_default();
                 let body = clause
                     .child_by_field_name("body")
-                    .map(|b| block_inner(scope, b, &deeper(&inner)))
+                    .map(|b| block_inner(&catch_scope, b, &deeper(&deeper(&inner))))
                     .unwrap_or_default();
-                let _ = writeln!(out, "{inner}Err({error}) if {test} => {{\n{bind}{body}{inner}}}");
+                let _ = writeln!(
+                    out,
+                    "{inner}Err({error}) if {test} => async {{\n{bind}{body}{inner}    #[allow(unreachable_code)]\n{inner}    Ok(php_rt::Flow::Normal)\n{inner}}}.await,"
+                );
             }
             "finally_clause" => {
                 if let Some(b) = clause.named_child(0) {
@@ -388,8 +384,13 @@ fn try_statement(scope: &Scope, node: Node, indent: &str) -> String {
             _ => {}
         }
     }
-    let _ = writeln!(out, "{inner}Err({error}) => return Err({error}),\n{indent}}}");
+    let _ = writeln!(out, "{inner}Err({error}) => Err({error}),\n{indent}}};");
     out.push_str(&finally);
+    let _ = writeln!(out, "{indent}match {handled} {{");
+    let _ = writeln!(out, "{inner}Ok(php_rt::Flow::Return(value)) => {},", scope.ret("value"));
+    let _ = writeln!(out, "{inner}Ok(php_rt::Flow::Normal) => {{}}");
+    let _ = writeln!(out, "{inner}{}Ok(php_rt::Flow::Jump(_)) => {{}}", scope.jump_arms());
+    let _ = writeln!(out, "{inner}Err({error}) => return Err({error}),\n{indent}}}");
     out
 }
 
@@ -399,12 +400,21 @@ fn jump(scope: &Scope, node: Node, indent: &str) -> String {
         .named_child(0)
         .and_then(|n| file.text(n).parse::<usize>().ok())
         .unwrap_or(1);
-    match scope.jump_target(levels) {
-        Some(target) if node.kind() == "break_statement" => {
-            format!("{indent}{{ {} break '{}; }}\n", target.before_break, target.label)
+    let is_continue = node.kind() == "continue_statement";
+    match scope.jump_index(levels) {
+        Some((index, true)) => {
+            let id = index * 2 + usize::from(is_continue);
+            format!("{indent}return Ok(php_rt::Flow::Jump({id}));\n")
         }
-        Some(target) => format!("{indent}{};\n", target.continue_to),
-        None => format!("{indent}{};\n", file.unsupported(node, "break/continue across try or out of range")),
+        Some((index, false)) => {
+            let target = &scope.breakables[index];
+            if is_continue {
+                format!("{indent}{};\n", target.continue_to)
+            } else {
+                format!("{indent}{{ {} break '{}; }}\n", target.before_break, target.label)
+            }
+        }
+        None => format!("{indent}{};\n", file.unsupported(node, "break/continue out of range")),
     }
 }
 

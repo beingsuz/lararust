@@ -119,7 +119,7 @@ impl<'f, 's> Scope<'f, 's> {
 
     pub fn ret(&self, value: &str) -> String {
         if self.try_depth > 0 {
-            format!("return Ok(Some({value}))")
+            format!("return Ok(php_rt::Flow::Return({value}))")
         } else {
             format!("return Ok({value})")
         }
@@ -148,13 +148,28 @@ impl<'f, 's> Scope<'f, 's> {
         s
     }
 
-    pub fn jump_target(&self, levels: usize) -> Option<&Breakable> {
+    pub fn jump_index(&self, levels: usize) -> Option<(usize, bool)> {
         let index = self.breakables.len().checked_sub(levels)?;
         let boundary = self.try_boundaries.last().copied().unwrap_or(0);
-        if index < boundary {
-            return None;
+        Some((index, index < boundary))
+    }
+
+    pub fn jump_arms(&self) -> String {
+        let boundary = self.try_boundaries.last().copied().unwrap_or(0);
+        let mut arms = String::new();
+        for (index, target) in self.breakables.iter().enumerate() {
+            for (id, is_continue) in [(index * 2, false), (index * 2 + 1, true)] {
+                let action = if index < boundary {
+                    format!("return Ok(php_rt::Flow::Jump({id}))")
+                } else if is_continue {
+                    format!("{{ {} }}", target.continue_to)
+                } else {
+                    format!("{{ {} break '{}; }}", target.before_break, target.label)
+                };
+                arms.push_str(&format!("Ok(php_rt::Flow::Jump({id})) => {action}, "));
+            }
         }
-        self.breakables.get(index)
+        arms
     }
 
     pub fn nested_closure(&self) -> Self {

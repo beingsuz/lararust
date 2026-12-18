@@ -42,3 +42,10 @@ macro_rules! arr {
         $crate::Value::Array(::std::sync::Arc::new(a))
     }};
 }
+
+#[derive(Debug, Clone)]
+pub enum Flow {
+    Normal,
+    Return(Value),
+    Jump(usize),
+}
