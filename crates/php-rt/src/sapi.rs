@@ -103,7 +103,18 @@ pub fn write(text: &str) {
     write_bytes(&crate::bytes::to_bytes(text));
 }
 
+static OUTPUT_HOOK: std::sync::RwLock<Option<fn(&[u8]) -> bool>> = std::sync::RwLock::new(None);
+
+pub fn set_output_hook(hook: fn(&[u8]) -> bool) {
+    *OUTPUT_HOOK.write().expect("hook") = Some(hook);
+}
+
 pub fn write_bytes(data: &[u8]) {
+    if let Some(hook) = *OUTPUT_HOOK.read().expect("hook")
+        && hook(data)
+    {
+        return;
+    }
     if is_cli() {
         use std::io::Write as _;
         let mut stdout = std::io::stdout().lock();

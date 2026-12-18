@@ -61,7 +61,7 @@ fn parse_spec(bytes: &[u8], at: &mut usize) -> Result<(Option<usize>, Spec)> {
     }
     match bytes.get(*at) {
         Some(kind) => spec.kind = *kind,
-        None => return Err(Error::of("ValueError", "Missing format specifier at end of string")),
+        None => return Ok((position, spec)),
     }
     *at += 1;
     Ok((position, spec))
@@ -153,6 +153,7 @@ fn format_one(spec: &Spec, value: &Value) -> Result<Vec<u8>> {
         b'o' => (format!("{:o}", php_int(value)).into_bytes(), true),
         b'b' => (format!("{:b}", php_int(value)).into_bytes(), true),
         b'c' => (vec![php_int(value) as u8], false),
+        0 => return Err(Error::of("ValueError", "Missing format specifier at end of string")),
         other => {
             return Err(Error::of("ValueError", format!("Unknown format specifier \"{}\"", other as char)));
         }

@@ -45,6 +45,7 @@ mod math2;
 mod hashing;
 mod password;
 mod pointer;
+mod dump;
 
 pub use json::StdClass;
 pub use binary::{pack, unpack};
@@ -603,6 +604,9 @@ builtins! {
         "hash_algos" => hashing::hash_algos,
         "hash_hmac_algos" => hashing::hash_hmac_algos,
         "hash_hmac_file" => hashing::hash_hmac_file,
+        "var_dump" => dump::var_dump,
+        "printf" => dump::printf,
+        "vprintf" => dump::vprintf,
     }
     asynchronous {
         "trigger_error" => process::trigger_error,
@@ -687,6 +691,7 @@ pub use serial::{serialize, unserialize};
 pub use runtime::{ini_get, ini_set, getenv, putenv, set_error_handler, set_exception_handler, restore_error_handler, restore_exception_handler, register_shutdown_function, error_reporting, define, defined, header, header_remove, headers_sent, headers_list, http_response_code, php_sapi_name, phpversion, extension_loaded, function_exists, spl_autoload_register, memory_get_usage, gc_collect_cycles, set_time_limit, version_compare, memory_get_usage as memory_get_peak_usage, constant_fn as constant};
 pub use objects::{get_class, get_parent_class, method_exists, property_exists, class_exists, interface_exists, enum_exists, is_a, is_subclass_of, get_object_vars, spl_object_id, spl_object_hash, class_implements};
 pub use pointer::{current, current as pos, key, next, prev, natsort, natcasesort};
+pub use dump::{var_dump, printf, vprintf};
 pub use array::array_key_last;
 pub use array::array_keys;
 pub use array::array_merge;

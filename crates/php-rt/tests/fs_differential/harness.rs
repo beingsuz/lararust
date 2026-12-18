@@ -376,6 +376,21 @@ impl Parser<'_> {
                 Ok(Value::from(names))
             }
             "OUT" => Ok(Value::Str(php_rt::sapi::take_output())),
+            "OUTN" => {
+                let text = php_rt::sapi::take_output();
+                let mut out = String::new();
+                let mut chars = text.chars().peekable();
+                while let Some(c) = chars.next() {
+                    out.push(c);
+                    if c == '#' && chars.peek().is_some_and(char::is_ascii_digit) {
+                        while chars.peek().is_some_and(char::is_ascii_digit) {
+                            chars.next();
+                        }
+                        out.push('N');
+                    }
+                }
+                Ok(Value::Str(out))
+            }
             "ITER" | "ITERS" | "ITERV" => {
                 let mut items = Vec::new();
                 let mut iter = Iter::new(args[0].clone());
@@ -442,6 +457,7 @@ function ITER($it, $mode = 0) { $out = []; $n = 0;
   return $out; }
 function RDIR($h) { $o = []; while (($e = readdir($h)) !== false) $o[] = $e; sort($o); return $o; }
 function OUT() { $s = ob_get_clean(); ob_start(); return $s; }
+function OUTN() { return preg_replace('/#\d+/', '#N', OUT()); }
 function ITERS($it) { return ITER($it, 1); }
 function ITERV($it) { return ITER($it, 2); }
 "#;

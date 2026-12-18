@@ -29,6 +29,19 @@ pub fn echo(text: &str) {
     }
 }
 
+fn buffer_hook(data: &[u8]) -> bool {
+    OUTPUT.with(|buffers| match buffers.try_borrow_mut() {
+        Ok(mut buffers) => match buffers.last_mut() {
+            Some(top) => {
+                php_rt::bytes::push(top, &php_rt::bytes::from_bytes(data));
+                true
+            }
+            None => false,
+        },
+        Err(_) => false,
+    })
+}
+
 fn output_buffering(name: &str, full: bool) -> Option<Value> {
     OUTPUT.with(|buffers| output_buffering_in(&mut buffers.borrow_mut(), name, full))
 }
@@ -67,6 +80,14 @@ fn output_buffering_in(buffers: &mut Vec<String>, name: &str, full: bool) -> Opt
         "ob_get_clean" => buffers.pop().map_or(Value::Bool(false), Value::Str),
         "ob_get_contents" => buffers.last().cloned().map_or(Value::Bool(false), Value::Str),
         "ob_end_clean" => Value::Bool(buffers.pop().is_some()),
+        "ob_clean" => match buffers.last_mut() {
+            Some(top) => {
+                top.clear();
+                Value::Bool(true)
+            }
+            None => Value::Bool(false),
+        },
+        "ob_get_length" => buffers.last().map_or(Value::Bool(false), |top| Value::Int(php_rt::bytes::byte_len(top) as i64)),
         "ob_get_level" => Value::Int(buffers.len() as i64),
         "ob_flush" => {
             let Some(top) = buffers.pop() else { return Some(Value::Bool(false)) };
@@ -392,6 +413,7 @@ fn foreign(this: Value, parent: String, method: String, args: Vec<Value>) -> php
 
 pub fn install_hooks() {
     php_rt::class::set_foreign_hook(foreign);
+    php_rt::sapi::set_output_hook(buffer_hook);
 }
 
 pub async fn require_file_in(vars: &php_rt::VarTable, path: &str) -> Result<Value> {
@@ -406,4 +428,29 @@ pub async fn require_once_in(vars: &php_rt::VarTable, path: &str) -> Result<Valu
     let result = require_once(path).await;
     php_rt::VarTable::pop_including();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use php_rt::class::block_on;
+
+    fn call(name: &str, args: Vec<Value>) -> Value {
+        block_on(function(name, args)).expect("call")
+    }
+
+    #[test]
+    fn builtin_output_lands_in_active_buffers() {
+        install_hooks();
+        call("ob_start", vec![]);
+        call("var_dump", vec![Value::Int(1)]);
+        call("printf", vec![Value::from("%s!"), Value::from("hi")]);
+        assert_eq!(call("ob_get_length", vec![]).to_int(), 10);
+        assert_eq!(call("ob_get_contents", vec![]).to_php_string(), "int(1)\nhi!");
+        assert!(call("ob_clean", vec![]).truthy());
+        assert_eq!(call("ob_get_length", vec![]).to_int(), 0);
+        assert_eq!(call("ob_get_clean", vec![]).to_php_string(), "");
+        assert!(!call("ob_clean", vec![]).truthy());
+        assert!(!call("ob_get_length", vec![]).truthy());
+    }
 }
