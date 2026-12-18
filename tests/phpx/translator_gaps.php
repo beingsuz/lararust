@@ -66,6 +66,7 @@ class TranslatorGaps
             $this->gotoIntoEarlierBranch([]),
             $this->staticReferences(),
             iterator_to_array((static fn () => yield from ['a' => 1, 'b' => 2])()),
+            $this->globals(),
         ];
     }
 
@@ -263,5 +264,19 @@ class TranslatorGaps
         $options = ['x'];
         $holder = ['options' => &$options, &$col];
         return [self::$defaults, static::$perInstance, $col, $me === $this, $holder];
+    }
+
+    public function globals()
+    {
+        global $GLOBALS, $lararustCounter;
+        $lararustCounter = ($lararustCounter ?? 0) + 5;
+        $GLOBALS['lararustOther'] = 'x';
+        return [$GLOBALS['lararustCounter'], $this->readGlobal()];
+    }
+
+    private function readGlobal()
+    {
+        global $lararustOther;
+        return $lararustOther;
     }
 }

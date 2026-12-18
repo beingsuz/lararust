@@ -170,11 +170,10 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
             let mut out = String::new();
             for variable in node.named_children(&mut node.walk()).filter(|c| c.kind() == "variable_name") {
                 let name = file.text(variable).trim_start_matches('$').to_owned();
-                let location = format!(
-                    "php_rt::Location::cell({}::static_var({:?}, || async {{ Ok(php_rt::Value::Null) }}).await?)",
-                    file.host,
-                    format!("global:{name}")
-                );
+                if php_rt::sapi::SUPERGLOBALS.contains(&name.as_str()) {
+                    continue;
+                }
+                let location = format!("php_rt::sapi::global(\"GLOBALS\").child(php_rt::Value::from({name:?}))");
                 let _ = writeln!(out, "{indent}{}", scope.rebind(&name, &location));
             }
             out
