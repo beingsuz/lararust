@@ -554,9 +554,14 @@ pub fn assign_to(scope: &Scope, left: Node, value: &str) -> String {
         "variable_name" => scope.write(file.text(left), value),
         "dynamic_variable_name" => format!("{{ let __written = {value}; __vars.cell(&{}).set(__written)?; }}", dynamic_name(scope, left)),
         "member_access_expression" | "nullsafe_member_access_expression" => {
-            let object = left.child_by_field_name("object").map(|o| expr(scope, o)).unwrap_or_else(|| NULL.into());
+            let object_node = left.child_by_field_name("object");
+            let object = object_node.map(|o| expr(scope, o)).unwrap_or_else(|| NULL.into());
             let name = property_name(scope, left);
-            format!("{object}.set_prop(&{name}, {value})?;")
+            if object_node.is_some_and(|o| file.text(o) == "$this") {
+                format!("{object}.set_prop(&{name}, {value})?;")
+            } else {
+                format!("{object}.set_prop_in(&{name}, {value}, ctx.class).await?;")
+            }
         }
         "subscript_expression" => {
             let mut pre = Vec::new();
@@ -1072,13 +1077,19 @@ fn member_access(scope: &Scope, node: Node, nullsafe: bool) -> String {
     let mut name_scope = scope.clone();
     name_scope.quiet = false;
     let name = property_name(&name_scope, node);
+    let on_this = node.child_by_field_name("object").is_some_and(|o| scope.file.text(o) == "$this");
+    let (quiet, strict) = if on_this {
+        (format!(".fetch(&{name})"), format!(".fetch_strict(&{name})"))
+    } else {
+        (format!(".fetch_in(&{name}, ctx.class)"), format!(".fetch_strict_in(&{name}, ctx.class)"))
+    };
     if nullsafe {
         let tmp = scope.tmp("o");
-        format!("{{ let {tmp} = {object}; if {tmp}.is_null() {{ {NULL} }} else {{ {tmp}.fetch(&{name}).await? }} }}")
+        format!("{{ let {tmp} = {object}; if {tmp}.is_null() {{ {NULL} }} else {{ {tmp}{quiet}.await? }} }}")
     } else if scope.quiet {
-        format!("{object}.fetch(&{name}).await?")
+        format!("{object}{quiet}.await?")
     } else {
-        format!("{object}.fetch_strict(&{name}).await?")
+        format!("{object}{strict}.await?")
     }
 }
 

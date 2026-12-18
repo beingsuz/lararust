@@ -268,6 +268,69 @@ impl Value {
         }
     }
 
+    fn hidden_from(&self, name: &str, scope: &str) -> Option<(&'static str, crate::class::Visibility)> {
+        let Value::Object(o) = self else { return None };
+        o.0.as_instance()?;
+        let class_name = o.class();
+        let (visibility, owner) = crate::class::property_scope(class_name, name);
+        let visible = match visibility {
+            crate::class::Visibility::Public => true,
+            crate::class::Visibility::Protected => !scope.is_empty() && (crate::class::is_a(scope, owner) || crate::class::is_a(owner, scope)),
+            crate::class::Visibility::Private => owner.eq_ignore_ascii_case(scope),
+        };
+        (!visible).then_some((owner, visibility))
+    }
+
+    fn access_error(&self, name: &str, visibility: crate::class::Visibility) -> Error {
+        let kind = if visibility == crate::class::Visibility::Private { "private" } else { "protected" };
+        Error::of("Error", format!("Cannot access {kind} property {}::${name}", self.class_name().unwrap_or_default()))
+    }
+
+    fn class_name(&self) -> Option<String> {
+        match self {
+            Value::Object(o) => Some(o.class().to_owned()),
+            _ => None,
+        }
+    }
+
+    pub async fn fetch_in(&self, name: &str, scope: &str) -> Result<Value> {
+        if self.hidden_from(name, scope).is_some() {
+            let class_name = self.class_name().unwrap_or_default();
+            if crate::class::find_method(&class_name, "__isset").is_some() && !self.call("__isset", vec![Value::from(name)]).await?.truthy() {
+                return Ok(Value::Null);
+            }
+            if crate::class::find_method(&class_name, "__get").is_some() {
+                return self.call("__get", vec![Value::from(name)]).await;
+            }
+            return Ok(Value::Null);
+        }
+        self.fetch(name).await
+    }
+
+    pub async fn fetch_strict_in(&self, name: &str, scope: &str) -> Result<Value> {
+        if let Some((_, visibility)) = self.hidden_from(name, scope) {
+            let class_name = self.class_name().unwrap_or_default();
+            if crate::class::find_method(&class_name, "__get").is_some() {
+                return self.call("__get", vec![Value::from(name)]).await;
+            }
+            return Err(self.access_error(name, visibility));
+        }
+        self.fetch_strict(name).await
+    }
+
+    pub async fn set_prop_in(&self, name: &str, value: impl Into<Value>, scope: &str) -> Result<()> {
+        let value = value.into();
+        if let Some((_, visibility)) = self.hidden_from(name, scope) {
+            let class_name = self.class_name().unwrap_or_default();
+            if crate::class::find_method(&class_name, "__set").is_some() {
+                self.call("__set", vec![Value::from(name), value]).await?;
+                return Ok(());
+            }
+            return Err(self.access_error(name, visibility));
+        }
+        self.set_prop(name, value)
+    }
+
     pub async fn fetch(&self, name: &str) -> Result<Value> {
         match self {
             Value::Object(o) => o.fetch_quiet(name).await,
