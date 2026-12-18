@@ -73,7 +73,10 @@ pub fn class_uses(args: &[Value]) -> Result<Value> {
 pub fn trait_exists(args: &[Value]) -> Result<Value> {
     let name = Args::new("trait_exists", args).string(0, "trait")?;
     let wanted = name.trim_start_matches('\\');
-    Ok(Value::Bool(registered_classes().iter().any(|def| def.traits.iter().any(|t| t.trim_start_matches('\\').eq_ignore_ascii_case(wanted)))))
+    Ok(Value::Bool(
+        class(wanted).is_some_and(|def| def.is_trait)
+            || registered_classes().iter().any(|def| def.traits.iter().any(|t| t.trim_start_matches('\\').eq_ignore_ascii_case(wanted))),
+    ))
 }
 
 pub fn get_class_methods(args: &[Value]) -> Result<Value> {

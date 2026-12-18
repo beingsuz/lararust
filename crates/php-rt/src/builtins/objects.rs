@@ -54,7 +54,7 @@ pub fn property_exists(args: &[Value]) -> Result<Value> {
 
 pub fn class_exists(args: &[Value]) -> Result<Value> {
     let name = arg(args, 0).to_php_string();
-    Ok(Value::Bool(crate::class::class(&name).is_some_and(|d| !d.is_interface)))
+    Ok(Value::Bool(crate::class::class(&name).is_some_and(|d| !d.is_interface && !d.is_trait)))
 }
 
 pub fn interface_exists(args: &[Value]) -> Result<Value> {
