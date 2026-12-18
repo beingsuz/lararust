@@ -104,6 +104,12 @@ pub fn run(php_app: &Path, base: &str, uris: &[String]) -> Result<Outcome> {
         let want_body = normalize(want["body"].as_str().unwrap_or_default());
         let (status, body) = rust_response(base, uri, cookie);
         let body = normalize(&body);
+        if let Ok(dir) = std::env::var("LARARUST_GATE_DUMP") {
+            let name = uri.replace(['/', ' ', '?'], "_");
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(format!("{dir}/{name}.php.html"), &want_body)?;
+            std::fs::write(format!("{dir}/{name}.rust.html"), &body)?;
+        }
         if want["status"] == status && want_body == body {
             matched += 1;
             println!("PASS {uri}");
