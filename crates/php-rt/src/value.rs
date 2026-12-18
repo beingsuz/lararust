@@ -301,6 +301,10 @@ impl Value {
     }
 
     pub async fn fetch_in(&self, name: &str, scope: &str) -> Result<Value> {
+        if crate::class::declares_private(scope, name) && self.object().is_some_and(|o| crate::class::is_a(o.class(), scope)) {
+            let key = crate::class::prop_key(self, scope, name);
+            return self.fetch(&key).await;
+        }
         if self.hidden_from(name, scope).is_some() {
             let class_name = self.class_name().unwrap_or_default();
             if crate::class::find_method(&class_name, "__isset").is_some() && !self.call("__isset", vec![Value::from(name)]).await?.truthy() {
@@ -315,6 +319,10 @@ impl Value {
     }
 
     pub async fn fetch_strict_in(&self, name: &str, scope: &str) -> Result<Value> {
+        if crate::class::declares_private(scope, name) && self.object().is_some_and(|o| crate::class::is_a(o.class(), scope)) {
+            let key = crate::class::prop_key(self, scope, name);
+            return self.fetch_strict(&key).await;
+        }
         if let Some((_, visibility)) = self.hidden_from(name, scope) {
             let class_name = self.class_name().unwrap_or_default();
             if crate::class::find_method(&class_name, "__get").is_some() {
@@ -327,6 +335,10 @@ impl Value {
 
     pub async fn set_prop_in(&self, name: &str, value: impl Into<Value>, scope: &str) -> Result<()> {
         let value = value.into();
+        if crate::class::declares_private(scope, name) && self.object().is_some_and(|o| crate::class::is_a(o.class(), scope)) {
+            let key = crate::class::prop_key(self, scope, name);
+            return self.set_prop(&key, value);
+        }
         if let Some((_, visibility)) = self.hidden_from(name, scope) {
             let class_name = self.class_name().unwrap_or_default();
             if crate::class::find_method(&class_name, "__set").is_some() {

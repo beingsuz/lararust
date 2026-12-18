@@ -689,6 +689,23 @@ pub fn declared_props(target: &Value) -> Option<Value> {
     Some(Value::from(out))
 }
 
+pub fn declares_private(class_name: &str, name: &str) -> bool {
+    class(class_name).is_some_and(|def| def.property_visibility.iter().any(|(n, v)| *n == name && *v == Visibility::Private))
+}
+
+pub fn prop_key(target: &Value, owner: &str, name: &str) -> String {
+    let Value::Object(object) = target else { return name.to_owned() };
+    let shadowed = ancestry(object.class())
+        .iter()
+        .any(|def| !def.name.eq_ignore_ascii_case(owner) && def.property_names.contains(&name));
+    if shadowed {
+        let owner = class(owner).map_or(owner, |def| def.name);
+        format!("\0{owner}\0{name}")
+    } else {
+        name.to_owned()
+    }
+}
+
 pub fn raw_props(target: &Value) -> Option<Value> {
     match target {
         Value::Object(o) => match o.0.as_instance() {
