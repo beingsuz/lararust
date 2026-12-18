@@ -1,5 +1,6 @@
 mod args;
 pub mod tokenizer;
+pub mod signatures;
 mod process;
 mod classes_info;
 pub mod mt;

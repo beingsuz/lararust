@@ -488,8 +488,46 @@ pub async fn order_named_function(name: &str, args: Value) -> Result<Vec<Value>>
             let routine = Routine { params, defaults: Some(defaults), ..Routine::empty() };
             resolve_args(&routine, items).await
         }
-        None => Ok(items.values().cloned().collect()),
+        None => match crate::builtins::signatures::params(&builtin_name(name)) {
+            Some(params) => order_builtin(name, params, items),
+            None => Ok(items.values().cloned().collect()),
+        },
     }
+}
+
+fn builtin_name(name: &str) -> String {
+    let name = name.trim_start_matches('\\');
+    name.rsplit('\\').next().unwrap_or(name).to_ascii_lowercase()
+}
+
+fn order_builtin(name: &str, params: &[(&str, crate::builtins::signatures::Param)], items: &Array) -> Result<Vec<Value>> {
+    use crate::builtins::signatures::Param;
+    let mut positional = items.iter().filter(|(k, _)| matches!(k, Key::Int(_))).map(|(_, v)| v.clone());
+    let mut slots: Vec<Option<Value>> = Vec::new();
+    for (param, kind) in params {
+        if matches!(kind, Param::Variadic) {
+            slots.extend(positional.by_ref().map(Some));
+            break;
+        }
+        let named = items.get_key(&Key::Str((*param).to_owned())).cloned();
+        slots.push(named.or_else(|| positional.next()));
+    }
+    if let Some(Key::Str(unknown)) = items.keys().find(|k| matches!(k, Key::Str(n) if !params.iter().any(|(p, _)| *p == n.as_str()))) {
+        return Err(crate::Error::of("Error", format!("Unknown named parameter ${unknown}")));
+    }
+    let last = slots.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+    let mut values = Vec::with_capacity(last);
+    for (index, slot) in slots.into_iter().take(last).enumerate() {
+        values.push(match (slot, params.get(index).map(|(_, kind)| *kind)) {
+            (Some(value), _) => value,
+            (None, Some(Param::Default(default))) => default.value(),
+            (None, _) => {
+                let missing = params.get(index).map_or("", |(p, _)| *p);
+                return Err(crate::Error::of("ArgumentCountError", format!("{}(): Argument #{} (${missing}) not passed", builtin_name(name), index + 1)));
+            }
+        });
+    }
+    Ok(values)
 }
 
 pub async fn instantiate_named(class_name: &str, args: Value) -> Result<Value> {
