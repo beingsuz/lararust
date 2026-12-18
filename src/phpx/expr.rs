@@ -185,56 +185,57 @@ pub fn string_literal(file: &File, node: Node) -> String {
 }
 
 pub fn unescape_double(s: &str) -> String {
-    let mut out = String::new();
+    let mut out: Vec<u8> = Vec::new();
+    let push = |out: &mut Vec<u8>, c: char| out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
     let chars: Vec<char> = s.chars().collect();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
         if c != '\\' || i + 1 >= chars.len() {
-            out.push(c);
+            push(&mut out, c);
             i += 1;
             continue;
         }
         let next = chars[i + 1];
         i += 2;
         match next {
-            'n' => out.push('\n'),
-            't' => out.push('\t'),
-            'r' => out.push('\r'),
-            'v' => out.push('\x0b'),
-            'e' => out.push('\x1b'),
-            'f' => out.push('\x0c'),
-            '\\' => out.push('\\'),
-            '$' => out.push('$'),
-            '"' => out.push('"'),
+            'n' => out.push(b'\n'),
+            't' => out.push(b'\t'),
+            'r' => out.push(b'\r'),
+            'v' => out.push(b'\x0b'),
+            'e' => out.push(b'\x1b'),
+            'f' => out.push(b'\x0c'),
+            '\\' => out.push(b'\\'),
+            '$' => out.push(b'$'),
+            '"' => out.push(b'"'),
             'x' => {
                 let hex: String = chars[i..].iter().take(2).take_while(|c| c.is_ascii_hexdigit()).collect();
                 if hex.is_empty() {
-                    out.push_str("\\x");
+                    out.extend_from_slice(b"\\x");
                 } else {
                     i += hex.len();
-                    out.push(u8::from_str_radix(&hex, 16).unwrap_or(0) as char);
+                    out.push(u8::from_str_radix(&hex, 16).unwrap_or(0));
                 }
             }
             'u' if chars.get(i) == Some(&'{') => {
                 let code: String = chars[i + 1..].iter().take_while(|c| **c != '}').collect();
                 i += code.len() + 2;
-                out.push(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32).unwrap_or('\u{fffd}'));
+                push(&mut out, u32::from_str_radix(&code, 16).ok().and_then(char::from_u32).unwrap_or('\u{fffd}'));
             }
             '0'..='7' => {
                 let oct: String = std::iter::once(next)
                     .chain(chars[i..].iter().copied().take(2).take_while(|c| ('0'..='7').contains(c)))
                     .collect();
                 i += oct.len() - 1;
-                out.push(u8::from_str_radix(&oct, 8).unwrap_or(0) as char);
+                out.push(u16::from_str_radix(&oct, 8).unwrap_or(0) as u8);
             }
             other => {
-                out.push('\\');
-                out.push(other);
+                push(&mut out, '\\');
+                push(&mut out, other);
             }
         }
     }
-    out
+    php_rt::bytes::from_vec(out)
 }
 
 fn interpolated(scope: &Scope, node: Node) -> String {
@@ -247,10 +248,10 @@ fn interpolated(scope: &Scope, node: Node) -> String {
                 let _ = write!(body, "{tmp}.push_str({:?}); ", file.text(part));
             }
             "escape_sequence" => {
-                let _ = write!(body, "{tmp}.push_str({:?}); ", unescape_double(file.text(part)));
+                let _ = write!(body, "php_rt::bytes::push(&mut {tmp}, {:?}); ", unescape_double(file.text(part)));
             }
             _ => {
-                let _ = write!(body, "{tmp}.push_str(&{}.try_to_string()?); ", expr(scope, part));
+                let _ = write!(body, "php_rt::bytes::push(&mut {tmp}, &{}.try_to_string()?); ", expr(scope, part));
             }
         }
     }
