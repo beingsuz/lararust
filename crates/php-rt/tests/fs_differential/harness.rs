@@ -124,10 +124,30 @@ impl Parser<'_> {
 
     fn expr(&mut self) -> Result<Value> {
         let left = self.bitor()?;
+        if self.starts("===") {
+            self.at += 3;
+            let right = self.bitor()?;
+            return Ok(Value::Bool(left.strict_eq(&right)));
+        }
+        if self.starts("!==") {
+            self.at += 3;
+            let right = self.bitor()?;
+            return Ok(Value::Bool(!left.strict_eq(&right)));
+        }
+        if self.starts("!=") {
+            self.at += 2;
+            let right = self.bitor()?;
+            return Ok(Value::Bool(!left.loose_eq(&right)));
+        }
         if self.starts("==") {
             self.at += 2;
             let right = self.bitor()?;
             return Ok(Value::Bool(left.loose_eq(&right)));
+        }
+        if self.starts("instanceof") {
+            self.at += 10;
+            let class = self.ident();
+            return Ok(Value::Bool(matches!(&left, Value::Object(o) if o.instance_of(&class))));
         }
         Ok(left)
     }
@@ -182,16 +202,29 @@ impl Parser<'_> {
     }
 
     fn postfix(&mut self) -> Result<Value> {
+        self.skip();
+        let missing = if self.chars.get(self.at) == Some(&'$') {
+            let name: String = self.chars[self.at + 1..].iter().take_while(|c| c.is_alphanumeric() || **c == '_').collect();
+            (!self.vars.contains_key(&name)).then_some(name)
+        } else {
+            None
+        };
         let mut value = self.primary()?;
         loop {
             if self.peek() == Some('[') {
                 self.at += 1;
                 let key = self.expr()?;
                 assert!(self.eat(']'));
-                value = value.index(key);
+                value = match &value {
+                    Value::Object(o) if o.instance_of("ArrayAccess") => block(value.call("offsetGet", vec![key]))?,
+                    _ => value.index(key),
+                };
             } else if self.starts("->") {
                 self.at += 2;
                 let name = self.ident();
+                if let (Some(var), Value::Null) = (&missing, &value) {
+                    return Err(php_rt::Error::of("ErrorException", format!("Undefined variable ${var}")));
+                }
                 if self.eat('(') {
                     let args = self.args()?;
                     value = block(value.call(&name, args))?;
@@ -461,7 +494,9 @@ fn run_php(script_extra: &str, cases: &[Case], root: &Path, tag: &str) -> Vec<Ve
     let output = std::process::Command::new(std::env::var("LARARUST_PHP").unwrap()).arg(&path).output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     let errors = String::from_utf8_lossy(&output.stderr).into_owned();
-    let _ = std::fs::remove_file(&path);
+    if std::env::var("FSDIFF_KEEP").is_err() {
+        let _ = std::fs::remove_file(&path);
+    }
     let parsed: serde_json::Value = serde_json::from_str(text.trim()).unwrap_or_else(|e| panic!("php output for {tag}: {e}: {text} {errors}"));
     parsed
         .as_array()
