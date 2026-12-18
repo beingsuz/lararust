@@ -351,6 +351,7 @@ impl Instance {
 }
 
 pub async fn instantiate(name: &str, args: Vec<Value>) -> Result<Value> {
+    crate::exception::trace_call(name, "__construct", &args);
     let def = class(name).ok_or_else(|| Error::of("Error", format!("Class \"{name}\" not found")))?;
     if def.is_abstract || def.is_interface {
         let kind = if def.is_interface { "interface" } else { "abstract class" };
@@ -415,6 +416,7 @@ pub async fn default_props(def: &'static ClassDef) -> Result<Array> {
 }
 
 pub async fn call_static(class_name: &str, method: &str, args: Vec<Value>) -> Result<Value> {
+    crate::exception::trace_call(class_name, method, &args);
     let def = class(class_name).ok_or_else(|| Error::of("Error", format!("Class \"{class_name}\" not found")))?;
     if let Some(info) = find_method(def.name, method) {
         return (info.func)(Ctx::for_static(info.class, def.name), args).await;

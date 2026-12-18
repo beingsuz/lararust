@@ -114,6 +114,7 @@ impl ObjectRef {
     }
 
     pub async fn call(&self, method: &str, args: Vec<Value>) -> Result<Value> {
+        crate::exception::trace_call(self.class(), method, &args);
         let object = self.0.clone();
         object.call(method, args).await
     }
