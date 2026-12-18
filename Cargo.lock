@@ -1270,6 +1270,7 @@ dependencies = [
  "cbc",
  "hmac",
  "laravel-rt",
+ "php-interp",
  "php-rt",
  "regex",
  "rusqlite",
@@ -1310,6 +1311,15 @@ checksum = "44dc769b75f93afdddd8c7fa12d685292ddeff1e66f7f0f3a234cf1818afe892"
 dependencies = [
  "base64ct",
  "ctutils",
+]
+
+[[package]]
+name = "php-interp"
+version = "0.1.0"
+dependencies = [
+ "php-rt",
+ "tree-sitter",
+ "tree-sitter-php",
 ]
 
 [[package]]

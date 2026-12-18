@@ -400,7 +400,7 @@ pub fn needs_dynamic(file: &File, node: Node) -> bool {
                     .child_by_field_name("function")
                     .map(|f| file.text(f).trim_start_matches('\\').to_ascii_lowercase())
                     .unwrap_or_default();
-                if matches!(name.as_str(), "extract" | "compact" | "get_defined_vars") || needs_dynamic(file, child) {
+                if matches!(name.as_str(), "extract" | "compact" | "get_defined_vars" | "eval") || needs_dynamic(file, child) {
                     return true;
                 }
             }

@@ -1127,6 +1127,9 @@ fn function_call(scope: &Scope, node: Node) -> String {
         }
         "compact" if scope.dynamic => return format!("__vars.compact(&[{}])", values.join(", ")),
         "get_defined_vars" if scope.dynamic => return "__vars.defined()".into(),
+        "eval" if scope.dynamic && values.len() == 1 => {
+            return format!("{}::eval(&ctx, &__vars, &{}.to_php_string()).await?", file.host, values[0]);
+        }
         "once" if values.len() == 1 => {
             let position = node.start_position();
             let site = format!("{}:{}:{}", file.file_id, position.row, position.column);

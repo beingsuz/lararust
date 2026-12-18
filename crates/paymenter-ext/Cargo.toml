@@ -7,6 +7,7 @@ description = "Host runtime for Paymenter extensions translated to Rust"
 
 [dependencies]
 php-rt = { path = "../php-rt" }
+php-interp = { path = "../php-interp" }
 laravel-rt = { path = "../laravel-rt" }
 serde_json = { version = "1", features = ["preserve_order"] }
 regex = "1"
