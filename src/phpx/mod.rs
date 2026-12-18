@@ -313,8 +313,9 @@ fn inline_traits(source: &str, traits: &Traits, merged_uses: &mut BTreeMap<Strin
                 let fqcn = file.resolve(file.text(name));
                 match traits.get(&fqcn.to_ascii_lowercase()) {
                     Some(trait_source) => {
+                        replacement.push_str(&format!("/*@trait {fqcn}*/\n"));
                         replacement.push_str(&filtered_trait_body(trait_source, &fqcn, &mut taken, &rules));
-                        replacement.push('\n');
+                        replacement.push_str("\n/*@endtrait*/\n");
                         for (alias, full) in &trait_source.uses {
                             merged_uses.entry(alias.clone()).or_insert_with(|| full.clone());
                         }
