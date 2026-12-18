@@ -311,7 +311,9 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     files.insert(php_app.join("artisan"));
     files.retain(|p| p.exists());
     let before = files.len();
+    let unused_maps = ["autoload_classmap.php", "autoload_namespaces.php", "autoload_psr4.php", "autoload_files.php"];
     close_over_references(&php_app, &mut files)?;
+    files.retain(|p| !(p.parent().is_some_and(|d| d.ends_with("vendor/composer")) && p.file_name().is_some_and(|n| unused_maps.iter().any(|m| n == *m))));
     println!("Added {} files reachable through class references", files.len() - before);
     let mut traits = phpx::Traits::new();
     for file in &files {
