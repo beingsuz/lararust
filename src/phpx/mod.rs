@@ -650,7 +650,33 @@ impl<'s> File<'s> {
                     }
                     classes.push(class::translate(self, child))
                 }
-                "trait_declaration" => {}
+                "trait_declaration" => {
+                    if let Some(name) = child.child_by_field_name("name") {
+                        let name = self.text(name).to_owned();
+                        let namespace = self.namespace.borrow().clone();
+                        let fqcn = if namespace.is_empty() { name.clone() } else { format!("{namespace}\\{name}") };
+                        let used: Vec<String> = child
+                            .child_by_field_name("body")
+                            .map(|body| {
+                                body.named_children(&mut body.walk())
+                                    .filter(|m| m.kind() == "use_declaration")
+                                    .flat_map(|m| {
+                                        m.named_children(&mut m.walk())
+                                            .filter(|n| matches!(n.kind(), "name" | "qualified_name"))
+                                            .map(|n| format!("{:?}", self.resolve(self.text(n))))
+                                            .collect::<Vec<_>>()
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let ident = class::class_ident(&name);
+                        let rust = format!(
+                            "pub struct {ident};\n\npub static DEF_{ident}: php_rt::ClassDef = php_rt::ClassDef {{\n    is_trait: true,\n    is_abstract: true,\n    traits: &[{}],\n    ..php_rt::ClassDef::new({fqcn:?})\n}};\n\nimpl {ident} {{\n    pub fn register() {{\n        php_rt::class::register_class(&DEF_{ident});\n    }}\n}}\n\n",
+                            used.join(", ")
+                        );
+                        classes.push(class::ClassOut { name: name.clone(), fqcn, parent: None, meta: Default::default(), methods: Vec::new(), rust, rust_name: ident });
+                    }
+                }
                 "php_tag" | "comment" | "text_interpolation" | "declare_statement" => {}
                 "function_definition" => {
                     self.function(child, true);
