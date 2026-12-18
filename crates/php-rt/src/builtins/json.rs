@@ -116,6 +116,7 @@ fn succeed(flags: i64, value: Value) -> Result<Value> {
 struct Encoder {
     flags: i64,
     partial: Cell<i64>,
+    thrown: std::cell::RefCell<Option<crate::Error>>,
 }
 
 impl Encoder {
@@ -250,6 +251,21 @@ impl Encoder {
             Value::Float(f) => out.push_str(&self.float(*f)?),
             Value::Str(s) => self.encode_string(s, out)?,
             Value::Array(a) => self.array(a, depth, out)?,
+            Value::Object(o) if o.instance_of("JsonSerializable") => {
+                match crate::class::block_on(value.call("jsonSerialize", vec![])) {
+                    Ok(serialized) => self.value(&serialized, depth, out)?,
+                    Err(error) => {
+                        *self.thrown.borrow_mut() = Some(error);
+                        return Err(0);
+                    }
+                }
+            }
+            Value::Object(o) if o.instance_of("UnitEnum") => {
+                if !o.instance_of("BackedEnum") {
+                    return Err(11);
+                }
+                self.value(&value.prop("value"), depth, out)?
+            }
             Value::Object(o) => match o.to_array() {
                 Some(Value::Array(a)) => {
                     let class_name = o.class().to_owned();
@@ -292,8 +308,12 @@ pub fn json_encode(args: &[Value]) -> Result<Value> {
     let a = Args::checked("json_encode", args)?;
     let flags = a.int_or(1, "flags", 0)?;
     let mut out = String::new();
-    let encoder = Encoder { flags, partial: Cell::new(0) };
-    match encoder.value(&a.value(0), 0, &mut out) {
+    let encoder = Encoder { flags, partial: Cell::new(0), thrown: std::cell::RefCell::new(None) };
+    let outcome = encoder.value(&a.value(0), 0, &mut out);
+    if let Some(error) = encoder.thrown.borrow_mut().take() {
+        return Err(error);
+    }
+    match outcome {
         Ok(()) if encoder.partial.get() != 0 => {
             LAST_ERROR.with(|c| c.set(encoder.partial.get()));
             Ok(Value::Str(out))
