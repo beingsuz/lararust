@@ -198,10 +198,10 @@ impl Writer {
         }
         if find_method(&class_name, "__sleep").is_some() {
             let picked = sleep_props(value, &class_name).await?;
-            return Ok(self.open(&class_name, picked, true));
+            return Ok(self.open(&class_name, mangle(&class_name, &picked), true));
         }
         let visible = declared_props(value).and_then(|p| p.as_array().cloned()).unwrap_or_default();
-        Ok(self.open(&class_name, visible, true))
+        Ok(self.open(&class_name, mangle(&class_name, &visible), true))
     }
 
     async fn custom(&mut self, value: &Value, object: &ObjectRef, class_name: &str) -> Result<Option<(Arc<Array>, bool)>> {
@@ -220,6 +220,18 @@ impl Writer {
             _ => Err(Error::exception(format!("{class_name}::serialize() must return a string or NULL"))),
         }
     }
+}
+
+fn mangle(class_name: &str, props: &Array) -> Array {
+    let mut out = Array::new();
+    for (key, value) in props.iter() {
+        let key = match key {
+            Key::Str(name) if !name.starts_with('\0') => Key::Str(crate::class::mangled_property(class_name, name).into()),
+            other => other.clone(),
+        };
+        out.insert_key(key, value.clone());
+    }
+    out
 }
 
 async fn sleep_props(value: &Value, class_name: &str) -> Result<Array> {
