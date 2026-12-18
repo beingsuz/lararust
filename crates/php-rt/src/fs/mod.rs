@@ -17,6 +17,7 @@ pub fn register() {
     spl_iter::register();
     spl_file::register();
     spl_dir::register();
+    crate::spl::register();
 }
 
 pub fn warning(message: impl Into<String>) -> Error {

@@ -599,7 +599,7 @@ impl Object for Instance {
     }
 
     fn clone_object(&self) -> Option<Value> {
-        let props = self.props.read().expect("props").clone();
+        let props = detached_state(self.props.read().expect("props").clone());
         let uninit = std::sync::Mutex::new(self.uninit.lock().expect("uninit").clone());
         let copy = Arc::new_cyclic(|me| Instance { def: self.def, me: me.clone(), props: RwLock::new(props), uninit });
         let value = copy.value();
@@ -613,6 +613,16 @@ impl Object for Instance {
     fn as_instance(&self) -> Option<&Instance> {
         Some(self)
     }
+}
+
+fn detached_state(mut props: Array) -> Array {
+    let key = Key::from_str("__state");
+    if let Some(Value::Object(state)) = props.get_key(&key)
+        && let Some(copy) = state.0.clone_object()
+    {
+        props.insert_key(key, copy);
+    }
+    props
 }
 
 pub fn property_scope(class_name: &str, property: &str) -> (Visibility, &'static str) {
@@ -800,4 +810,5 @@ pub fn find_method_meta(class_name: &str, method: &str) -> Option<(&'static Clas
 
 const NATIVE_STATE: &[&str] = &[
     "DateTimeInterface", "DateTimeZone", "DateInterval", "DatePeriod", "ArrayIterator", "ArrayObject", "SplFileInfo",
+    "SplObjectStorage", "SplDoublyLinkedList", "SplHeap", "SplPriorityQueue", "SplFixedArray", "InternalIterator",
 ];

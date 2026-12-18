@@ -9,6 +9,7 @@ pub mod datetime;
 pub mod class;
 pub mod fs;
 pub mod net;
+pub mod spl;
 mod coerce;
 mod consts;
 mod exception;
