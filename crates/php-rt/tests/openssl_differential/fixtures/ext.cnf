@@ -1,0 +1,19 @@
+[req]
+distinguished_name = dn
+prompt = no
+x509_extensions = v3
+[dn]
+C = NL
+ST = Noord-Holland
+L = Amsterdam
+O = Paymenter Test
+OU = Billing
+CN = test.paymenter.local
+emailAddress = admin@paymenter.local
+[v3]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth,clientAuth
+subjectAltName = DNS:test.paymenter.local,DNS:*.paymenter.local,IP:127.0.0.1,email:ops@paymenter.local
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
