@@ -67,6 +67,7 @@ class TranslatorGaps
             $this->staticReferences(),
             iterator_to_array((static fn () => yield from ['a' => 1, 'b' => 2])()),
             $this->globals(),
+            ChildCalled::who(),
         ];
     }
 
@@ -279,4 +280,16 @@ class TranslatorGaps
         global $lararustOther;
         return $lararustOther;
     }
+}
+
+class ParentCalled
+{
+    public static function who()
+    {
+        return [get_called_class(), static::class];
+    }
+}
+
+class ChildCalled extends ParentCalled
+{
 }
