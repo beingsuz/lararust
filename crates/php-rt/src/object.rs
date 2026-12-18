@@ -50,6 +50,10 @@ pub trait Object: Send + Sync {
         None
     }
 
+    fn as_generator(&self) -> Option<&crate::Generator> {
+        None
+    }
+
     fn unset(&self, name: &str) -> Result<()> {
         self.set(name, Value::Null)
     }
