@@ -28,6 +28,8 @@ mod extra_strings;
 mod extra_url;
 #[path = "builtins_differential/mbstring.rs"]
 mod mbstring;
+#[path = "builtins_differential/iconv.rs"]
+mod iconv;
 
 #[test]
 fn extra_functions_are_registered_and_exported() {
@@ -76,6 +78,11 @@ fn extra_misc_builtins_match_php() {
 #[test]
 fn extra_filter_builtins_match_php() {
     harness::compare("extra_filter", extra_filter::cases());
+}
+
+#[test]
+fn iconv_builtins_match_php() {
+    harness::compare("iconv", iconv::cases());
 }
 
 #[test]
