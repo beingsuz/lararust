@@ -892,6 +892,7 @@ dependencies = [
  "hmac",
  "indexmap",
  "jiff",
+ "libc",
  "md-5",
  "regex-automata",
  "serde_json",

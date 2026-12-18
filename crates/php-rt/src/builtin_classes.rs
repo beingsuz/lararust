@@ -185,6 +185,7 @@ pub fn ensure() {
         crate::reflection::register();
         register_iterators();
         crate::datetime::register();
+        crate::fs::register();
     });
 }
 
