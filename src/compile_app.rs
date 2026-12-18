@@ -173,21 +173,35 @@ fn dev_packages(php_app: &Path) -> Vec<PathBuf> {
 const DROP_DEV_PROVIDERS_PHP: &str = r#"<?php
 [$script, $manifest, $dev] = $argv;
 $packages = require $manifest;
+$dropped = [];
 foreach (json_decode($dev, true) as $name) {
+    foreach ($packages[$name]['providers'] ?? [] as $provider) {
+        $dropped[] = ltrim($provider, '\\');
+    }
     unset($packages[$name]);
 }
 file_put_contents($manifest, '<?php return ' . var_export($packages, true) . ';');
+$services = dirname($manifest) . '/services.php';
+if (file_exists($services) && $dropped) {
+    $manifest = require $services;
+    $keep = fn ($provider) => !in_array(ltrim($provider, '\\'), $dropped, true);
+    foreach (['providers', 'eager'] as $key) {
+        $manifest[$key] = array_values(array_filter($manifest[$key] ?? [], $keep));
+    }
+    $manifest['deferred'] = array_filter($manifest['deferred'] ?? [], $keep);
+    $manifest['when'] = array_filter($manifest['when'] ?? [], $keep, ARRAY_FILTER_USE_KEY);
+    file_put_contents($services, '<?php return ' . var_export($manifest, true) . ';');
+}
 "#;
 
 struct ManifestGuard {
-    path: PathBuf,
-    original: Option<Vec<u8>>,
+    saved: Vec<(PathBuf, Vec<u8>)>,
 }
 
 impl Drop for ManifestGuard {
     fn drop(&mut self) {
-        if let Some(original) = &self.original {
-            let _ = std::fs::write(&self.path, original);
+        for (path, original) in &self.saved {
+            let _ = std::fs::write(path, original);
         }
     }
 }
@@ -195,6 +209,11 @@ impl Drop for ManifestGuard {
 fn drop_dev_providers(php_app: &Path, dev: &[PathBuf]) -> ManifestGuard {
     let path = php_app.join("bootstrap/cache/packages.php");
     let original = std::fs::read(&path).ok();
+    let services = php_app.join("bootstrap/cache/services.php");
+    let saved: Vec<(PathBuf, Vec<u8>)> = [&path, &services]
+        .into_iter()
+        .filter_map(|p| std::fs::read(p).ok().map(|bytes| (p.clone(), bytes)))
+        .collect();
     let names: Vec<String> = dev
         .iter()
         .filter_map(|p| p.strip_prefix(php_app.join("vendor")).ok().map(|n| n.display().to_string()))
@@ -211,7 +230,7 @@ fn drop_dev_providers(php_app: &Path, dev: &[PathBuf]) -> ManifestGuard {
             let _ = std::fs::remove_file(&script);
         }
     }
-    ManifestGuard { path, original }
+    ManifestGuard { saved }
 }
 
 fn production_file(php_app: &Path, dev: &[PathBuf], path: &Path) -> bool {
