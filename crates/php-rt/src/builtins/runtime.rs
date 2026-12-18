@@ -155,6 +155,7 @@ pub fn reset() {
     CONSTANTS.with(|c| c.borrow_mut().clear());
     REPORTING.with(|r| *r.borrow_mut() = 32767);
     super::mt::reset();
+    super::process::reset();
 }
 
 pub fn header(args: &[Value]) -> Result<Value> {
