@@ -311,6 +311,32 @@ pub struct Instance {
     uninit: std::sync::Mutex<Vec<&'static str>>,
 }
 
+thread_local! {
+    static DESTRUCTED: std::cell::RefCell<std::collections::HashSet<usize>> = std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
+        let address = self as *const Instance as usize;
+        if DESTRUCTED.with(|done| done.borrow_mut().remove(&address)) {
+            return;
+        }
+        let Some(magic) = find_method(self.def.name, "__destruct") else { return };
+        let props = std::mem::take(&mut *self.props.write().expect("props"));
+        let uninit = std::mem::take(&mut *self.uninit.lock().expect("uninit"));
+        let def = self.def;
+        let revived = Arc::new_cyclic(|me| Instance { def, me: me.clone(), props: RwLock::new(props), uninit: std::sync::Mutex::new(uninit) });
+        DESTRUCTED.with(|done| done.borrow_mut().insert(Arc::as_ptr(&revived) as usize));
+        let value = revived.value();
+        drop(revived);
+        let ctx = Ctx { this: value, class: magic.class, static_class: Arc::from(def.name) };
+        let _ = block_on((magic.func)(ctx, vec![]));
+    }
+}
+
 impl Instance {
     fn is_uninit(&self, name: &str) -> bool {
         let uninit = self.uninit.lock().expect("uninit");
