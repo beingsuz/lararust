@@ -130,8 +130,21 @@ pub fn register_class(def: &'static ClassDef) {
     insert_class(def);
 }
 
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+type AncestryCache = (u64, HashMap<String, Vec<&'static ClassDef>>);
+
+thread_local! {
+    static ANCESTRY: std::cell::RefCell<AncestryCache> = std::cell::RefCell::new((u64::MAX, HashMap::new()));
+}
+
+fn registry_changed() {
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub(crate) fn insert_class(def: &'static ClassDef) {
     CLASSES.write().expect("classes").get_or_insert_with(HashMap::new).insert(key(def.name), def);
+    registry_changed();
 }
 
 pub fn alias_class(original: &str, alias: &str) -> bool {
@@ -142,6 +155,8 @@ pub fn alias_class(original: &str, alias: &str) -> bool {
         return false;
     }
     map.insert(key(alias), def);
+    drop(classes);
+    registry_changed();
     true
 }
 
@@ -162,6 +177,25 @@ pub fn class(name: &str) -> Option<&'static ClassDef> {
 }
 
 pub fn ancestry(name: &str) -> Vec<&'static ClassDef> {
+    let generation = GENERATION.load(std::sync::atomic::Ordering::Relaxed);
+    if let Some(hit) = ANCESTRY.with(|cache| {
+        let cache = cache.borrow();
+        (cache.0 == generation).then(|| cache.1.get(name).cloned()).flatten()
+    }) {
+        return hit;
+    }
+    let computed = compute_ancestry(name);
+    ANCESTRY.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.0 != generation {
+            *cache = (generation, HashMap::new());
+        }
+        cache.1.insert(name.to_owned(), computed.clone());
+    });
+    computed
+}
+
+fn compute_ancestry(name: &str) -> Vec<&'static ClassDef> {
     let mut out = Vec::new();
     let mut current = class(name);
     while let Some(def) = current {
