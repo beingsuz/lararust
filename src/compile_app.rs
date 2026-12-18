@@ -171,7 +171,8 @@ fn close_over_references(php_app: &Path, files: &mut BTreeSet<PathBuf>) -> Resul
     Ok(())
 }
 
-fn write_if_changed(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {
+fn write_if_changed(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> Result<()> {
+    let path = path.as_ref();
     let content = content.as_ref();
     if std::fs::read(path).is_ok_and(|existing| existing == content) {
         return Ok(());
