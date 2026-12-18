@@ -692,6 +692,30 @@ impl<'s> File<'s> {
         if kind.starts_with("const ") {
             return;
         }
+        let text = self.text(node);
+        if let (Some(open), Some(close)) = (text.find('{'), text.rfind('}')) {
+            let head = text[..open].trim().trim_start_matches("use").trim_start();
+            let head = head.strip_prefix("function").map(str::trim_start).unwrap_or(head);
+            let prefix = head.trim().trim_start_matches('\\').trim_end_matches('\\').to_owned();
+            for item in text[open + 1..close].split(',') {
+                let item = item.trim();
+                if item.is_empty() {
+                    continue;
+                }
+                let (path, alias) = match item.split_once(" as ") {
+                    Some((path, alias)) => (path.trim(), alias.trim().to_owned()),
+                    None => (item, item.rsplit('\\').next().unwrap_or(item).to_owned()),
+                };
+                let path = path.strip_prefix("function ").unwrap_or(path).trim();
+                let full = format!("{prefix}\\{}", path.trim_start_matches('\\'));
+                if is_function {
+                    self.function_uses.borrow_mut().insert(alias.to_ascii_lowercase(), full);
+                } else {
+                    self.uses.borrow_mut().insert(alias.to_ascii_lowercase(), full);
+                }
+            }
+            return;
+        }
         let mut cursor = node.walk();
         for clause in node.named_children(&mut cursor) {
             if clause.kind() != "namespace_use_clause" {
