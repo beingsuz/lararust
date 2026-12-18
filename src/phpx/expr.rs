@@ -308,22 +308,89 @@ fn interpolated(scope: &Scope, node: Node) -> String {
     format!("php_rt::Value::Str({{ let mut {tmp} = String::new(); {body}{tmp} }})")
 }
 
+enum HeredocPiece<'a> {
+    Text(String),
+    Expr(Node<'a>),
+}
+
 fn heredoc(scope: &Scope, node: Node) -> String {
     let file = scope.file;
-    let body: Vec<Node> = node
-        .named_children(&mut node.walk())
-        .filter(|c| c.kind() == "heredoc_body" || c.kind() == "nowdoc_body")
-        .collect();
-    let Some(body) = body.first() else {
+    let source = file.text(node);
+    let base = node.start_byte();
+    let Some(body) = node.named_children(&mut node.walk()).find(|c| c.kind() == "heredoc_body" || c.kind() == "nowdoc_body") else {
         return "php_rt::Value::from(\"\")".into();
     };
-    if node.kind() == "nowdoc" || body.named_children(&mut body.walk()).all(|c| c.kind() == "string_content" || c.kind() == "nowdoc_string") {
-        let text = file.text(*body);
-        let text = text.strip_prefix('\n').unwrap_or(text);
-        let text = text.strip_suffix('\n').unwrap_or(text);
-        return format!("php_rt::Value::from({:?})", if node.kind() == "nowdoc" { text.to_owned() } else { unescape_double(text) });
+    let nowdoc = node.kind() == "nowdoc";
+    let indent = node
+        .named_children(&mut node.walk())
+        .find(|c| c.kind() == "heredoc_end")
+        .map(|end| {
+            let before = &source[..end.start_byte() - base];
+            before[before.rfind('\n').map_or(0, |i| i + 1)..].to_owned()
+        })
+        .filter(|prefix| prefix.chars().all(|c| c == ' ' || c == '\t'))
+        .unwrap_or_default();
+    let mut pieces: Vec<HeredocPiece> = Vec::new();
+    let mut push_text = |pieces: &mut Vec<HeredocPiece>, text: &str| match pieces.last_mut() {
+        Some(HeredocPiece::Text(existing)) => existing.push_str(text),
+        _ => pieces.push(HeredocPiece::Text(text.to_owned())),
+    };
+    let mut cursor = body.start_byte();
+    if !nowdoc {
+        for child in body.named_children(&mut body.walk()) {
+            if matches!(child.kind(), "string_content" | "escape_sequence" | "nowdoc_string") {
+                continue;
+            }
+            let gap = &source[cursor - base..child.start_byte() - base];
+            let braced = gap.ends_with('{') && source[child.end_byte() - base..].starts_with('}');
+            push_text(&mut pieces, if braced { &gap[..gap.len() - 1] } else { gap });
+            pieces.push(HeredocPiece::Expr(child));
+            cursor = child.end_byte() + usize::from(braced);
+        }
     }
-    interpolated(scope, *body)
+    push_text(&mut pieces, &source[cursor - base..body.end_byte() - base]);
+    let count = pieces.len();
+    let mut line_start = true;
+    let mut parts = Vec::new();
+    for (index, piece) in pieces.into_iter().enumerate() {
+        match piece {
+            HeredocPiece::Expr(child) => {
+                line_start = false;
+                parts.push(format!("php_rt::bytes::push(&mut __hd, &{}.try_to_string()?);", expr(scope, child)));
+            }
+            HeredocPiece::Text(mut text) => {
+                if index == 0 && let Some(rest) = text.strip_prefix('\n') {
+                    text = rest.to_owned();
+                }
+                if index + 1 == count {
+                    let cut = text.rfind('\n').filter(|i| text[i + 1..].chars().all(|c| c == ' ' || c == '\t'));
+                    match cut {
+                        Some(i) => text.truncate(i),
+                        None if text.chars().all(|c| c == ' ' || c == '\t') => text.clear(),
+                        None => {}
+                    }
+                }
+                let mut out = String::with_capacity(text.len());
+                for (n, line) in text.split('\n').enumerate() {
+                    if n > 0 {
+                        out.push('\n');
+                    }
+                    let at_start = n > 0 || line_start;
+                    out.push_str(if at_start { line.strip_prefix(indent.as_str()).unwrap_or(line) } else { line });
+                }
+                line_start = out.ends_with('\n');
+                let value = if nowdoc { out } else { unescape_double(&out) };
+                if !value.is_empty() {
+                    parts.push(format!("php_rt::bytes::push(&mut __hd, {value:?});"));
+                }
+            }
+        }
+    }
+    if parts.len() <= 1 && !parts.first().is_some_and(|p| p.contains("try_to_string")) {
+        let literal = parts.first().and_then(|p| p.strip_prefix("php_rt::bytes::push(&mut __hd, ")).and_then(|p| p.strip_suffix(");"));
+        return format!("php_rt::Value::from({})", literal.unwrap_or("\"\""));
+    }
+    format!("php_rt::Value::Str({{ let mut __hd = String::new(); {} __hd }})", parts.join(" "))
 }
 
 const LITERAL_THRESHOLD: usize = 128;
