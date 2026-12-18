@@ -491,3 +491,107 @@ pub fn functions() -> Vec<String> {
     out.push("date_default_timezone_get()".into());
     out
 }
+
+const GRID: &[(&str, &[&str])] = &[
+    (
+        "Europe/Paris",
+        &["2021-03-27 02:30", "2021-03-28 00:30", "2021-03-28 01:59:59", "2021-03-28 02:30", "2021-03-28 03:00", "2021-03-29 02:30", "2021-10-30 02:30", "2021-10-31 01:30", "2021-10-31 02:30", "2021-10-31 03:30", "2021-11-01 02:30", "2021-04-28 02:30"],
+    ),
+    (
+        "America/New_York",
+        &["2021-03-13 02:30", "2021-03-14 01:30", "2021-03-14 02:30", "2021-03-14 03:30", "2021-03-15 02:30", "2021-11-06 01:30", "2021-11-07 00:30", "2021-11-07 01:30", "2021-11-07 02:30", "2021-11-08 01:30", "2022-03-13 12:00"],
+    ),
+    (
+        "Australia/Sydney",
+        &["2021-04-03 02:30", "2021-04-04 02:30", "2021-04-04 03:30", "2021-10-03 01:30", "2021-10-03 02:30", "2021-10-03 03:30", "2021-10-04 02:30"],
+    ),
+];
+
+pub fn grid() -> Vec<(&'static str, Vec<String>)> {
+    let mut out = Vec::new();
+    for (zone, times) in GRID {
+        let mut cases = Vec::new();
+        for a in *times {
+            cases.push(format!("new DateTime({})", q(a)));
+            for b in *times {
+                cases.push(format!("new DateTime({})->diff(new DateTime({}))->format('%R %y %m %d %h %i %s %a')", q(a), q(b)));
+            }
+            for spec in ["PT1H", "PT2H", "P1D", "PT24H", "P1M", "PT30M", "P1DT1H"] {
+                cases.push(format!("new DateTime({})->add(new DateInterval({}))", q(a), q(spec)));
+                cases.push(format!("new DateTime({})->sub(new DateInterval({}))", q(a), q(spec)));
+            }
+            for m in ["+1 hour", "-1 hour", "+1 day", "-1 day", "+24 hours", "+90 minutes", "tomorrow", "midnight", "+1 month", "03:15", "02:15"] {
+                cases.push(format!("new DateTime({})->modify({})", q(a), q(m)));
+            }
+        }
+        out.push((*zone, cases));
+    }
+    out
+}
+
+pub fn fuzz() -> Vec<String> {
+    let parts = [
+        "2021-02-03", "12:34", "+1 day", "next friday", "last day of", "noon", "tomorrow", "3pm", "UTC", "+0200", "ago",
+        "-2 hours", "first monday of", "march", "2022", "+1 week", "yesterday", "Europe/Paris", "sat", "this week", "@100",
+        "1 year", "10 sept", "midnight", "+3 weekdays",
+    ];
+    let mut out = Vec::new();
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    for _ in 0..400 {
+        let count = 1 + next(3);
+        let phrase: Vec<&str> = (0..count).map(|_| parts[next(parts.len())]).collect();
+        out.push(format!("strtotime({}, 1620295872)", q(&phrase.join(" "))));
+    }
+    out
+}
+
+pub fn extras() -> Vec<String> {
+    let mut out = Vec::new();
+    for s in [
+        "2021-05-06 10:11:12.5 Europe/Paris", "next monday 3pm", "+1 week 2 days ago", "2021-05-06T10:11:12+02:00", "10 sept 2021 EST",
+        "last day of next month", "+3 weekdays", "@1620295872", "garbage", "2021-02-30", "", "first sat of July 2008", "2021-05-06 UTC",
+        "tomorrow noon", "monday next week",
+    ] {
+        out.push(format!("date_parse({})", q(s)));
+    }
+    for (f, s) in [("Y-m-d H:i", "2021-05-06 10:11"), ("!d/m/Y T", "06/05/2021 CEST"), ("Y-m-d", "2021-02-30x"), ("U", "1620295872")] {
+        out.push(format!("date_parse_from_format({}, {})", q(f), q(s)));
+    }
+    for args in ["'EST'", "'est'", "'CEST'", "'', 3600, 0", "'', 3600, 1", "'', -18000, 0", "'', -18000, 1", "'bst', 3600", "'utc'", "'xyz'", "'', 12345, 0", "'ist', 19800"] {
+        out.push(format!("timezone_name_from_abbr({args})"));
+    }
+    out.push("count(timezone_identifiers_list(DateTimeZone::AMERICA)) > 100".into());
+    out.push("in_array('America/New_York', timezone_identifiers_list())".into());
+    for d in ["'2021-05-06 10:11:12.5'", "'2021-05-06 10:11:12 +02:00'", "'2021-05-06 10:11:12 EDT'", "'2021-05-06 10:11:12 America/Chicago'"] {
+        out.push(format!("new DateTime({d})->__serialize()"));
+        out.push(format!("DateTime::__set_state(new DateTimeImmutable({d})->__serialize())"));
+        out.push(format!("DateTimeImmutable::__set_state(new DateTime({d})->__serialize())"));
+        out.push(format!("$a = new MyDate('2000-01-01'); $a->__unserialize(new DateTime({d})->__serialize()); [$a, get_class($a)]"));
+        out.push(format!("new MyDate({d})->__serialize()"));
+    }
+    out.push("$a = new MyDate('2000-01-01'); $a->__unserialize(['date' => '2021-01-01 00:00:00.000000', 'timezone_type' => 3, 'timezone' => 'UTC', 'extra' => 'restored']); [$a, $a->extra]".into());
+    out.push("DateTime::__set_state(['date' => 'nope', 'timezone_type' => 3, 'timezone' => 'UTC'])".into());
+    out.push("DateTime::__set_state(['date' => '2021-01-01', 'timezone_type' => '3', 'timezone' => 'UTC'])".into());
+    out.push("new DateTime('2021-01-01')->__unserialize([])".into());
+    for z in ["'UTC'", "'+05:30'", "'EST'", "'Europe/Paris'"] {
+        out.push(format!("new DateTimeZone({z})->__serialize()"));
+        out.push(format!("DateTimeZone::__set_state(new DateTimeZone({z})->__serialize())"));
+    }
+    out.push("DateTimeZone::__set_state(['timezone_type' => 3, 'timezone' => 'Nope/Zone'])".into());
+    for i in ["new DateInterval('P1Y2M3DT4H5M6S')", "new DateTime('2021-01-01')->diff(new DateTime('2021-03-04 05:06:07.5'))", "DateInterval::createFromDateString('next monday')"] {
+        out.push(format!("{i}->__serialize()"));
+        out.push(format!("DateInterval::__set_state({i}->__serialize())"));
+        out.push(format!("$x = new DateInterval('P1D'); $x->__unserialize({i}->__serialize()); $x"));
+        out.push(format!("new DateTime('2021-05-06 10:00')->add(DateInterval::__set_state({i}->__serialize()))"));
+    }
+    out.push("$p = new DatePeriod(new DateTimeImmutable('2021-01-01'), new DateInterval('P1D'), 3); $s = $p->__serialize(); [$s['start'], $s['end'], $s['recurrences'], $s['include_start_date'], $s['include_end_date'], $s['interval']]".into());
+    out.push("$p = new DatePeriod(new DateTime('2021-01-01'), new DateInterval('P1D'), new DateTime('2021-01-04')); iterator_to_array(DatePeriod::__set_state($p->__serialize()))".into());
+    out.push("$p = new DatePeriod(new DateTime('2021-01-01'), new DateInterval('P1D'), 3); $q = new DatePeriod(new DateTime('2000-01-01'), new DateInterval('P1Y'), 1); $q->__unserialize($p->__serialize()); iterator_to_array($q)".into());
+    out
+}

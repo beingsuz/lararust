@@ -26,7 +26,12 @@ fn datetime_matches_php() {
         ("Europe/Paris", cases::functions()),
         ("America/New_York", cases::functions()),
         ("UTC", cases::functions()),
+        ("Europe/Paris", cases::fuzz()),
+        ("Asia/Kolkata", cases::fuzz()),
+        ("Europe/Paris", cases::extras()),
     ];
+    let mut batches = batches;
+    batches.extend(cases::grid());
     let mut total = 0;
     let mut failures = Vec::new();
     for (zone, cases) in batches {
