@@ -58,7 +58,7 @@ impl<'f, 's> Scope<'f, 's> {
         }
     }
 
-    fn is_ref(&self, name: &str) -> bool {
+    pub fn is_ref(&self, name: &str) -> bool {
         let bare = name.trim_start_matches('$');
         self.refs.contains(bare) || php_rt::sapi::SUPERGLOBALS.contains(&bare)
     }

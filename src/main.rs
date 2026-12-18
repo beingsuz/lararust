@@ -417,7 +417,7 @@ fn run(cli: Cli) -> Result<()> {
             for file in &files {
                 let source = String::from_utf8_lossy(&std::fs::read(file)?).into_owned();
                 let relative = file.strip_prefix(&root).unwrap_or(file).display().to_string();
-                let options = phpx::Options { host: "__host".into(), file_id: relative.clone(), traits: traits.clone(), runtime_requires: false };
+                let options = phpx::Options { host: "__host".into(), file_id: relative.clone(), traits: traits.clone(), runtime_requires: false, ref_methods: Default::default() };
                 let translated = phpx::translate(&source, &options);
                 if translated.unsupported.is_empty() {
                     clean += 1;

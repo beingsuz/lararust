@@ -23,11 +23,28 @@ pub struct Options {
     pub file_id: String,
     pub traits: Traits,
     pub runtime_requires: bool,
+    pub ref_methods: std::sync::Arc<BTreeSet<String>>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { host: "__host".into(), file_id: "file".into(), traits: Traits::new(), runtime_requires: false }
+        Self { host: "__host".into(), file_id: "file".into(), traits: Traits::new(), runtime_requires: false, ref_methods: Default::default() }
+    }
+}
+
+pub fn collect_ref_methods(source: &str, into: &mut BTreeSet<String>) {
+    let tree = parse(source);
+    let file = scan(source);
+    let mut stack = vec![tree.root_node()];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "method_declaration"
+            && let (Some(name), Some(params)) = (node.child_by_field_name("name"), node.child_by_field_name("parameters"))
+            && params.named_children(&mut params.walk()).any(|p| p.child_by_field_name("reference_modifier").is_some())
+        {
+            into.insert(file.text(name).to_ascii_lowercase());
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.named_children(&mut cursor));
     }
 }
 
@@ -53,6 +70,7 @@ fn scan<'s>(source: &'s str) -> File<'s> {
         pending_uses: RefCell::new(BTreeMap::new()),
         file_id: String::new(),
         runtime_requires: false,
+        ref_methods: Default::default(),
     }
 }
 
@@ -395,6 +413,7 @@ pub fn translate(source: &str, options: &Options) -> FileOut {
         pending_uses: RefCell::new(BTreeMap::new()),
         file_id: options.file_id.clone(),
         runtime_requires: options.runtime_requires,
+        ref_methods: options.ref_methods.clone(),
     };
     let mut classes = Vec::new();
     let mut statements = Vec::new();
@@ -433,6 +452,7 @@ pub(crate) struct File<'s> {
     pub pending_uses: RefCell<BTreeMap<String, String>>,
     pub file_id: String,
     pub runtime_requires: bool,
+    pub ref_methods: std::sync::Arc<BTreeSet<String>>,
 }
 
 impl<'s> File<'s> {

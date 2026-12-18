@@ -419,9 +419,13 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     files.retain(|p| !(p.parent().is_some_and(|d| d.ends_with("vendor/composer")) && p.file_name().is_some_and(|n| unused_maps.iter().any(|m| n == *m))));
     println!("Added {} files reachable through class references", files.len() - before);
     let mut traits = phpx::Traits::new();
+    let mut ref_methods = BTreeSet::new();
     for file in &files {
-        phpx::collect_traits(&String::from_utf8_lossy(&std::fs::read(file).unwrap_or_default()), &mut traits);
+        let source = String::from_utf8_lossy(&std::fs::read(file).unwrap_or_default()).into_owned();
+        phpx::collect_traits(&source, &mut traits);
+        phpx::collect_ref_methods(&source, &mut ref_methods);
     }
+    let ref_methods = std::sync::Arc::new(ref_methods);
     let mut packages: BTreeMap<String, Vec<(String, phpx::FileOut)>> = BTreeMap::new();
     let mut unsupported = 0;
     for file in &files {
@@ -436,6 +440,7 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
             file_id: relative.clone(),
             traits: traits.clone(),
             runtime_requires: true,
+            ref_methods: ref_methods.clone(),
         };
         let translated = phpx::translate(&source, &options);
         unsupported += translated.unsupported.len();

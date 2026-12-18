@@ -104,13 +104,17 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
     let mut unsupported = Vec::new();
     let mut top_files = Vec::new();
     let mut traits = phpx::Traits::new();
+    let mut ref_methods = std::collections::BTreeSet::new();
     for file in &files {
-        phpx::collect_traits(&std::fs::read_to_string(file)?, &mut traits);
+        let source = std::fs::read_to_string(file)?;
+        phpx::collect_traits(&source, &mut traits);
+        phpx::collect_ref_methods(&source, &mut ref_methods);
     }
+    let ref_methods = std::sync::Arc::new(ref_methods);
     for file in &files {
         let source = std::fs::read_to_string(file)?;
         let id = file.strip_prefix(dir).unwrap_or(file).display().to_string();
-        let translated = phpx::translate(&source, &phpx::Options { host: "__host".into(), file_id: id.clone(), traits: traits.clone(), runtime_requires: false });
+        let translated = phpx::translate(&source, &phpx::Options { host: "__host".into(), file_id: id.clone(), traits: traits.clone(), runtime_requires: false, ref_methods: ref_methods.clone() });
         unsupported.extend(translated.unsupported.iter().map(|u| format!("{id}: {u}")));
         let module = phpx::rust_ident(&id);
         let _ = writeln!(code, "pub mod {module} {{\nuse super::__host;\n");

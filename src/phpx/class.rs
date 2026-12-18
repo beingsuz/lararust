@@ -97,8 +97,15 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
             ref_params.insert(file.text(name).to_ascii_lowercase(), positions);
         }
     }
+    let ref_names: Vec<String> = methods
+        .iter()
+        .filter(|m| m.child_by_field_name("body").is_some())
+        .filter_map(|m| m.child_by_field_name("name").map(|n| file.text(n).to_owned()))
+        .filter(|n| ref_params.contains_key(&n.to_ascii_lowercase()))
+        .collect();
     scope.ref_params = std::rc::Rc::new(ref_params);
     let ident = class_ident(&name);
+    let ref_methods = if ref_names.is_empty() { "None".to_owned() } else { format!("Some({ident}::ref_lookup)") };
     let is_enum = node.kind() == "enum_declaration";
     let is_interface = node.kind() == "interface_declaration";
     let is_abstract = node.named_children(&mut node.walk()).any(|c| c.kind() == "abstract_modifier");
@@ -146,7 +153,7 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
     }
     let _ = writeln!(
         out,
-        "pub struct {ident};\n\npub static DEF_{ident}: php_rt::ClassDef = php_rt::ClassDef {{\n    parent: {:?},\n    interfaces: &[{interface_list}],\n    traits: &[{}],\n    is_abstract: {is_abstract},\n    is_interface: {is_interface},\n    is_final: {is_final},\n    methods: {ident}::lookup,\n    method_meta: {ident}::meta,\n    method_names: &[{}],\n    property_names: &[{}],\n    property_visibility: &[{}],\n    constant_names: &[{}],\n{extra}    attributes: Some({ident}::attributes_fn),\n    init_props: Some({ident}::init_props),\n    constants: {ident}::constants_fn,\n    statics: {ident}::statics_fn,\n    ..php_rt::ClassDef::new({fqcn:?})\n}};\n",
+        "pub struct {ident};\n\npub static DEF_{ident}: php_rt::ClassDef = php_rt::ClassDef {{\n    parent: {:?},\n    interfaces: &[{interface_list}],\n    traits: &[{}],\n    is_abstract: {is_abstract},\n    is_interface: {is_interface},\n    is_final: {is_final},\n    methods: {ident}::lookup,\n    method_meta: {ident}::meta,\n    method_names: &[{}],\n    property_names: &[{}],\n    property_visibility: &[{}],\n    constant_names: &[{}],\n{extra}    attributes: Some({ident}::attributes_fn),\n    init_props: Some({ident}::init_props),\n    constants: {ident}::constants_fn,\n    statics: {ident}::statics_fn,\n    ref_methods: {ref_methods},\n    ..php_rt::ClassDef::new({fqcn:?})\n}};\n",
         parent.as_deref(),
         quoted(&direct_traits),
         quoted(&all_methods.iter().filter_map(|m| m.child_by_field_name("name")).map(|n| file.text(n).to_owned()).collect::<Vec<_>>()),
@@ -160,6 +167,16 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
     );
     out.push_str(&reflection_code(&scope, &ident, node, &all_methods, &trait_members, &member_attrs));
     let _ = writeln!(out, "impl {ident} {{");
+    if !ref_names.is_empty() {
+        let arms: String = ref_names
+            .iter()
+            .map(|n| format!("            {:?} => Some(Self::{}_refs),\n", n.to_ascii_lowercase(), method_fn(n)))
+            .collect();
+        let _ = writeln!(
+            out,
+            "    fn ref_lookup(name: &str) -> Option<php_rt::class::RefMethodFn> {{\n        match name {{\n{arms}            _ => None,\n        }}\n    }}\n"
+        );
+    }
     let _ = writeln!(out, "    pub const CLASS: &'static str = {fqcn:?};");
     let _ = writeln!(out, "    pub const PARENT: Option<&'static str> = {:?};", parent.as_deref());
     let _ = writeln!(
@@ -557,7 +574,7 @@ fn method_code(scope: &Scope, method: Node) -> (String, String) {
     } else {
         let _ = writeln!(
             out,
-            "    pub fn {0}(ctx: php_rt::Ctx, args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{\n            let mut args = args;\n            Self::{0}_ref(ctx, &mut args).await\n        }})\n    }}\n\n    pub fn {0}_ref<'a>(ctx: php_rt::Ctx, args: &'a mut Vec<php_rt::Value>) -> php_rt::BoxFuture<'a, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{",
+            "    pub fn {0}(ctx: php_rt::Ctx, args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{\n            let mut args = args;\n            Self::{0}_ref(ctx, &mut args).await\n        }})\n    }}\n\n    pub fn {0}_refs(ctx: php_rt::Ctx, args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<(php_rt::Value, Vec<php_rt::Value>)>> {{\n        Box::pin(async move {{\n            let mut args = args;\n            let result = Self::{0}_ref(ctx, &mut args).await?;\n            Ok((result, args))\n        }})\n    }}\n\n    pub fn {0}_ref<'a>(ctx: php_rt::Ctx, args: &'a mut Vec<php_rt::Value>) -> php_rt::BoxFuture<'a, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{",
             method_fn(&name)
         );
     }
@@ -580,6 +597,19 @@ fn method_code(scope: &Scope, method: Node) -> (String, String) {
     }
     let coerced = method.child_by_field_name("return_type").and_then(|t| coercible_return_type(file.text(t)));
     out.push_str(&prologue_with(&method_scope, params, body, "            ", &BTreeSet::new()));
+    let ref_param_names: Vec<String> = params
+        .map(|p| p.named_children(&mut p.walk()).filter_map(|c| c.child_by_field_name("name")).map(|n| file.text(n).trim_start_matches('$').to_owned()).collect())
+        .unwrap_or_default();
+    let mut rooted = BTreeSet::new();
+    for position in &by_ref {
+        if let Some(param) = ref_param_names.get(*position)
+            && method_scope.is_ref(param)
+            && !method_scope.dynamic
+        {
+            let _ = writeln!(out, "            let __root_{0} = __ref_{0}.clone();", super::rust_ident(param));
+            rooted.insert(param.clone());
+        }
+    }
     if body.is_some_and(super::scope::contains_yield) {
         let mut generator_scope = method_scope.nested_closure();
         generator_scope.locals = method_scope.locals.clone();
@@ -602,11 +632,9 @@ fn method_code(scope: &Scope, method: Node) -> (String, String) {
             .unwrap_or_default();
         for position in &by_ref {
             if let Some(param) = names.get(*position) {
-                let _ = writeln!(
-                    out,
-                    "            if args.len() > {position} {{ args[{position}] = {}; }}",
-                    method_scope.read(param)
-                );
+                let plain = param.trim_start_matches('$');
+                let value = if rooted.contains(plain) { format!("__root_{}.get()", super::rust_ident(plain)) } else { method_scope.read(param) };
+                let _ = writeln!(out, "            if args.len() > {position} {{ args[{position}] = {value}; }}");
             }
         }
     }

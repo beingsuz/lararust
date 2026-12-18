@@ -1122,6 +1122,47 @@ fn function_call(scope: &Scope, node: Node) -> String {
     }
 }
 
+fn is_place(scope: &Scope, node: Node) -> bool {
+    match node.kind() {
+        "variable_name" => scope.file.text(node) != "$this",
+        "member_access_expression" | "subscript_expression" | "scoped_property_access_expression" => true,
+        "parenthesized_expression" => inner(node).is_some_and(|n| is_place(scope, n)),
+        _ => false,
+    }
+}
+
+fn ref_call(scope: &Scope, method: &str, nodes: &[Node], values: &[String], call: impl Fn(&str) -> String) -> Option<String> {
+    if !scope.file.ref_methods.contains(&method.to_ascii_lowercase())
+        || values.iter().any(|v| v.starts_with(SPREAD))
+        || !nodes.iter().any(|n| is_place(scope, *n))
+    {
+        return None;
+    }
+    let quiet = scope.quietly();
+    let args: Vec<String> = nodes
+        .iter()
+        .zip(values)
+        .map(|(node, value)| if is_place(scope, *node) { expr(&quiet, *node) } else { value.clone() })
+        .collect();
+    let result = scope.tmp("ref_result");
+    let updated = scope.tmp("ref_args");
+    let mask = scope.tmp("ref_mask");
+    let mut writes = String::new();
+    for (index, node) in nodes.iter().enumerate() {
+        if is_place(scope, *node) {
+            let _ = write!(
+                writes,
+                "if {mask}.get({index}).copied().unwrap_or(false) {{ {} }} ",
+                assign_to(scope, *node, &format!("{updated}[{index}].clone()"))
+            );
+        }
+    }
+    Some(format!(
+        "{{ let ({result}, {updated}, {mask}) = {}.await?; {writes}{result} }}",
+        call(&format!("vec![{}]", args.join(", ")))
+    ))
+}
+
 fn member_call(scope: &Scope, node: Node, nullsafe: bool) -> String {
     let file = scope.file;
     let Some(object) = node.child_by_field_name("object") else {
@@ -1143,6 +1184,13 @@ fn member_call(scope: &Scope, node: Node, nullsafe: bool) -> String {
         (None, None) => "\"\"".into(),
     };
     let target = expr(scope, object);
+    if let Some(name) = &static_name
+        && let Some(code) = ref_call(scope, name, &nodes, &values, |args| {
+            format!("php_rt::class::call_method_refs(&{target}, {name:?}, {args}, ctx.class)")
+        })
+    {
+        return code;
+    }
     let call = if file.text(object) == "$this" { format!(".call({method}, {})", vec_args(&values)) } else { format!(".call_in({method}, {}, ctx.class)", vec_args(&values)) };
     if nullsafe {
         let tmp = scope.tmp("o");
@@ -1198,8 +1246,12 @@ fn scoped_call(scope: &Scope, node: Node) -> String {
         "static" if scope.methods.contains(&method.to_ascii_lowercase()) => {
             own_call(scope, method, args_node, &values, &nodes, Dispatch::StaticScope)
         }
-        "self" => format!("{host}::scoped_call(&ctx, Self::CLASS, {method:?}, {}).await?", vec_args(&values)),
-        "static" => format!("{host}::scoped_call(&ctx, &ctx.static_class.clone(), {method:?}, {}).await?", vec_args(&values)),
+        "self" => ref_call(scope, method, &nodes, &values, |args| format!("{host}::scoped_call_refs(&ctx, Self::CLASS, {method:?}, {args})"))
+            .unwrap_or_else(|| format!("{host}::scoped_call(&ctx, Self::CLASS, {method:?}, {}).await?", vec_args(&values))),
+        "static" => ref_call(scope, method, &nodes, &values, |args| {
+            format!("{host}::scoped_call_refs(&ctx, &ctx.static_class.clone(), {method:?}, {args})")
+        })
+        .unwrap_or_else(|| format!("{host}::scoped_call(&ctx, &ctx.static_class.clone(), {method:?}, {}).await?", vec_args(&values))),
         "parent" => format!(
             "{host}::call_parent(&ctx, {:?}, {method:?}, {}).await?",
             scope.parent.clone().unwrap_or_default(),
@@ -1217,6 +1269,11 @@ fn scoped_call(scope: &Scope, node: Node) -> String {
                 }
                 _ => values.clone(),
             };
+            if ordered == values
+                && let Some(code) = ref_call(scope, method, &nodes, &values, |args| format!("{host}::scoped_call_refs(&ctx, {class}, {method:?}, {args})"))
+            {
+                return code;
+            }
             format!("{host}::scoped_call(&ctx, {class}, {method:?}, {}).await?", vec_args(&ordered))
         }
     }
