@@ -80,7 +80,9 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
         let _ = Command::new(php::php_binary()).arg("artisan").arg(command).current_dir(&php_app).output();
     }
     println!("Tracing the files real requests load");
-    let traced = trace(&php_app, uris)?;
+    let traced = trace(&php_app, uris);
+    let _ = Command::new(php::php_binary()).arg("artisan").arg("config:clear").current_dir(&php_app).output();
+    let traced = traced?;
     let mut files: BTreeSet<PathBuf> = traced.into_iter().filter(|p| p.starts_with(&php_app)).collect();
     for dir in ["app", "config", "routes", "bootstrap", "lang", "extensions", "storage/framework/views", "themes"] {
         let root = php_app.join(dir);
