@@ -76,6 +76,10 @@ impl Array {
         self.entries.get(key)
     }
 
+    pub fn get_key_mut(&mut self, key: &Key) -> Option<&mut Value> {
+        self.entries.get_mut(key)
+    }
+
     pub fn get_mut(&mut self, key: &Value) -> Option<&mut Value> {
         self.entries.get_mut(&Key::from_value(key))
     }

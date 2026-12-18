@@ -355,6 +355,15 @@ impl Drop for Instance {
 }
 
 impl Instance {
+    pub fn release_array(&self, name: &str) {
+        let mut props = self.props.write().expect("props");
+        if let Some(slot) = props.get_key_mut(&Key::from_str(name))
+            && matches!(slot, Value::Array(_))
+        {
+            *slot = Value::Null;
+        }
+    }
+
     fn is_uninit(&self, name: &str) -> bool {
         let uninit = self.uninit.lock().expect("uninit");
         !uninit.is_empty() && uninit.contains(&name)

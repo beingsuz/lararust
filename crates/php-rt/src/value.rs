@@ -390,6 +390,14 @@ impl Value {
         }
     }
 
+    pub fn release_prop(&self, name: &str) {
+        if let Value::Object(o) = self
+            && let Some(instance) = o.0.as_instance()
+        {
+            instance.release_array(name);
+        }
+    }
+
     pub fn set_prop(&self, name: &str, value: impl Into<Value>) -> Result<()> {
         match self {
             Value::Object(o) => o.set(name, value.into()),
