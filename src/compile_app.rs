@@ -389,6 +389,12 @@ fn package_of(relative: &str) -> String {
     }
 }
 
+const SNAPSHOT_PATCHES: &[(&str, &str, &str)] = &[(
+    "vendor/laravel/framework/src/Illuminate/View/Compilers/Compiler.php",
+    "if (! $this->shouldCheckTimestamps) {",
+    "if (true) {",
+)];
+
 fn crate_name(package: &str) -> String {
     format!("phpapp-{}", package.replace(['/', '.', '_'], "-").to_ascii_lowercase())
 }
@@ -434,6 +440,14 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
         if source.starts_with("#!") {
             let end = source.find('\n').unwrap_or(source.len());
             source.replace_range(..end, "");
+        }
+        for (path, from, to) in SNAPSHOT_PATCHES {
+            if relative == *path {
+                if !source.contains(from) {
+                    eprintln!("{relative}: snapshot patch no longer applies");
+                }
+                source = source.replacen(from, to, 1);
+            }
         }
         let options = phpx::Options {
             host: "__host".into(),
