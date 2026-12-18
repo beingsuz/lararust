@@ -155,10 +155,60 @@ fn dev_packages(php_app: &Path) -> Vec<PathBuf> {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    manifest["require-dev"]
+    let installed: serde_json::Value = std::fs::read(php_app.join("vendor/composer/installed.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let mut names: BTreeSet<String> = manifest["require-dev"]
         .as_object()
-        .map(|m| m.keys().filter(|k| k.contains('/')).map(|k| php_app.join("vendor").join(k)).collect())
-        .unwrap_or_default()
+        .map(|m| m.keys().filter(|k| k.contains('/')).cloned().collect())
+        .unwrap_or_default();
+    names.extend(installed["dev-package-names"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_owned)));
+    names.into_iter().map(|name| php_app.join("vendor").join(name)).collect()
+}
+
+const DROP_DEV_PROVIDERS_PHP: &str = r#"<?php
+[$script, $manifest, $dev] = $argv;
+$packages = require $manifest;
+foreach (json_decode($dev, true) as $name) {
+    unset($packages[$name]);
+}
+file_put_contents($manifest, '<?php return ' . var_export($packages, true) . ';');
+"#;
+
+struct ManifestGuard {
+    path: PathBuf,
+    original: Option<Vec<u8>>,
+}
+
+impl Drop for ManifestGuard {
+    fn drop(&mut self) {
+        if let Some(original) = &self.original {
+            let _ = std::fs::write(&self.path, original);
+        }
+    }
+}
+
+fn drop_dev_providers(php_app: &Path, dev: &[PathBuf]) -> ManifestGuard {
+    let path = php_app.join("bootstrap/cache/packages.php");
+    let original = std::fs::read(&path).ok();
+    let names: Vec<String> = dev
+        .iter()
+        .filter_map(|p| p.strip_prefix(php_app.join("vendor")).ok().map(|n| n.display().to_string()))
+        .collect();
+    if original.is_some() && !names.is_empty() {
+        let script = std::env::temp_dir().join(format!("lararust-manifest-{}.php", std::process::id()));
+        if std::fs::write(&script, DROP_DEV_PROVIDERS_PHP).is_ok() {
+            let _ = Command::new(php::php_binary())
+                .arg(&script)
+                .arg(&path)
+                .arg(serde_json::to_string(&names).unwrap_or_default())
+                .current_dir(php_app)
+                .output();
+            let _ = std::fs::remove_file(&script);
+        }
+    }
+    ManifestGuard { path, original }
 }
 
 fn production_file(php_app: &Path, dev: &[PathBuf], path: &Path) -> bool {
@@ -298,11 +348,13 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     for command in ["package:discover", "config:cache", "view:cache"] {
         let _ = Command::new(php::php_binary()).arg("artisan").arg(command).current_dir(&php_app).output();
     }
+    let dev = dev_packages(&php_app);
+    let _manifest = drop_dev_providers(&php_app, &dev);
     println!("Tracing the files real requests load");
     let traced = trace(&php_app, uris);
     let _ = Command::new(php::php_binary()).arg("artisan").arg("config:clear").current_dir(&php_app).output();
     let traced = traced?;
-    let mut files: BTreeSet<PathBuf> = traced.into_iter().filter(|p| p.starts_with(&php_app)).collect();
+    let mut files: BTreeSet<PathBuf> = traced.into_iter().filter(|p| p.starts_with(&php_app) && production_file(&php_app, &dev, p)).collect();
     for dir in ["app", "config", "routes", "bootstrap", "lang", "extensions", "storage/framework/views", "themes"] {
         let root = php_app.join(dir);
         files.extend(walk(&root).into_iter().filter(|p| !p.to_string_lossy().ends_with(".blade.php")));
@@ -365,7 +417,7 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     write_if_changed(
         out.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"php-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\nmembers = [\".\", {}]\n\n[dependencies]\nphp-rt = {{ path = {:?} }}\npaymenter-ext = {{ path = {:?} }}\nphp-pdo = {{ path = {:?} }}\ntiny_http = \"0.12\"\ntokio = {{ version = \"1\", features = [\"rt\"] }}\n{dependencies}\n[profile.dev]\ndebug = 0\n",
+            "[package]\nname = \"php-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\nmembers = [\".\", {}]\n\n[dependencies]\nphp-rt = {{ path = {:?} }}\npaymenter-ext = {{ path = {:?} }}\nphp-pdo = {{ path = {:?} }}\ntiny_http = \"0.12\"\ntokio = {{ version = \"1\", features = [\"rt\"] }}\n{dependencies}\n[profile.dev]\ndebug = 0\n\n[profile.release]\nopt-level = \"s\"\nlto = \"thin\"\ncodegen-units = 16\nstrip = true\ndebug = 0\nincremental = false\n",
             members.join(", "),
             crates.join("php-rt").display().to_string(),
             crates.join("paymenter-ext").display().to_string(),
