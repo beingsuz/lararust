@@ -196,7 +196,7 @@ const COMPONENTS: [&str; 8] = ["scheme", "host", "port", "user", "pass", "path",
 
 pub fn parse_url(args: &[Value]) -> Result<Value> {
     let a = arity("parse_url", args, 1, 2)?;
-    let input = a.string(0, "url")?.into_bytes();
+    let input = a.bytes(0, "url")?;
     let component = a.int_or(1, "component", -1)?;
     let Some(url) = parse(&input) else { return Ok(Value::Bool(false)) };
     let fields: [Option<Value>; 8] = [

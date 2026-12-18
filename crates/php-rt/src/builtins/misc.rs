@@ -87,7 +87,7 @@ pub fn microtime(args: &[Value]) -> Result<Value> {
 
 pub fn str_shuffle(args: &[Value]) -> Result<Value> {
     let a = Args::checked("str_shuffle", args)?;
-    let mut bytes = a.string(0, "string")?.into_bytes();
+    let mut bytes = a.bytes(0, "string")?;
     for i in (1..bytes.len()).rev() {
         let j = random_in(0, i as i64) as usize;
         bytes.swap(i, j);

@@ -235,22 +235,22 @@ fn gcm_open(bits: usize, key: &[u8], iv: &[u8], aad: &[u8], data: &[u8], tag: &[
 
 pub fn openssl_encrypt(args: &[Value], outs: &mut [Value]) -> Result<Value> {
     let a = Args::new("openssl_encrypt", args);
-    let data = a.string(0, "data")?;
+    let data = a.bytes(0, "data")?;
     let Some(cipher) = parse_cipher(&a.string(1, "cipher_algo")?) else {
         return Err(warning("openssl_encrypt(): Unknown cipher algorithm"));
     };
-    let key = a.string(2, "passphrase")?;
+    let key = a.bytes(2, "passphrase")?;
     let options = a.int_or(3, "options", 0)?;
-    let iv = a.string(4, "iv")?;
-    let aad = a.string(6, "aad")?;
+    let iv = a.bytes(4, "iv")?;
+    let aad = a.bytes(6, "aad")?;
     let tag_length = a.int_or(7, "tag_length", 16)?;
-    let Some(key) = fit_key(cipher, key.as_bytes(), options) else { return Ok(Value::Bool(false)) };
-    let iv = fit_iv("openssl_encrypt", cipher, iv.as_bytes())?;
+    let Some(key) = fit_key(cipher, &key, options) else { return Ok(Value::Bool(false)) };
+    let iv = fit_iv("openssl_encrypt", cipher, &iv)?;
     match cipher.mode {
         Mode::Cbc => {
             let mut iv = iv;
             iv.resize(16, 0);
-            Ok(cbc_encrypt(cipher.bits, &key, &iv, data.as_bytes(), options & ZERO_PADDING == 0)
+            Ok(cbc_encrypt(cipher.bits, &key, &iv, &data, options & ZERO_PADDING == 0)
                 .map_or(Value::Bool(false), |bytes| finish(bytes, options)))
         }
         Mode::Gcm => {
@@ -260,8 +260,8 @@ pub fn openssl_encrypt(args: &[Value], outs: &mut [Value]) -> Result<Value> {
             if !(1..=16).contains(&tag_length) {
                 return Err(Error::of("ValueError", "openssl_encrypt(): Argument #8 ($tag_length) must be between 1 and 16"));
             }
-            let mut buffer = data.into_bytes();
-            let Some(tag) = gcm_seal(cipher.bits, &key, &iv, aad.as_bytes(), &mut buffer) else { return Ok(Value::Bool(false)) };
+            let mut buffer = data;
+            let Some(tag) = gcm_seal(cipher.bits, &key, &iv, &aad, &mut buffer) else { return Ok(Value::Bool(false)) };
             if let Some(slot) = outs.first_mut() {
                 *slot = str_value(tag[..tag_length as usize].to_vec());
             }
@@ -273,25 +273,25 @@ pub fn openssl_encrypt(args: &[Value], outs: &mut [Value]) -> Result<Value> {
 
 pub fn openssl_decrypt(args: &[Value]) -> Result<Value> {
     let a = Args::new("openssl_decrypt", args);
-    let data = a.string(0, "data")?;
+    let data = a.bytes(0, "data")?;
     let Some(cipher) = parse_cipher(&a.string(1, "cipher_algo")?) else {
         return Err(warning("openssl_decrypt(): Unknown cipher algorithm"));
     };
-    let key = a.string(2, "passphrase")?;
+    let key = a.bytes(2, "passphrase")?;
     let options = a.int_or(3, "options", 0)?;
-    let iv = a.string(4, "iv")?;
-    let tag = a.string(5, "tag")?;
-    let aad = a.string(6, "aad")?;
-    let Some(key) = fit_key(cipher, key.as_bytes(), options) else { return Ok(Value::Bool(false)) };
+    let iv = a.bytes(4, "iv")?;
+    let tag = a.bytes(5, "tag")?;
+    let aad = a.bytes(6, "aad")?;
+    let Some(key) = fit_key(cipher, &key, options) else { return Ok(Value::Bool(false)) };
     let raw = if options & RAW_DATA != 0 {
-        data.into_bytes()
+        data
     } else {
         match decode_strict(&data) {
             Some(bytes) => bytes,
             None => return Ok(Value::Bool(false)),
         }
     };
-    let iv = fit_iv("openssl_decrypt", cipher, iv.as_bytes())?;
+    let iv = fit_iv("openssl_decrypt", cipher, &iv)?;
     let plain = match cipher.mode {
         Mode::Cbc => {
             let mut iv = iv;
@@ -302,15 +302,15 @@ pub fn openssl_decrypt(args: &[Value]) -> Result<Value> {
             if tag.is_empty() {
                 return Err(warning("openssl_decrypt(): A tag should be provided when using AEAD mode"));
             }
-            gcm_open(cipher.bits, &key, &iv, aad.as_bytes(), &raw, tag.as_bytes())
+            gcm_open(cipher.bits, &key, &iv, &aad, &raw, &tag)
         }
         Mode::Ecb => return Err(warning("openssl_decrypt(): Unknown cipher algorithm")),
     };
     Ok(plain.map_or(Value::Bool(false), str_value))
 }
 
-fn decode_strict(text: &str) -> Option<Vec<u8>> {
-    let squeezed: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+fn decode_strict(text: &[u8]) -> Option<Vec<u8>> {
+    let squeezed: Vec<u8> = text.iter().copied().filter(|b| !b.is_ascii_whitespace()).collect();
     let config = base64::engine::GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true);
     base64::engine::GeneralPurpose::new(&base64::alphabet::STANDARD, config).decode(squeezed).ok()
 }

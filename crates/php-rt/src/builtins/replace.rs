@@ -25,7 +25,7 @@ fn replace_bytes(subject: &[u8], search: &[u8], with: &[u8], fold_case: bool) ->
 }
 
 fn string_list(value: &Value) -> Result<Vec<Vec<u8>>> {
-    value.to_array().values().map(|v| v.try_to_string().map(String::into_bytes)).collect()
+    value.to_array().values().map(|v| v.try_to_string().map(crate::bytes::into_bytes)).collect()
 }
 
 struct Rules {
@@ -37,7 +37,7 @@ struct Rules {
 
 impl Rules {
     fn apply(&self, subject: &str) -> Vec<u8> {
-        let mut current = subject.as_bytes().to_vec();
+        let mut current = crate::bytes::to_bytes(subject).into_owned();
         for (i, search) in self.searches.iter().enumerate() {
             let with = match &self.single_replacement {
                 Some(single) => single.clone(),
@@ -58,10 +58,10 @@ fn build_rules(name: &'static str, a: &Args, fold_case: bool) -> Result<Rules> {
             "{name}(): Argument #2 ($replace) must be of type string when argument #1 ($search) is a string"
         )));
     }
-    let searches = if searching_with_array { string_list(&search)? } else { vec![search.try_to_string()?.into_bytes()] };
+    let searches = if searching_with_array { string_list(&search)? } else { vec![crate::bytes::into_bytes(search.try_to_string()?)] };
     let (replacements, single) = match &replace {
         Value::Array(_) => (string_list(&replace)?, None),
-        other => (Vec::new(), Some(other.try_to_string()?.into_bytes())),
+        other => (Vec::new(), Some(crate::bytes::into_bytes(other.try_to_string()?))),
     };
     Ok(Rules { searches, replacements, single_replacement: single, fold_case })
 }

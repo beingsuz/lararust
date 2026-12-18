@@ -136,7 +136,7 @@ fn format_float(value: f64, spec: &Spec) -> String {
 fn format_one(spec: &Spec, value: &Value) -> Result<Vec<u8>> {
     let (text, numeric) = match spec.kind {
         b's' => {
-            let mut text = value.try_to_string()?.into_bytes();
+            let mut text = crate::bytes::into_bytes(value.try_to_string()?);
             if let Some(p) = spec.precision {
                 text.truncate(p);
             }

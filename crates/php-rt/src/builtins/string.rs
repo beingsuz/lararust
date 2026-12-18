@@ -3,7 +3,7 @@ use super::util::{false_or_int, find_bytes, str_value};
 use crate::{Error, Result, Value};
 
 pub fn strlen(args: &[Value]) -> Result<Value> {
-    Ok(Value::Int(Args::checked("strlen", args)?.string(0, "string")?.len() as i64))
+    Ok(Value::Int(crate::bytes::byte_len(&Args::checked("strlen", args)?.string(0, "string")?) as i64))
 }
 
 pub fn strtolower(args: &[Value]) -> Result<Value> {
@@ -15,7 +15,7 @@ pub fn strtoupper(args: &[Value]) -> Result<Value> {
 }
 
 pub fn ucfirst(args: &[Value]) -> Result<Value> {
-    let mut bytes = Args::checked("ucfirst", args)?.string(0, "string")?.into_bytes();
+    let mut bytes = Args::checked("ucfirst", args)?.bytes(0, "string")?;
     if let Some(first) = bytes.first_mut() {
         first.make_ascii_uppercase();
     }
@@ -23,7 +23,7 @@ pub fn ucfirst(args: &[Value]) -> Result<Value> {
 }
 
 pub fn lcfirst(args: &[Value]) -> Result<Value> {
-    let mut bytes = Args::checked("lcfirst", args)?.string(0, "string")?.into_bytes();
+    let mut bytes = Args::checked("lcfirst", args)?.bytes(0, "string")?;
     if let Some(first) = bytes.first_mut() {
         first.make_ascii_lowercase();
     }
@@ -32,8 +32,8 @@ pub fn lcfirst(args: &[Value]) -> Result<Value> {
 
 pub fn ucwords(args: &[Value]) -> Result<Value> {
     let a = Args::checked("ucwords", args)?;
-    let mut bytes = a.string(0, "string")?.into_bytes();
-    let delimiters = a.string_or(1, "separators", " \t\r\n\x0c\x0b")?.into_bytes();
+    let mut bytes = a.bytes(0, "string")?;
+    let delimiters = a.bytes_or(1, "separators", " \t\r\n\x0c\x0b")?;
     let mut at_word_start = true;
     for byte in bytes.iter_mut() {
         if at_word_start {
@@ -64,8 +64,8 @@ pub(super) fn character_mask(list: &[u8]) -> [bool; 256] {
 
 fn trim_with(name: &'static str, args: &[Value], left: bool, right: bool) -> Result<Value> {
     let a = Args::checked(name, args)?;
-    let text = a.string(0, "string")?.into_bytes();
-    let mask = character_mask(a.string_or(1, "characters", " \n\r\t\x0b\0")?.as_bytes());
+    let text = a.bytes(0, "string")?;
+    let mask = character_mask(&a.bytes_or(1, "characters", " \n\r\t\x0b\0")?);
     let mut start = 0;
     let mut end = text.len();
     while left && start < end && mask[text[start] as usize] {
@@ -107,7 +107,7 @@ pub fn substr_range(len: usize, offset: i64, length: Option<i64>) -> (usize, usi
 
 pub fn substr(args: &[Value]) -> Result<Value> {
     let a = Args::checked("substr", args)?;
-    let text = a.string(0, "string")?.into_bytes();
+    let text = a.bytes(0, "string")?;
     let (start, end) = substr_range(text.len(), a.int(1, "offset")?, a.opt_int(2, "length")?);
     Ok(str_value(text[start..end].to_vec()))
 }
@@ -119,24 +119,24 @@ pub fn str_repeat(args: &[Value]) -> Result<Value> {
     if times < 0 {
         return Err(Error::of("ValueError", "str_repeat(): Argument #2 ($times) must be greater than or equal to 0"));
     }
-    Ok(Value::Str(text.repeat(times as usize)))
+    Ok(Value::Str(crate::bytes::normalize(text.repeat(times as usize))))
 }
 
 pub fn str_contains(args: &[Value]) -> Result<Value> {
     let a = Args::checked("str_contains", args)?;
-    let (h, n) = (a.string(0, "haystack")?, a.string(1, "needle")?);
-    Ok(Value::Bool(h.contains(&n)))
+    let (h, n) = (a.bytes(0, "haystack")?, a.bytes(1, "needle")?);
+    Ok(Value::Bool(find_bytes(&h, &n, 0).is_some()))
 }
 
 pub fn str_starts_with(args: &[Value]) -> Result<Value> {
     let a = Args::checked("str_starts_with", args)?;
-    let (h, n) = (a.string(0, "haystack")?, a.string(1, "needle")?);
+    let (h, n) = (a.bytes(0, "haystack")?, a.bytes(1, "needle")?);
     Ok(Value::Bool(h.starts_with(&n)))
 }
 
 pub fn str_ends_with(args: &[Value]) -> Result<Value> {
     let a = Args::checked("str_ends_with", args)?;
-    let (h, n) = (a.string(0, "haystack")?, a.string(1, "needle")?);
+    let (h, n) = (a.bytes(0, "haystack")?, a.bytes(1, "needle")?);
     Ok(Value::Bool(h.ends_with(&n)))
 }
 
@@ -154,7 +154,7 @@ fn resolve_offset(func: &str, offset: i64, len: usize) -> Result<usize> {
 
 fn position_of(name: &'static str, args: &[Value], fold_case: bool) -> Result<Value> {
     let a = Args::checked(name, args)?;
-    let (mut haystack, mut needle) = (a.string(0, "haystack")?.into_bytes(), a.string(1, "needle")?.into_bytes());
+    let (mut haystack, mut needle) = (a.bytes(0, "haystack")?, a.bytes(1, "needle")?);
     let from = resolve_offset(name, a.int(2, "offset")?, haystack.len())?;
     if fold_case {
         haystack.make_ascii_lowercase();
@@ -173,7 +173,7 @@ pub fn stripos(args: &[Value]) -> Result<Value> {
 
 fn last_position(name: &'static str, args: &[Value], fold_case: bool) -> Result<Value> {
     let a = Args::checked(name, args)?;
-    let (mut haystack, mut needle) = (a.string(0, "haystack")?.into_bytes(), a.string(1, "needle")?.into_bytes());
+    let (mut haystack, mut needle) = (a.bytes(0, "haystack")?, a.bytes(1, "needle")?);
     let offset = a.int(2, "offset")?;
     let len = haystack.len();
     resolve_offset(name, offset, len)?;
@@ -207,9 +207,9 @@ pub fn strripos(args: &[Value]) -> Result<Value> {
 
 pub fn str_pad(args: &[Value]) -> Result<Value> {
     let a = Args::checked("str_pad", args)?;
-    let text = a.string(0, "string")?.into_bytes();
+    let text = a.bytes(0, "string")?;
     let length = a.int(1, "length")?;
-    let pad = a.string_or(2, "pad_string", " ")?.into_bytes();
+    let pad = a.bytes_or(2, "pad_string", " ")?;
     let kind = a.int_or(3, "pad_type", 1)?;
     if pad.is_empty() {
         return Err(Error::of("ValueError", "str_pad(): Argument #3 ($pad_string) must not be empty"));
@@ -238,7 +238,7 @@ pub fn str_pad(args: &[Value]) -> Result<Value> {
 
 pub fn str_split(args: &[Value]) -> Result<Value> {
     let a = Args::checked("str_split", args)?;
-    let text = a.string(0, "string")?.into_bytes();
+    let text = a.bytes(0, "string")?;
     let size = a.int_or(1, "length", 1)?;
     if size < 1 {
         return Err(Error::of("ValueError", "str_split(): Argument #2 ($length) must be greater than 0"));
@@ -272,7 +272,7 @@ pub fn implode(args: &[Value]) -> Result<Value> {
         }
         (None, _) => return Err(Error::of("ArgumentCountError", "implode() expects at least 1 argument, 0 given")),
     };
-    Ok(Value::Str(implode_parts(&array)?.join(&separator)))
+    Ok(Value::Str(crate::bytes::normalize(implode_parts(&array)?.join(&separator))))
 }
 
 pub fn join(args: &[Value]) -> Result<Value> {
@@ -302,7 +302,7 @@ pub fn explode(args: &[Value]) -> Result<Value> {
 }
 
 pub fn strrev(args: &[Value]) -> Result<Value> {
-    let mut bytes = Args::checked("strrev", args)?.string(0, "string")?.into_bytes();
+    let mut bytes = Args::checked("strrev", args)?.bytes(0, "string")?;
     bytes.reverse();
     Ok(str_value(bytes))
 }
@@ -316,14 +316,14 @@ fn byte_difference(x: &[u8], y: &[u8]) -> i64 {
 
 pub fn strcmp(args: &[Value]) -> Result<Value> {
     let a = Args::checked("strcmp", args)?;
-    let (x, y) = (a.string(0, "string1")?, a.string(1, "string2")?);
-    Ok(Value::Int(byte_difference(x.as_bytes(), y.as_bytes())))
+    let (x, y) = (a.bytes(0, "string1")?, a.bytes(1, "string2")?);
+    Ok(Value::Int(byte_difference(&x, &y)))
 }
 
 pub fn strcasecmp(args: &[Value]) -> Result<Value> {
     let a = Args::checked("strcasecmp", args)?;
-    let (x, y) = (a.string(0, "string1")?, a.string(1, "string2")?);
-    Ok(Value::Int(byte_difference(x.to_ascii_lowercase().as_bytes(), y.to_ascii_lowercase().as_bytes())))
+    let (x, y) = (a.bytes(0, "string1")?, a.bytes(1, "string2")?);
+    Ok(Value::Int(byte_difference(&x.to_ascii_lowercase(), &y.to_ascii_lowercase())))
 }
 
 pub fn addslashes(args: &[Value]) -> Result<Value> {
@@ -344,7 +344,7 @@ pub fn addslashes(args: &[Value]) -> Result<Value> {
 
 pub fn nl2br(args: &[Value]) -> Result<Value> {
     let a = Args::checked("nl2br", args)?;
-    let text = a.string(0, "string")?.into_bytes();
+    let text = a.bytes(0, "string")?;
     let tag: &[u8] = if a.bool_or(1, "use_xhtml", true)? { b"<br />" } else { b"<br>" };
     let mut out = Vec::with_capacity(text.len());
     let mut i = 0;
@@ -368,9 +368,9 @@ pub fn nl2br(args: &[Value]) -> Result<Value> {
 
 pub fn wordwrap(args: &[Value]) -> Result<Value> {
     let a = Args::checked("wordwrap", args)?;
-    let text = a.string(0, "string")?.into_bytes();
+    let text = a.bytes(0, "string")?;
     let width = a.int_or(1, "width", 75)?;
-    let separator = a.string_or(2, "break", "\n")?.into_bytes();
+    let separator = a.bytes_or(2, "break", "\n")?;
     let cut = a.bool_or(3, "cut_long_words", false)?;
     if separator.is_empty() {
         return Err(Error::of("ValueError", "wordwrap(): Argument #3 ($break) must not be empty"));

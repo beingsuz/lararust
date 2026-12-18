@@ -22,16 +22,16 @@ fn digest_of<D: Digest>(data: &[u8]) -> Vec<u8> {
 
 pub fn md5(args: &[Value]) -> Result<Value> {
     let a = Args::checked("md5", args)?;
-    Ok(digest_output(digest_of::<Md5>(a.string(0, "string")?.as_bytes()), a.bool_or(1, "binary", false)?))
+    Ok(digest_output(digest_of::<Md5>(&a.bytes(0, "string")?), a.bool_or(1, "binary", false)?))
 }
 
 pub fn sha1(args: &[Value]) -> Result<Value> {
     let a = Args::checked("sha1", args)?;
-    Ok(digest_output(digest_of::<Sha1>(a.string(0, "string")?.as_bytes()), a.bool_or(1, "binary", false)?))
+    Ok(digest_output(digest_of::<Sha1>(&a.bytes(0, "string")?), a.bool_or(1, "binary", false)?))
 }
 
 pub fn crc32(args: &[Value]) -> Result<Value> {
-    Ok(Value::Int(i64::from(crc32fast::hash(Args::checked("crc32", args)?.string(0, "string")?.as_bytes()))))
+    Ok(Value::Int(i64::from(crc32fast::hash(&Args::checked("crc32", args)?.bytes(0, "string")?))))
 }
 
 pub(super) fn hash_bytes(func: &'static str, algorithm: &str, data: &[u8]) -> Result<Vec<u8>> {
@@ -52,7 +52,7 @@ pub(super) fn hash_bytes(func: &'static str, algorithm: &str, data: &[u8]) -> Re
 
 pub fn hash(args: &[Value]) -> Result<Value> {
     let a = Args::checked("hash", args)?;
-    let bytes = hash_bytes("hash", &a.string(0, "algo")?, a.string(1, "data")?.as_bytes())?;
+    let bytes = hash_bytes("hash", &a.string(0, "algo")?, &a.bytes(1, "data")?)?;
     Ok(digest_output(bytes, a.bool_or(2, "binary", false)?))
 }
 
@@ -64,12 +64,12 @@ fn hmac_with<M: Mac + KeyInit>(key: &[u8], data: &[u8]) -> Vec<u8> {
 
 pub fn hash_hmac(args: &[Value]) -> Result<Value> {
     let a = Args::checked("hash_hmac", args)?;
-    let (key, data) = (a.string(2, "key")?, a.string(1, "data")?);
+    let (key, data) = (a.bytes(2, "key")?, a.bytes(1, "data")?);
     let bytes = match a.string(0, "algo")?.to_ascii_lowercase().as_str() {
-        "md5" => hmac_with::<Hmac<Md5>>(key.as_bytes(), data.as_bytes()),
-        "sha1" => hmac_with::<Hmac<Sha1>>(key.as_bytes(), data.as_bytes()),
-        "sha256" => hmac_with::<Hmac<Sha256>>(key.as_bytes(), data.as_bytes()),
-        "sha512" => hmac_with::<Hmac<Sha512>>(key.as_bytes(), data.as_bytes()),
+        "md5" => hmac_with::<Hmac<Md5>>(&key, &data),
+        "sha1" => hmac_with::<Hmac<Sha1>>(&key, &data),
+        "sha256" => hmac_with::<Hmac<Sha256>>(&key, &data),
+        "sha512" => hmac_with::<Hmac<Sha512>>(&key, &data),
         _ => {
             return Err(Error::of(
                 "ValueError",
@@ -81,8 +81,8 @@ pub fn hash_hmac(args: &[Value]) -> Result<Value> {
 }
 
 pub fn base64_encode(args: &[Value]) -> Result<Value> {
-    let text = Args::checked("base64_encode", args)?.string(0, "string")?;
-    Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(text.as_bytes())))
+    let text = Args::checked("base64_encode", args)?.bytes(0, "string")?;
+    Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(text)))
 }
 
 fn base64_value(byte: u8) -> Option<u32> {
@@ -98,7 +98,7 @@ fn base64_value(byte: u8) -> Option<u32> {
 
 pub fn base64_decode(args: &[Value]) -> Result<Value> {
     let a = Args::checked("base64_decode", args)?;
-    let text = a.string(0, "string")?.into_bytes();
+    let text = a.bytes(0, "string")?;
     let strict = a.bool_or(1, "strict", false)?;
     let (mut out, mut buffer, mut bits, mut padding, mut count) = (Vec::new(), 0u32, 0u32, 0usize, 0usize);
     for byte in text {
@@ -131,7 +131,7 @@ pub fn base64_decode(args: &[Value]) -> Result<Value> {
 }
 
 pub fn bin2hex(args: &[Value]) -> Result<Value> {
-    Ok(Value::Str(to_hex(Args::checked("bin2hex", args)?.string(0, "string")?.as_bytes())))
+    Ok(Value::Str(to_hex(&Args::checked("bin2hex", args)?.bytes(0, "string")?)))
 }
 
 pub fn hex2bin(args: &[Value]) -> Result<Value> {
@@ -145,7 +145,7 @@ pub fn hex2bin(args: &[Value]) -> Result<Value> {
 
 fn percent_encode(text: &str, keep: impl Fn(u8) -> bool, space_as_plus: bool) -> String {
     let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
+    for byte in crate::bytes::to_bytes(text).iter().copied() {
         if keep(byte) {
             out.push(byte as char);
         } else if byte == b' ' && space_as_plus {
@@ -174,7 +174,7 @@ pub fn rawurlencode(args: &[Value]) -> Result<Value> {
 }
 
 fn percent_decode(text: &str, plus_as_space: bool) -> Vec<u8> {
-    let bytes = text.as_bytes();
+    let bytes = crate::bytes::to_bytes(text);
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
@@ -291,8 +291,8 @@ pub fn parse_str(args: &[Value], out: &mut Value) -> Result<Value> {
     let mut result = Value::from(crate::Array::new());
     for pair in query.split('&').filter(|p| !p.is_empty()) {
         let (raw_key, raw_value) = pair.split_once('=').unwrap_or((pair, ""));
-        let key = String::from_utf8_lossy(&percent_decode(raw_key, true)).into_owned();
-        let value = Value::Str(String::from_utf8_lossy(&percent_decode(raw_value, true)).into_owned());
+        let key = crate::bytes::from_vec(percent_decode(raw_key, true));
+        let value = Value::Str(crate::bytes::from_vec(percent_decode(raw_value, true)));
         let Some((name, path)) = parse_query_key(&key) else { continue };
         let mut cursor = result.array_mut()?.entry_mut(&Value::Str(name));
         for step in path {
@@ -313,7 +313,7 @@ pub fn parse_str(args: &[Value], out: &mut Value) -> Result<Value> {
 
 pub fn hash_equals(args: &[Value]) -> Result<Value> {
     let known = match args.first() {
-        Some(Value::Str(s)) => s.as_bytes(),
+        Some(Value::Str(s)) => crate::bytes::to_bytes(s),
         other => {
             return Err(Error::type_error(format!(
                 "hash_equals(): Argument #1 ($known_string) must be of type string, {} given",
@@ -322,7 +322,7 @@ pub fn hash_equals(args: &[Value]) -> Result<Value> {
         }
     };
     let user = match args.get(1) {
-        Some(Value::Str(s)) => s.as_bytes(),
+        Some(Value::Str(s)) => crate::bytes::to_bytes(s),
         other => {
             return Err(Error::type_error(format!(
                 "hash_equals(): Argument #2 ($user_string) must be of type string, {} given",
@@ -331,7 +331,7 @@ pub fn hash_equals(args: &[Value]) -> Result<Value> {
         }
     };
     let mut difference = known.len() ^ user.len();
-    for (a, b) in known.iter().zip(user) {
+    for (a, b) in known.iter().zip(user.iter()) {
         difference |= usize::from(a ^ b);
     }
     Ok(Value::Bool(difference == 0))

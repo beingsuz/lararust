@@ -574,7 +574,7 @@ pub fn strtr(args: &[Value]) -> Result<Value> {
             }
             shortest = shortest.min(key.len());
             longest = longest.max(key.len());
-            table.insert(key, value.try_to_string()?.into_bytes());
+            table.insert(key, crate::bytes::into_bytes(value.try_to_string()?));
         }
         if table.is_empty() {
             return Ok(text(input));
