@@ -411,18 +411,8 @@ pub fn spl_autoload_unregister(_: &[Value]) -> Result<Value> {
     Ok(Value::Bool(true))
 }
 
-pub fn curl_version(_: &[Value]) -> Result<Value> {
-    let mut out = Array::new();
-    out.insert(Value::from("version_number"), Value::Int(0x080500));
-    out.insert(Value::from("age"), Value::Int(11));
-    out.insert(Value::from("features"), Value::Int(0));
-    out.insert(Value::from("ssl_version_number"), Value::Int(0));
-    out.insert(Value::from("version"), Value::from("8.5.0"));
-    out.insert(Value::from("host"), Value::from("x86_64-pc-linux-gnu"));
-    out.insert(Value::from("ssl_version"), Value::from("OpenSSL/3.0.0"));
-    out.insert(Value::from("libz_version"), Value::from("1.3"));
-    out.insert(Value::from("protocols"), Value::from(vec![Value::from("http"), Value::from("https")]));
-    Ok(Value::from(out))
+pub fn curl_version(args: &[Value]) -> Result<Value> {
+    super::curl::curl_version(args)
 }
 
 pub async fn trigger_error(args: &[Value]) -> Result<Value> {

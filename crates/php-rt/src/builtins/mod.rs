@@ -42,6 +42,9 @@ mod scan;
 mod string2;
 mod support;
 mod math2;
+mod curl;
+mod curl_consts;
+mod curl_multi;
 mod hashing;
 mod password;
 mod pointer;
@@ -577,6 +580,34 @@ builtins! {
         "memory_reset_peak_usage" => process::memory_reset_peak_usage,
         "get_cfg_var" => process::get_cfg_var,
         "curl_version" => process::curl_version,
+        "curl_init" => curl::curl_init,
+        "curl_copy_handle" => curl::curl_copy_handle,
+        "curl_setopt" => curl::curl_setopt,
+        "curl_setopt_array" => curl::curl_setopt_array,
+        "curl_getinfo" => curl::curl_getinfo,
+        "curl_error" => curl::curl_error,
+        "curl_errno" => curl::curl_errno,
+        "curl_strerror" => curl::curl_strerror,
+        "curl_close" => curl::curl_close,
+        "curl_reset" => curl::curl_reset,
+        "curl_pause" => curl::curl_pause,
+        "curl_upkeep" => curl::curl_upkeep,
+        "curl_escape" => curl::curl_escape,
+        "curl_unescape" => curl::curl_unescape,
+        "curl_multi_init" => curl_multi::curl_multi_init,
+        "curl_multi_add_handle" => curl_multi::curl_multi_add_handle,
+        "curl_multi_remove_handle" => curl_multi::curl_multi_remove_handle,
+        "curl_multi_select" => curl_multi::curl_multi_select,
+        "curl_multi_getcontent" => curl_multi::curl_multi_getcontent,
+        "curl_multi_close" => curl_multi::curl_multi_close,
+        "curl_multi_setopt" => curl_multi::curl_multi_setopt,
+        "curl_multi_errno" => curl_multi::curl_multi_errno,
+        "curl_multi_strerror" => curl_multi::curl_multi_strerror,
+        "curl_share_init" => curl_multi::curl_share_init,
+        "curl_share_setopt" => curl_multi::curl_share_setopt,
+        "curl_share_close" => curl_multi::curl_share_close,
+        "curl_share_errno" => curl_multi::curl_share_errno,
+        "curl_share_strerror" => curl_multi::curl_share_strerror,
         "class_alias" => classes_info::class_alias,
         "class_parents" => classes_info::class_parents,
         "class_uses" => classes_info::class_uses,
@@ -694,6 +725,7 @@ builtins! {
         "array_intersect_uassoc" => array2::array_intersect_uassoc,
         "serialize" => serial::serialize,
         "unserialize" => serial::unserialize,
+        "curl_exec" => curl::curl_exec,
         "preg_replace_callback_array" => callfn::preg_replace_callback_array,
         "array_intersect_ukey" => array2::array_intersect_ukey,
     }
@@ -735,6 +767,8 @@ builtins! {
         "exec" => process::exec [1, 2],
         "proc_open" => process::proc_open [2],
         "openssl_encrypt" => crypto::openssl_encrypt [5],
+        "curl_multi_exec" => curl_multi::curl_multi_exec [1],
+        "curl_multi_info_read" => curl_multi::curl_multi_info_read [1],
         "getimagesize" => imagesize::getimagesize [1],
         "getimagesizefromstring" => imagesize::getimagesizefromstring [1],
         "passthru" => sysfn::passthru [1],
@@ -932,3 +966,6 @@ pub use finfo::{finfo_open, finfo_file, finfo_close};
 pub use mt::{mt_srand, mt_srand as srand, mt_getrandmax, mt_getrandmax as getrandmax};
 pub use classes_info::{class_alias, class_parents, class_uses, trait_exists, get_class_methods, get_class_vars};
 pub use process::{debug_backtrace, error_get_last, spl_autoload_unregister, gc_enable, gc_disable, gc_enabled, setlocale, php_uname, posix_getpwuid, posix_getgrgid, usleep, flush, ignore_user_abort, connection_aborted, escapeshellarg, proc_close, session_create_id, stream_isatty, stream_resolve_include_path, stream_context_set_option, opcache_invalidate, memory_reset_peak_usage, get_cfg_var, curl_version, exec, proc_open, trigger_error, user_error};
+pub use curl::{curl_init, curl_copy_handle, curl_setopt, curl_setopt_array, curl_exec, curl_getinfo, curl_error, curl_errno, curl_strerror, curl_close, curl_reset, curl_pause, curl_upkeep, curl_escape, curl_unescape};
+pub use curl_multi::{curl_multi_init, curl_multi_add_handle, curl_multi_remove_handle, curl_multi_exec, curl_multi_select, curl_multi_info_read, curl_multi_getcontent, curl_multi_close, curl_multi_setopt, curl_multi_errno, curl_multi_strerror, curl_share_init, curl_share_setopt, curl_share_close, curl_share_errno, curl_share_strerror};
+pub use curl_consts::curl_constant;
