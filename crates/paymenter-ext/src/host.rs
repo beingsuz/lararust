@@ -23,6 +23,14 @@ pub fn to_object(value: Value) -> Value {
 }
 
 pub async fn function(name: &str, args: Vec<Value>) -> Result<Value> {
+    if let Some(defined) = crate::classes::function(name) {
+        return defined(args).await;
+    }
+    let name = name.trim_start_matches('\\');
+    let name = if name.contains('\\') { name.rsplit('\\').next().unwrap_or(name) } else { name };
+    if php_rt::builtins::is_known_function(name) {
+        return php_rt::builtins::dispatch(name, args).await;
+    }
     match name {
         "abort" => {
             let status = args.first().map(Value::to_int).unwrap_or(500);

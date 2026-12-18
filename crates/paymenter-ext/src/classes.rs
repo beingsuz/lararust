@@ -39,6 +39,7 @@ const BUILTIN_PARENTS: &[(&str, &str)] = &[
 ];
 
 pub fn register(entry: ClassEntry) {
+    php_rt::set_resolver(resolve_callable);
     CLASSES.write().expect("classes").insert(entry.fqcn.to_ascii_lowercase(), entry);
 }
 
@@ -92,4 +93,33 @@ pub fn ancestry(class: &str) -> Vec<String> {
         out.push(c);
     }
     out
+}
+
+static FUNCTIONS: RwLock<BTreeMap<String, Constructor>> = RwLock::new(BTreeMap::new());
+
+fn resolve_callable(name: String, args: Vec<Value>) -> BoxFuture<'static, Result<Value>> {
+    Box::pin(async move {
+        match name.split_once("::") {
+            Some((class, method)) => crate::host::static_call(class, method, args).await,
+            None => crate::host::function(&name, args).await,
+        }
+    })
+}
+
+pub fn register_function(name: &str, function: Constructor) {
+    php_rt::set_resolver(resolve_callable);
+    php_rt::set_function_exists(|name| self::function(name).is_some());
+    FUNCTIONS
+        .write()
+        .expect("functions")
+        .insert(name.trim_start_matches('\\').to_ascii_lowercase(), function);
+}
+
+pub fn function(name: &str) -> Option<Constructor> {
+    let functions = FUNCTIONS.read().expect("functions");
+    let name = name.trim_start_matches('\\').to_ascii_lowercase();
+    functions.get(&name).copied().or_else(|| {
+        let short = name.rsplit('\\').next().unwrap_or(&name);
+        functions.get(short).copied()
+    })
 }
