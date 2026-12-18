@@ -48,6 +48,7 @@ fn scan<'s>(source: &'s str) -> File<'s> {
         unsupported: RefCell::new(Vec::new()),
         anonymous: RefCell::new(Vec::new()),
         functions: RefCell::new(Vec::new()),
+        nested_functions: RefCell::new(Vec::new()),
         pending_uses: RefCell::new(BTreeMap::new()),
         file_id: String::new(),
         runtime_requires: false,
@@ -243,6 +244,7 @@ pub fn translate(source: &str, options: &Options) -> FileOut {
         unsupported: RefCell::new(Vec::new()),
         anonymous: RefCell::new(Vec::new()),
         functions: RefCell::new(Vec::new()),
+        nested_functions: RefCell::new(Vec::new()),
         pending_uses: RefCell::new(BTreeMap::new()),
         file_id: options.file_id.clone(),
         runtime_requires: options.runtime_requires,
@@ -263,7 +265,10 @@ pub fn translate(source: &str, options: &Options) -> FileOut {
     FileOut {
         classes,
         main,
-        functions: functions.into_iter().map(|(n, i, _)| (n, i)).collect(),
+        functions: {
+            let nested = file.nested_functions.take();
+            functions.into_iter().filter(|(_, i, _)| !nested.contains(i)).map(|(n, i, _)| (n, i)).collect()
+        },
         unsupported: file.unsupported.take(),
     }
 }
@@ -276,6 +281,7 @@ pub(crate) struct File<'s> {
     pub unsupported: RefCell<Vec<String>>,
     pub anonymous: RefCell<Vec<ClassOut>>,
     pub functions: RefCell<Vec<(String, String, String)>>,
+    pub nested_functions: RefCell<Vec<String>>,
     pub pending_uses: RefCell<BTreeMap<String, String>>,
     pub file_id: String,
     pub runtime_requires: bool,
@@ -289,11 +295,16 @@ impl<'s> File<'s> {
         name
     }
 
-    pub fn function(&self, node: Node) -> (String, String) {
+    pub fn function(&self, node: Node, top_level: bool) -> (String, String) {
         let name = node.child_by_field_name("name").map(|n| self.text(n).to_owned()).unwrap_or_default();
         let namespace = self.namespace.borrow().clone();
         let qualified = if namespace.is_empty() { name.clone() } else { format!("{namespace}\\{name}") };
-        let ident = format!("fn_{}", rust_ident(&qualified.to_ascii_lowercase()));
+        let base = format!("fn_{}", rust_ident(&qualified.to_ascii_lowercase()));
+        let taken = self.functions.borrow().iter().filter(|(_, i, _)| i == &base || i.starts_with(&format!("{base}_v"))).count();
+        let ident = if taken == 0 { base } else { format!("{base}_v{taken}") };
+        if !top_level {
+            self.nested_functions.borrow_mut().push(ident.clone());
+        }
         let params = node.child_by_field_name("parameters");
         let body = node.child_by_field_name("body");
         let mut scope = scope::Scope::new(self, String::new(), None, Default::default());
@@ -402,7 +413,7 @@ impl<'s> File<'s> {
                 "trait_declaration" => {}
                 "php_tag" | "comment" | "text_interpolation" | "declare_statement" => {}
                 "function_definition" => {
-                    self.function(child);
+                    self.function(child, true);
                 }
                 _ => statements.push(child),
             }

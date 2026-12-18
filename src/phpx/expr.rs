@@ -55,7 +55,7 @@ pub fn expr(scope: &Scope, node: Node) -> String {
         "anonymous_function" | "arrow_function" => closure(scope, node),
         "throw_expression" => {
             let value = node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
-            format!("{{ return Err(php_rt::Error::from_value(&{value})) }}")
+            format!("php_rt::throw_value(&{value})?")
         }
         "match_expression" => match_expression(scope, node),
         "scoped_property_access_expression" => {

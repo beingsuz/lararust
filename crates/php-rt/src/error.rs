@@ -75,3 +75,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub fn unsupported(what: &str) -> Result<Value> {
     Err(Error::of("LararustUnsupported", what))
 }
+
+pub fn throw_value(value: &Value) -> Result<Value> {
+    Err(Error::from_value(value))
+}

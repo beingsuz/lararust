@@ -83,7 +83,7 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
         "break_statement" | "continue_statement" => jump(scope, node, indent),
         "unset_statement" => unset(scope, node, indent),
         "function_definition" => {
-            let (qualified, ident) = file.function(node);
+            let (qualified, ident) = file.function(node, false);
             format!("{indent}{}::define_function({qualified:?}, {ident});\n", file.host)
         }
         "function_static_declaration" => {
