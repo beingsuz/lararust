@@ -27,6 +27,7 @@ mod sort;
 mod string;
 mod types;
 mod util;
+mod string2;
 mod support;
 mod math2;
 
@@ -166,6 +167,30 @@ pub fn is_known_function(name: &str) -> bool {
 builtins! {
     plain {
         "count" => array::count,
+        "addcslashes" => string2::addcslashes,
+        "count_chars" => string2::count_chars,
+        "htmlentities" => string2::htmlentities,
+        "ip2long" => string2::ip2long,
+        "long2ip" => string2::long2ip,
+        "levenshtein" => string2::levenshtein,
+        "mb_strcut" => string2::mb_strcut,
+        "mb_strimwidth" => string2::mb_strimwidth,
+        "str_word_count" => string2::str_word_count,
+        "strcoll" => string2::strcoll,
+        "strcspn" => string2::strcspn,
+        "strspn" => string2::strspn,
+        "strnatcmp" => string2::strnatcmp,
+        "strnatcasecmp" => string2::strnatcasecmp,
+        "strncmp" => string2::strncmp,
+        "strncasecmp" => string2::strncasecmp,
+        "strpbrk" => string2::strpbrk,
+        "strrchr" => string2::strrchr,
+        "strstr" => string2::strstr,
+        "strtok" => string2::strtok,
+        "strtr" => string2::strtr,
+        "substr_compare" => string2::substr_compare,
+        "substr_count" => string2::substr_count,
+        "substr_replace" => string2::substr_replace,
         "sin" => math2::sin,
         "cos" => math2::cos,
         "sqrt" => math2::sqrt,
@@ -541,6 +566,7 @@ builtins! {
 }
 
 pub use math2::{sin, cos, sqrt, deg2rad, rad2deg, atan2, fmod, pow, is_finite, is_infinite, is_nan, dechex, hexdec, chr, ord, is_countable, is_iterable};
+pub use string2::{addcslashes, count_chars, htmlentities, ip2long, long2ip, levenshtein, mb_strcut, mb_strimwidth, str_word_count, strcoll, strcspn, strspn, strnatcmp, strnatcasecmp, strncmp, strncasecmp, strpbrk, strrchr, strstr, strtok, strtr, substr_compare, substr_count, substr_replace};
 pub use array::array_chunk;
 pub use array::array_column;
 pub use array::array_combine;

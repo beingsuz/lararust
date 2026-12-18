@@ -44,7 +44,7 @@ pub fn ucwords(args: &[Value]) -> Result<Value> {
     Ok(str_value(bytes))
 }
 
-fn character_mask(list: &[u8]) -> [bool; 256] {
+pub(super) fn character_mask(list: &[u8]) -> [bool; 256] {
     let mut mask = [false; 256];
     let mut i = 0;
     while i < list.len() {
