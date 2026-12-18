@@ -37,7 +37,8 @@ fn rust_response(base: &str, uri: &str, cookie: Option<&str>) -> (Value, String)
         [method, path, rest @ ..] if method.chars().all(|c| c.is_ascii_uppercase()) => (*method, *path, rest.first().copied().unwrap_or_default()),
         _ => ("GET", uri, ""),
     };
-    let mut request = ureq::request(method, &format!("{base}{path}")).set("Host", "localhost");
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let mut request = agent.request(method, &format!("{base}{path}")).set("Host", "localhost");
     if let Some(cookie) = cookie {
         request = request.set("Cookie", cookie);
     }
