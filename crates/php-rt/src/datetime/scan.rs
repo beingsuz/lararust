@@ -591,17 +591,14 @@ impl<'a> Ptr<'a> {
         if self.cur() == b'G' && self.at(1) == b'M' && self.at(2) == b'T' && matches!(self.at(3), b'+' | b'-') {
             self.i += 3;
         }
-        let found;
-        let retval;
-        if self.cur() == b'+' || self.cur() == b'-' {
+        let (retval, found) = if self.cur() == b'+' || self.cur() == b'-' {
             let negative = self.cur() == b'-';
             self.bump();
             t.is_localtime = true;
             t.zone_type = ZONE_OFFSET;
             t.dst = 0;
             let cor = self.parse_tz_cor();
-            found = cor.is_some();
-            retval = cor.unwrap_or(0) * if negative { -1 } else { 1 };
+            (cor.unwrap_or(0) * if negative { -1 } else { 1 }, cor.is_some())
         } else {
             t.is_localtime = true;
             let begin = self.i;
@@ -627,9 +624,8 @@ impl<'a> Ptr<'a> {
                 t.zone_type = ZONE_ID;
                 hits += 1;
             }
-            found = hits > 0;
-            retval = offset;
-        }
+            (offset, hits > 0)
+        };
         while parens > 0 && self.cur() == b')' {
             parens -= 1;
             self.bump();

@@ -319,7 +319,7 @@ fn period_len(s: &str) -> Option<usize> {
     }
     let mut pos = 1;
     let mut best = 1;
-    for unit in [b'Y', b'M', b'W', b'D'] {
+    for unit in *b"YMWD" {
         let n = digits_len(&b[pos..]);
         if n > 0 && b.get(pos + n) == Some(&unit) {
             pos += n + 1;
@@ -329,7 +329,7 @@ fn period_len(s: &str) -> Option<usize> {
     if b.get(pos) == Some(&b'T') {
         let mut tpos = pos + 1;
         best = best.max(tpos);
-        for unit in [b'H', b'M', b'S'] {
+        for unit in *b"HMS" {
             let n = digits_len(&b[tpos..]);
             if n > 0 && b.get(tpos + n) == Some(&unit) {
                 tpos += n + 1;

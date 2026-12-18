@@ -4,8 +4,15 @@ use super::zone;
 use crate::class::{class, put};
 use crate::{Error, Result, Value};
 
+const NATIVE: [&str; 5] = ["DateTime", "DateTimeImmutable", "DateTimeZone", "DateInterval", "DatePeriod"];
+
 pub fn uninitialized(class_name: &str) -> Error {
-    Error::of("DateObjectError", format!("Object of type {class_name} has not been initialized"))
+    let suffix = "has not been correctly initialized by calling parent::__construct() in its constructor";
+    if NATIVE.iter().any(|n| n.eq_ignore_ascii_case(class_name)) {
+        return Error::of("DateObjectError", format!("Object of type {class_name} {suffix}"));
+    }
+    let base = crate::class::ancestry(class_name).into_iter().map(|d| d.name).find(|n| NATIVE.contains(n)).unwrap_or("DateTime");
+    Error::of("DateObjectError", format!("Object of type {class_name} (inheriting {base}) {suffix}"))
 }
 
 fn class_of(value: &Value) -> String {

@@ -40,7 +40,7 @@ impl Rel {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Time {
     pub y: i64,
     pub m: i64,
@@ -61,32 +61,6 @@ pub struct Time {
     pub have_relative: bool,
     pub is_localtime: bool,
     pub relative: Rel,
-}
-
-impl Default for Time {
-    fn default() -> Self {
-        Time {
-            y: 0,
-            m: 0,
-            d: 0,
-            h: 0,
-            i: 0,
-            s: 0,
-            us: 0,
-            z: 0,
-            dst: 0,
-            sse: 0,
-            zone_type: 0,
-            tz: None,
-            abbr: None,
-            have_time: 0,
-            have_date: 0,
-            have_zone: 0,
-            have_relative: false,
-            is_localtime: false,
-            relative: Rel::default(),
-        }
-    }
 }
 
 pub fn do_range_limit(start: i64, end: i64, adj: i64, a: &mut i64, b: &mut i64) {

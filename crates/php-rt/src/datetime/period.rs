@@ -64,7 +64,8 @@ fn advance(t: &mut Time, rel: &Rel) {
 
 fn require_init(ctx: &Ctx) -> Result<()> {
     if ctx.this.prop("__start_class").is_null() {
-        return Err(Error::of("DateObjectError", "Object of type DatePeriod has not been initialized"));
+        let class_name = ctx.this.object().map_or_else(|| "DatePeriod".to_owned(), |o| o.class().to_owned());
+        return Err(state::uninitialized(&class_name));
     }
     Ok(())
 }
