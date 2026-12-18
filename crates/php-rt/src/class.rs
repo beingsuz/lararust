@@ -288,9 +288,34 @@ fn lowercase(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+type MethodCache = (u64, HashMap<String, HashMap<String, Option<MethodInfo>>>);
+
+thread_local! {
+    static METHODS: std::cell::RefCell<MethodCache> = std::cell::RefCell::new((u64::MAX, HashMap::new()));
+}
+
 pub fn find_method(class_name: &str, method: &str) -> Option<MethodInfo> {
+    let generation = GENERATION.load(std::sync::atomic::Ordering::Relaxed);
+    let cached = METHODS.with(|cache| {
+        let cache = cache.borrow();
+        if cache.0 != generation {
+            return None;
+        }
+        cache.1.get(class_name).and_then(|methods| methods.get(method).copied())
+    });
+    if let Some(found) = cached {
+        return found;
+    }
     let lower = lowercase(method);
-    ancestry(class_name).into_iter().find_map(|def| (def.methods)(&lower))
+    let found = ancestry(class_name).into_iter().find_map(|def| (def.methods)(&lower));
+    METHODS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.0 != generation {
+            *cache = (generation, HashMap::new());
+        }
+        cache.1.entry(class_name.to_owned()).or_default().insert(method.to_owned(), found);
+    });
+    found
 }
 
 pub fn is_a(class_name: &str, ancestor: &str) -> bool {
