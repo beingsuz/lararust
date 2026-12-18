@@ -97,6 +97,17 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::count;
     let _ = php_rt::builtins::count_chars;
     let _ = php_rt::builtins::crc32;
+    let _ = php_rt::builtins::ctype_alnum;
+    let _ = php_rt::builtins::ctype_alpha;
+    let _ = php_rt::builtins::ctype_cntrl;
+    let _ = php_rt::builtins::ctype_digit;
+    let _ = php_rt::builtins::ctype_graph;
+    let _ = php_rt::builtins::ctype_lower;
+    let _ = php_rt::builtins::ctype_print;
+    let _ = php_rt::builtins::ctype_punct;
+    let _ = php_rt::builtins::ctype_space;
+    let _ = php_rt::builtins::ctype_upper;
+    let _ = php_rt::builtins::ctype_xdigit;
     let _ = php_rt::builtins::curl_close;
     let _ = php_rt::builtins::curl_copy_handle;
     let _ = php_rt::builtins::curl_errno;
@@ -192,6 +203,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::fnmatch;
     let _ = php_rt::builtins::fopen;
     let _ = php_rt::builtins::fpassthru;
+    let _ = php_rt::builtins::fpow;
     let _ = php_rt::builtins::fprintf;
     let _ = php_rt::builtins::fputcsv;
     let _ = php_rt::builtins::fputs;
@@ -274,6 +286,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::inet_ntop;
     let _ = php_rt::builtins::inet_pton;
     let _ = php_rt::builtins::ini_get;
+    let _ = php_rt::builtins::ini_parse_quantity;
     let _ = php_rt::builtins::ini_set;
     let _ = php_rt::builtins::intdiv;
     let _ = php_rt::builtins::interface_exists;
@@ -503,6 +516,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::stream_context_get_params;
     let _ = php_rt::builtins::stream_context_set_default;
     let _ = php_rt::builtins::stream_context_set_option;
+    let _ = php_rt::builtins::stream_context_set_options;
     let _ = php_rt::builtins::stream_context_set_params;
     let _ = php_rt::builtins::stream_copy_to_stream;
     let _ = php_rt::builtins::stream_get_contents;

@@ -30,6 +30,7 @@ mod types;
 mod util;
 mod binary;
 mod php84;
+mod ctype;
 pub(crate) mod mbstring;
 mod mbstring_data;
 mod iconv;
@@ -58,6 +59,8 @@ mod textfn;
 mod mathfn;
 
 pub use json::StdClass;
+pub use ctype::{ctype_alnum, ctype_alpha, ctype_cntrl, ctype_digit, ctype_graph, ctype_lower, ctype_print, ctype_punct, ctype_space, ctype_upper, ctype_xdigit, fpow, ini_parse_quantity};
+pub use process::stream_context_set_option as stream_context_set_options;
 pub use php84::{array_all, array_any, array_find, array_find_key, json_validate, str_decrement, str_increment};
 pub use binary::{pack, unpack};
 pub use mbstring::{mb_check_encoding, mb_chr, mb_convert_case, mb_convert_encoding, mb_detect_encoding, mb_detect_order, mb_encoding_aliases, mb_internal_encoding, mb_language, mb_lcfirst, mb_list_encodings, mb_ltrim, mb_ord, mb_rtrim, mb_scrub, mb_str_pad, mb_str_split, mb_strlen, mb_stripos, mb_stristr, mb_strpos, mb_strrchr, mb_strrichr, mb_strripos, mb_strrpos, mb_strstr, mb_strtolower, mb_strtoupper, mb_strwidth, mb_substitute_character, mb_substr, mb_substr_count, mb_trim, mb_ucfirst};
@@ -448,6 +451,20 @@ builtins! {
         "array_intersect_key" => set::array_intersect_key,
         "array_count_values" => array::array_count_values,
         "array_is_list" => array::array_is_list,
+        "ctype_alnum" => ctype::ctype_alnum,
+        "ctype_alpha" => ctype::ctype_alpha,
+        "ctype_cntrl" => ctype::ctype_cntrl,
+        "ctype_digit" => ctype::ctype_digit,
+        "ctype_graph" => ctype::ctype_graph,
+        "ctype_lower" => ctype::ctype_lower,
+        "ctype_print" => ctype::ctype_print,
+        "ctype_punct" => ctype::ctype_punct,
+        "ctype_space" => ctype::ctype_space,
+        "ctype_upper" => ctype::ctype_upper,
+        "ctype_xdigit" => ctype::ctype_xdigit,
+        "fpow" => ctype::fpow,
+        "ini_parse_quantity" => ctype::ini_parse_quantity,
+        "stream_context_set_options" => process::stream_context_set_option,
         "json_validate" => php84::json_validate,
         "str_increment" => php84::str_increment,
         "str_decrement" => php84::str_decrement,
