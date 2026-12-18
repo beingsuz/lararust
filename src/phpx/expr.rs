@@ -996,6 +996,20 @@ enum Dispatch {
 }
 
 fn own_call(scope: &Scope, method: &str, args_node: Option<Node>, values: &[String], nodes: &[Node], dispatch: Dispatch) -> String {
+    if values.iter().any(|v| v.starts_with(SPREAD))
+        && let Some(named) = named_arguments(scope, args_node)
+    {
+        let class = match dispatch {
+            Dispatch::StaticScope => "&ctx.static_class.clone()".to_owned(),
+            _ => "Self::CLASS".to_owned(),
+        };
+        let ordered = format!("php_rt::reflection::order_named({class}, {method:?}, {named}).await?");
+        return match dispatch {
+            Dispatch::This => format!("ctx.this.call({method:?}, {ordered}).await?"),
+            Dispatch::SelfScope => format!("php_rt::class::call_in(&ctx, Self::CLASS, {method:?}, {ordered}).await?"),
+            Dispatch::StaticScope => format!("php_rt::class::call_in(&ctx, &ctx.static_class.clone(), {method:?}, {ordered}).await?"),
+        };
+    }
     let args = own_method_args(scope, method, args_node, values);
     let named = argument_names(scope, args_node).iter().any(Option::is_some);
     let lower = method.to_ascii_lowercase();
@@ -1013,6 +1027,9 @@ fn own_call(scope: &Scope, method: &str, args_node: Option<Node>, values: &[Stri
     if positions.is_empty() || (named && params.is_empty()) {
         let function = method_fn(method);
         return match dispatch {
+            _ if scope.privates.contains(&lower) && values.iter().any(|v| v.starts_with(SPREAD)) => {
+                format!("Self::{function}(ctx.clone(), php_rt::named::resolve_method(Self::CLASS, {method:?}, {args}).await?).await?")
+            }
             _ if scope.privates.contains(&lower) => format!("Self::{function}(ctx.clone(), {args}).await?"),
             Dispatch::This => format!("ctx.this.call({method:?}, {args}).await?"),
             Dispatch::SelfScope => format!("php_rt::class::call_in(&ctx, Self::CLASS, {method:?}, {args}).await?"),
