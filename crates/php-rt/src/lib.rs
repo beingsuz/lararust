@@ -1,6 +1,7 @@
 mod array;
 pub mod bound;
 mod builder;
+pub mod sapi;
 pub mod reflection;
 mod builtin_classes;
 pub mod class;

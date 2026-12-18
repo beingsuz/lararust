@@ -1,0 +1,93 @@
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+use crate::{Array, Location, Value};
+
+#[derive(Default)]
+struct Request {
+    globals: BTreeMap<String, Location>,
+    headers: Vec<(String, String)>,
+    status: u16,
+    output: Vec<String>,
+    input: String,
+}
+
+thread_local! {
+    static REQUEST: RefCell<Request> = RefCell::new(Request { status: 200, ..Request::default() });
+}
+
+pub const SUPERGLOBALS: &[&str] = &["_SERVER", "_GET", "_POST", "_COOKIE", "_FILES", "_REQUEST", "_ENV", "_SESSION", "GLOBALS"];
+
+pub fn reset() {
+    REQUEST.with(|r| *r.borrow_mut() = Request { status: 200, ..Request::default() });
+}
+
+pub fn global(name: &str) -> Location {
+    REQUEST.with(|r| {
+        r.borrow_mut()
+            .globals
+            .entry(name.to_owned())
+            .or_insert_with(|| Location::new(Value::from(Array::new())))
+            .clone()
+    })
+}
+
+pub fn set_global(name: &str, value: Value) {
+    let _ = global(name).set(value);
+}
+
+pub fn set_input(body: String) {
+    REQUEST.with(|r| r.borrow_mut().input = body);
+}
+
+pub fn input() -> String {
+    REQUEST.with(|r| r.borrow().input.clone())
+}
+
+pub fn header(line: &str, replace: bool, status: Option<u16>) {
+    REQUEST.with(|r| {
+        let mut request = r.borrow_mut();
+        if let Some(rest) = line.strip_prefix("HTTP/") {
+            if let Some(code) = rest.split_whitespace().nth(1).and_then(|c| c.parse().ok()) {
+                request.status = code;
+            }
+            return;
+        }
+        let Some((name, value)) = line.split_once(':') else { return };
+        let name = name.trim().to_owned();
+        if replace {
+            request.headers.retain(|(n, _)| !n.eq_ignore_ascii_case(&name));
+        }
+        if name.eq_ignore_ascii_case("location") && request.status < 300 {
+            request.status = 302;
+        }
+        request.headers.push((name, value.trim().to_owned()));
+        if let Some(code) = status {
+            request.status = code;
+        }
+    });
+}
+
+pub fn remove_header(name: &str) {
+    REQUEST.with(|r| r.borrow_mut().headers.retain(|(n, _)| !n.eq_ignore_ascii_case(name)));
+}
+
+pub fn headers() -> Vec<(String, String)> {
+    REQUEST.with(|r| r.borrow().headers.clone())
+}
+
+pub fn status() -> u16 {
+    REQUEST.with(|r| r.borrow().status)
+}
+
+pub fn set_status(code: u16) {
+    REQUEST.with(|r| r.borrow_mut().status = code);
+}
+
+pub fn write(text: &str) {
+    REQUEST.with(|r| r.borrow_mut().output.push(text.to_owned()));
+}
+
+pub fn take_output() -> String {
+    REQUEST.with(|r| std::mem::take(&mut r.borrow_mut().output).concat())
+}

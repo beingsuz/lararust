@@ -409,19 +409,27 @@ pub fn put(target: &Value, name: &str, value: Value) {
 
 pub type Cell = Arc<std::sync::Mutex<Value>>;
 
-static STATICS: std::sync::Mutex<Option<HashMap<String, Cell>>> = std::sync::Mutex::new(None);
+thread_local! {
+    static STATICS: std::cell::RefCell<HashMap<String, Cell>> = std::cell::RefCell::new(HashMap::new());
+}
 
 fn existing_static(key: &str) -> Option<Cell> {
-    STATICS.lock().expect("statics").get_or_insert_with(HashMap::new).get(key).cloned()
+    STATICS.with(|statics| statics.borrow().get(key).cloned())
 }
 
 fn store_static(key: String, value: Value) -> Cell {
-    let mut guard = STATICS.lock().expect("statics");
-    guard
-        .get_or_insert_with(HashMap::new)
-        .entry(key)
-        .or_insert_with(|| Arc::new(std::sync::Mutex::new(value)))
-        .clone()
+    STATICS.with(|statics| {
+        statics
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| Arc::new(std::sync::Mutex::new(value)))
+            .clone()
+    })
+}
+
+pub fn reset_request_state() {
+    STATICS.with(|statics| statics.borrow_mut().clear());
+    crate::sapi::reset();
 }
 
 pub async fn static_prop_cell(class_name: &str, name: &str) -> Result<Cell> {
