@@ -1,5 +1,4 @@
 use std::sync::{Arc, Mutex, Weak};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use php_rt::{BoxFuture, Error, Object, ObjectRef, Result, Value};
 
@@ -11,6 +10,7 @@ static TEST_NOW: Mutex<Option<i64>> = Mutex::new(None);
 
 pub fn set_test_now(secs: Option<i64>) {
     *TEST_NOW.lock().expect("test now lock") = secs;
+    php_rt::clock::set_test_now(secs.map(|s| (s, 0)));
 }
 
 pub fn test_now() -> Option<i64> {
@@ -21,8 +21,8 @@ pub fn now_moment() -> Moment {
     if let Some(ts) = test_now() {
         return Moment::utc(ts, 0);
     }
-    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    Moment::utc(elapsed.as_secs() as i64, i64::from(elapsed.subsec_micros()))
+    let (secs, micros) = php_rt::clock::now();
+    Moment::utc(secs, i64::from(micros))
 }
 
 pub fn now_millis() -> u64 {
