@@ -207,7 +207,7 @@ fn foreach_statement(scope: &Scope, node: Node, indent: &str) -> String {
     let inner_scope = scope.in_breakable(&label, &format!("continue '{label}"));
     let body = body.map(|b| block_inner(&inner_scope, b, &inner)).unwrap_or_default();
     format!(
-        "{indent}'{label}: for ({key_tmp}, {value_tmp}) in {}.iter() {{\n{inner}let _ = (&{key_tmp}, &{value_tmp});\n{assigns}{body}{indent}}}\n",
+        "{indent}let mut {label}_iter = php_rt::Iter::new({});\n{indent}'{label}: while let Some(({key_tmp}, {value_tmp})) = {label}_iter.next().await? {{\n{inner}let _ = (&{key_tmp}, &{value_tmp});\n{assigns}{body}{indent}}}\n",
         expr(scope, iterable)
     )
 }

@@ -285,11 +285,22 @@ fn method_code(scope: &Scope, method: Node) -> (String, String) {
     }
     let coerced = method.child_by_field_name("return_type").and_then(|t| coercible_return_type(file.text(t)));
     out.push_str(&prologue_with(&method_scope, params, body, "            ", &BTreeSet::new()));
-    out.push_str("            let __outcome: php_rt::Result<php_rt::Value> = async {\n");
-    if let Some(body) = body {
-        out.push_str(&stmt::block_inner(&method_scope, body, "            "));
+    if body.is_some_and(super::scope::contains_yield) {
+        let mut generator_scope = method_scope.nested_closure();
+        generator_scope.locals = method_scope.locals.clone();
+        generator_scope.refs = method_scope.refs.clone();
+        let code = body.map(|b| stmt::block_inner(&generator_scope, b, "                ")).unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "            let this = self.arc();\n            let __outcome: php_rt::Result<php_rt::Value> = Ok(php_rt::Generator::create(move |__gen| async move {{\n                let _ = &this;\n{code}                #[allow(unreachable_code)]\n                Ok(php_rt::Value::Null)\n            }}));"
+        );
+    } else {
+        out.push_str("            let __outcome: php_rt::Result<php_rt::Value> = async {\n");
+        if let Some(body) = body {
+            out.push_str(&stmt::block_inner(&method_scope, body, "            "));
+        }
+        out.push_str("            #[allow(unreachable_code)]\n            Ok(php_rt::Value::Null)\n            }.await;\n");
     }
-    out.push_str("            #[allow(unreachable_code)]\n            Ok(php_rt::Value::Null)\n            }.await;\n");
     if !by_ref.is_empty() {
         let names: Vec<String> = params
             .map(|p| p.named_children(&mut p.walk()).filter_map(|c| c.child_by_field_name("name")).map(|n| file.text(n).to_owned()).collect())

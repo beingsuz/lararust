@@ -239,3 +239,19 @@ pub fn by_ref_captures(file: &File, node: Node, out: &mut BTreeSet<String>) {
         by_ref_captures(file, child, out);
     }
 }
+
+pub fn contains_yield(node: Node) -> bool {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
+            "anonymous_function" | "arrow_function" | "class_declaration" | "function_definition" => {}
+            "yield_expression" => return true,
+            _ => {
+                if contains_yield(child) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}

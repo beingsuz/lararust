@@ -50,6 +50,26 @@ pub fn expr(scope: &Scope, node: Node) -> String {
             let (class, name) = static_target(scope, node);
             format!("{}::static_prop({class}, {name}).await?", file.host)
         }
+        "yield_expression" => {
+            let text = file.text(node);
+            let generator = "__gen";
+            if text.trim_start_matches("yield").trim_start().starts_with("from") {
+                let source = node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
+                return format!("{generator}.yield_from({source}).await?");
+            }
+            match node.named_child(0) {
+                Some(pair) if pair.kind() == "array_element_initializer" => {
+                    let parts: Vec<Node> = pair.named_children(&mut pair.walk()).collect();
+                    match parts.as_slice() {
+                        [key, value] => format!("{generator}.yield_value(Some({}), {}).await", expr(scope, *key), expr(scope, *value)),
+                        [value] => format!("{generator}.yield_value(None, {}).await", expr(scope, *value)),
+                        _ => file.unsupported(node, "yield shape"),
+                    }
+                }
+                Some(value) => format!("{generator}.yield_value(None, {}).await", expr(scope, value)),
+                None => format!("{generator}.yield_value(None, {NULL}).await"),
+            }
+        }
         "print_intrinsic" => {
             let value = node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
             format!("{{ {}::echo(&{value}.try_to_string()?); php_rt::Value::Int(1) }}", file.host)
