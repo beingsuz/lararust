@@ -8,6 +8,7 @@ pub mod orm;
 pub mod paymenter;
 pub mod request;
 pub mod runtime;
+pub mod statics;
 #[cfg(feature = "sqlite")]
 pub mod testing;
 

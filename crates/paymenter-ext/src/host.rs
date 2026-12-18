@@ -2,6 +2,9 @@ use php_rt::{Error, Result, Value};
 
 use crate::{base, http, orm, runtime::runtime};
 
+pub use crate::classes::ClassEntry;
+pub use crate::statics::{prop as static_prop, prop_cell as static_prop_cell, set_prop as static_prop_set, var as static_var};
+
 pub fn echo(text: &str) {
     if let Ok(rt) = runtime() {
         rt.echo(text);
@@ -80,6 +83,9 @@ pub async fn static_call(class: &str, method: &str, args: Vec<Value>) -> Result<
     if let Some(result) = crate::helpers::static_call(class, method, args.clone()).await {
         return result;
     }
+    if let Some(entry) = crate::classes::lookup(class) {
+        return (entry.static_call)(method.to_owned(), args).await;
+    }
     if let Some(result) = runtime()?.static_call(class, method, args).await {
         return result;
     }
@@ -103,6 +109,13 @@ pub async fn parent_call(this: &Value, parent: &str, method: &str, args: Vec<Val
 
 pub async fn class_const(class: &str, name: &str) -> Result<Value> {
     let class = class.trim_start_matches('\\');
+    for candidate in crate::classes::ancestry(class) {
+        if let Some(entry) = crate::classes::lookup(&candidate)
+            && let Some(value) = (entry.constant)(name.to_owned()).await?
+        {
+            return Ok(value);
+        }
+    }
     if let Some(result) = runtime()?.class_const(class, name).await {
         return result;
     }

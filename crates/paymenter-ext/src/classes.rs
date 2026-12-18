@@ -4,12 +4,31 @@ use std::sync::RwLock;
 use php_rt::{BoxFuture, Result, Value};
 
 pub type Constructor = fn(Vec<Value>) -> BoxFuture<'static, Result<Value>>;
+pub type Lookup = fn(String) -> BoxFuture<'static, Result<Option<Value>>>;
+pub type StaticCall = fn(String, Vec<Value>) -> BoxFuture<'static, Result<Value>>;
+
+fn no_lookup(_: String) -> BoxFuture<'static, Result<Option<Value>>> {
+    Box::pin(async { Ok(None) })
+}
+
+fn no_static_call(method: String, _: Vec<Value>) -> BoxFuture<'static, Result<Value>> {
+    Box::pin(async move { Err(php_rt::Error::of("Error", format!("Call to undefined method {method}()"))) })
+}
 
 #[derive(Clone)]
 pub struct ClassEntry {
     pub fqcn: &'static str,
     pub parent: Option<&'static str>,
     pub create: Constructor,
+    pub statics: Lookup,
+    pub constant: Lookup,
+    pub static_call: StaticCall,
+}
+
+impl ClassEntry {
+    pub fn new(fqcn: &'static str, parent: Option<&'static str>, create: Constructor) -> Self {
+        Self { fqcn, parent, create, statics: no_lookup, constant: no_lookup, static_call: no_static_call }
+    }
 }
 
 static CLASSES: RwLock<BTreeMap<String, ClassEntry>> = RwLock::new(BTreeMap::new());
@@ -60,4 +79,17 @@ pub fn is_subclass(class: &str, ancestor: &str) -> bool {
 pub async fn create(class: &str, args: Vec<Value>) -> Option<Result<Value>> {
     let entry = lookup(class)?;
     Some((entry.create)(args).await)
+}
+
+pub fn ancestry(class: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = Some(class.trim_start_matches('\\').to_owned());
+    while let Some(c) = current {
+        if out.len() > 32 {
+            break;
+        }
+        current = parent_of(&c);
+        out.push(c);
+    }
+    out
 }
