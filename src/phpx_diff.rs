@@ -60,6 +60,9 @@ fn main() {
     register();
     let mut out = serde_json::Map::new();
     pollster::block_on(async {
+        for file in TOP_FILES {
+            let _ = paymenter_ext::host::require_once(file).await;
+        }
         for class in CASES {
             let outcome = async {
                 let object = paymenter_ext::host::new_object(class, vec![]).await?;
@@ -99,6 +102,7 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
     let mut cases = Vec::new();
     let mut registrations = String::new();
     let mut unsupported = Vec::new();
+    let mut top_files = Vec::new();
     let mut traits = phpx::Traits::new();
     for file in &files {
         phpx::collect_traits(&std::fs::read_to_string(file)?, &mut traits);
@@ -123,6 +127,9 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
         }
         if let Some(main) = &translated.main {
             code.push_str(main);
+            if file.parent() == Some(dir) {
+                top_files.push(id.clone());
+            }
             let _ = writeln!(registrations, "    paymenter_ext::classes::register_file({id:?}, {module}::file_{});", phpx::rust_ident(&id));
         }
         for (qualified, ident) in &translated.functions {
@@ -135,6 +142,7 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
     }
     cases.sort();
     let _ = writeln!(code, "fn register() {{\n{registrations}}}");
+    let _ = writeln!(code, "const TOP_FILES: &[&str] = &[{}];", top_files.iter().map(|c| format!("{c:?}")).collect::<Vec<_>>().join(", "));
     let _ = writeln!(code, "const CASES: &[&str] = &[{}];", cases.iter().map(|c| format!("{c:?}")).collect::<Vec<_>>().join(", "));
     code.push_str(&RUST_MAIN.replace("__ROOT__", &std::path::absolute(dir)?.display().to_string()));
     std::fs::write(work.join("src/main.rs"), code)?;

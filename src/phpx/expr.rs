@@ -12,7 +12,7 @@ const NULL: &str = "php_rt::Value::Null";
 pub fn expr(scope: &Scope, node: Node) -> String {
     let file = scope.file;
     match node.kind() {
-        "parenthesized_expression" => node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into()),
+        "parenthesized_expression" => inner(node).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into()),
         "dynamic_variable_name" => format!("__vars.get(&{})", dynamic_name(scope, node)),
         "variable_name" => {
             let name = file.text(node);
@@ -507,7 +507,7 @@ pub fn assign_to(scope: &Scope, left: Node, value: &str) -> String {
             format!("{}::static_prop_set({class}, {name}, {value}).await?;", file.host)
         }
         "list_literal" | "array_creation_expression" => destructure(scope, left, value),
-        "parenthesized_expression" => match left.named_child(0) {
+        "parenthesized_expression" => match inner(left) {
             Some(inner) => assign_to(scope, inner, value),
             None => format!("{};", file.unsupported(left, "assignment target")),
         },
@@ -595,8 +595,17 @@ pub fn place(scope: &Scope, node: Node, pre: &mut Vec<String>, post: &mut Vec<St
             pre.push(format!("let {cell} = {}::static_prop_cell({class}, {name}).await?;", file.host));
             format!("(&mut *{cell}.lock().expect(\"static\"))")
         }
-        _ => file.unsupported(node, "reference target"),
+        _ => {
+            let tmp = scope.tmp("t");
+            pre.push(format!("let mut {tmp} = {};", expr(scope, node)));
+            format!("(&mut {tmp})")
+        }
     }
+}
+
+pub fn inner(node: Node) -> Option<Node> {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor).find(|n| n.kind() != "comment")
 }
 
 fn static_target(scope: &Scope, node: Node) -> (String, String) {
@@ -1290,7 +1299,15 @@ fn constant(scope: &Scope, name: &str) -> String {
         "NULL" => NULL.into(),
         upper => match php_rt::constant(upper) {
             Some(value) => format!("php_rt::Value::Int({value})"),
-            None => format!("{}::constant({bare:?})", scope.file.host),
+            None => {
+                let namespace = scope.file.namespace.borrow().clone();
+                let lookup = if name.starts_with('\\') || name.contains('\\') || namespace.is_empty() {
+                    bare.to_owned()
+                } else {
+                    format!("{namespace}\\{bare}")
+                };
+                format!("{}::constant({lookup:?})", scope.file.host)
+            }
         },
     }
 }
@@ -1304,7 +1321,7 @@ fn static_path(scope: &Scope, node: Node) -> Option<String> {
             let dir = std::path::Path::new(&file.file_id).parent().map(|p| p.display().to_string()).unwrap_or_default();
             Some(dir)
         }
-        "parenthesized_expression" => static_path(scope, node.named_child(0)?),
+        "parenthesized_expression" => static_path(scope, inner(node)?),
         "function_call_expression" => {
             let name = file.text(node.child_by_field_name("function")?).trim_start_matches('\\').to_ascii_lowercase();
             let prefix = match name.as_str() {
@@ -1393,7 +1410,8 @@ fn reference_assignment(scope: &Scope, node: Node) -> String {
         return file.unsupported(node, "reference assignment");
     };
     if left.kind() != "variable_name" {
-        return file.unsupported(node, "reference assignment into a non-variable");
+        let tmp = scope.tmp("r");
+        return format!("{{ let {tmp} = {}; {} {tmp} }}", expr(scope, right), assign_to(scope, left, &format!("{tmp}.clone()")));
     }
     let Some(target) = location_of(scope, right) else {
         return file.unsupported(node, "reference to this expression");

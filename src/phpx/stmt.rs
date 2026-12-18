@@ -101,6 +101,22 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
             }
             out
         }
+        "const_declaration" => {
+            let mut out = String::new();
+            let namespace = file.namespace.borrow().clone();
+            for element in node.named_children(&mut node.walk()).filter(|e| e.kind() == "const_element") {
+                let parts: Vec<Node> = element.named_children(&mut element.walk()).collect();
+                let (Some(name), Some(value)) = (parts.first(), parts.last()) else { continue };
+                let name = file.text(*name);
+                let qualified = if namespace.is_empty() { name.to_owned() } else { format!("{namespace}\\{name}") };
+                let _ = writeln!(
+                    out,
+                    "{indent}php_rt::builtins::runtime::define(&[php_rt::Value::from({qualified:?}), {}])?;",
+                    super::expr::expr(scope, *value)
+                );
+            }
+            out
+        }
         "exit_statement" => {
             let code = node.named_child(0).map(|e| expr(scope, e)).unwrap_or_else(|| "php_rt::Value::Int(0)".into());
             format!("{indent}return Err(php_rt::Error::of(\"LararustExit\", {code}.to_php_string()));\n")
