@@ -59,7 +59,47 @@ pub struct MethodMeta {
     pub return_type: Option<&'static str>,
     pub defaults: Option<Defaults>,
     pub is_abstract: bool,
+    pub flags: u32,
 }
+
+pub mod flags {
+    pub const PUBLIC: u32 = 1;
+    pub const PROTECTED: u32 = 2;
+    pub const PRIVATE: u32 = 4;
+    pub const STATIC: u32 = 16;
+    pub const FINAL: u32 = 32;
+    pub const ABSTRACT: u32 = 64;
+    pub const READONLY: u32 = 128;
+    pub const PROTECTED_SET: u32 = 2048;
+    pub const PRIVATE_SET: u32 = 4096;
+    pub const MODIFIERS: u32 = 0xffff;
+    pub const HAS_DEFAULT: u32 = 1 << 16;
+    pub const PROMOTED: u32 = 1 << 17;
+    pub const FROM_TRAIT: u32 = 1 << 18;
+}
+
+#[derive(Clone, Copy)]
+pub struct PropMeta {
+    pub name: &'static str,
+    pub flags: u32,
+    pub type_name: Option<&'static str>,
+}
+
+impl PropMeta {
+    pub const fn new(name: &'static str, flags: u32, type_name: Option<&'static str>) -> Self {
+        Self { name, flags, type_name }
+    }
+
+    pub fn has(&self, flag: u32) -> bool {
+        self.flags & flag != 0
+    }
+
+    pub fn starts_uninitialized(&self) -> bool {
+        self.type_name.is_some() && !self.has(flags::STATIC) && !self.has(flags::HAS_DEFAULT)
+    }
+}
+
+pub type MemberAttributes = fn(String) -> BoxFuture<'static, Result<Value>>;
 
 pub type Attributes = fn() -> BoxFuture<'static, Result<Value>>;
 
@@ -77,6 +117,10 @@ pub struct ClassDef {
     pub property_names: &'static [&'static str],
     pub property_visibility: &'static [(&'static str, Visibility)],
     pub constant_names: &'static [&'static str],
+    pub constant_flags: &'static [(&'static str, u32)],
+    pub properties: &'static [PropMeta],
+    pub member_attributes: Option<MemberAttributes>,
+    pub enum_backing: Option<&'static str>,
     pub attributes: Option<Attributes>,
     pub init_props: Option<InitProps>,
     pub constants: Lookup,
@@ -111,6 +155,10 @@ impl ClassDef {
             property_names: &[],
             property_visibility: &[],
             constant_names: &[],
+            constant_flags: &[],
+            properties: &[],
+            member_attributes: None,
+            enum_backing: None,
             attributes: None,
             init_props: None,
             constants: no_lookup,
@@ -253,9 +301,34 @@ pub struct Instance {
     def: &'static ClassDef,
     me: Weak<Instance>,
     props: RwLock<Array>,
+    uninit: std::sync::Mutex<Vec<&'static str>>,
 }
 
 impl Instance {
+    fn is_uninit(&self, name: &str) -> bool {
+        let uninit = self.uninit.lock().expect("uninit");
+        !uninit.is_empty() && uninit.contains(&name)
+    }
+
+    fn clear_uninit(&self, name: &str) {
+        let mut uninit = self.uninit.lock().expect("uninit");
+        if !uninit.is_empty() {
+            uninit.retain(|n| *n != name);
+        }
+    }
+
+    fn uninit_error(&self, name: &str) -> Error {
+        let owner = match property_scope(self.def.name, name).1 {
+            "" => self.def.name,
+            owner => owner,
+        };
+        Error::of("Error", format!("Typed property {owner}::${name} must not be accessed before initialization"))
+    }
+
+    pub fn is_initialized(&self, name: &str) -> bool {
+        self.has(name)
+    }
+
     pub fn value(&self) -> Value {
         Value::Object(ObjectRef(self.me.upgrade().expect("instance alive")))
     }
@@ -295,14 +368,50 @@ pub async fn instantiate(name: &str, args: Vec<Value>) -> Result<Value> {
 }
 
 pub async fn bare(def: &'static ClassDef) -> Result<Value> {
-    let instance = Arc::new_cyclic(|me| Instance { def, me: me.clone(), props: RwLock::new(Array::new()) });
+    let instance = Arc::new_cyclic(|me| Instance { def, me: me.clone(), props: RwLock::new(Array::new()), uninit: Default::default() });
     let value = instance.value();
-    for level in ancestry(def.name).into_iter().rev() {
+    let levels = ancestry(def.name);
+    for level in levels.iter().rev() {
         if let Some(init) = level.init_props {
             init(value.clone()).await?;
         }
     }
+    mark_uninitialized(&instance, &levels);
     Ok(value)
+}
+
+fn mark_uninitialized(instance: &Instance, levels: &[&'static ClassDef]) {
+    if !levels.iter().any(|level| level.properties.iter().any(PropMeta::starts_uninitialized)) {
+        return;
+    }
+    let mut seen: Vec<&'static str> = Vec::new();
+    let mut uninit = Vec::new();
+    for level in levels {
+        for prop in level.properties.iter().filter(|p| !p.has(flags::STATIC)) {
+            if seen.contains(&prop.name) {
+                continue;
+            }
+            seen.push(prop.name);
+            if prop.starts_uninitialized() {
+                uninit.push(prop.name);
+            }
+        }
+    }
+    let mut props = instance.props.write().expect("props");
+    for name in &uninit {
+        props.remove(&Value::from(*name));
+    }
+    drop(props);
+    *instance.uninit.lock().expect("uninit") = uninit;
+}
+
+pub async fn default_props(def: &'static ClassDef) -> Result<Array> {
+    let instance = Arc::new_cyclic(|me| Instance { def, me: me.clone(), props: RwLock::new(Array::new()), uninit: Default::default() });
+    if let Some(init) = def.init_props {
+        init(instance.value()).await?;
+    }
+    let props = instance.props.read().expect("props").clone();
+    Ok(props)
 }
 
 pub async fn call_static(class_name: &str, method: &str, args: Vec<Value>) -> Result<Value> {
@@ -371,6 +480,9 @@ impl Object for Instance {
         if let Some(value) = self.raw(name) {
             return value;
         }
+        if self.is_uninit(name) {
+            return Value::Null;
+        }
         match find_method(self.def.name, "__get") {
             Some(magic) => block_on((magic.func)(self.ctx(&magic), vec![Value::from(name)])).unwrap_or_default(),
             None => Value::Null,
@@ -381,6 +493,9 @@ impl Object for Instance {
         Box::pin(async move {
             if let Some(value) = self.raw(name) {
                 return Ok(value);
+            }
+            if self.is_uninit(name) {
+                return Err(self.uninit_error(name));
             }
             match find_method(self.def.name, "__get") {
                 Some(magic) => (magic.func)(self.ctx(&magic), vec![Value::from(name)]).await,
@@ -393,6 +508,9 @@ impl Object for Instance {
         Box::pin(async move {
             if let Some(value) = self.raw(name) {
                 return Ok(value);
+            }
+            if self.is_uninit(name) {
+                return Ok(Value::Null);
             }
             if let Some(isset) = find_method(self.def.name, "__isset")
                 && !(isset.func)(self.ctx(&isset), vec![Value::from(name)]).await?.truthy()
@@ -408,15 +526,21 @@ impl Object for Instance {
 
     fn set(&self, name: &str, value: Value) -> Result<()> {
         if !self.has(name)
+            && !self.is_uninit(name)
             && let Some(magic) = find_method(self.def.name, "__set")
         {
             return block_on((magic.func)(self.ctx(&magic), vec![Value::from(name), value])).map(|_| ());
         }
         self.props.write().expect("props").insert_key(Key::from_str(name), value);
+        self.clear_uninit(name);
         Ok(())
     }
 
     fn unset(&self, name: &str) -> Result<()> {
+        if self.is_uninit(name) {
+            self.clear_uninit(name);
+            return Ok(());
+        }
         if self.props.write().expect("props").remove(&Value::from(name)).is_none()
             && let Some(magic) = find_method(self.def.name, "__unset")
         {
@@ -476,7 +600,8 @@ impl Object for Instance {
 
     fn clone_object(&self) -> Option<Value> {
         let props = self.props.read().expect("props").clone();
-        let copy = Arc::new_cyclic(|me| Instance { def: self.def, me: me.clone(), props: RwLock::new(props) });
+        let uninit = std::sync::Mutex::new(self.uninit.lock().expect("uninit").clone());
+        let copy = Arc::new_cyclic(|me| Instance { def: self.def, me: me.clone(), props: RwLock::new(props), uninit });
         let value = copy.value();
         if let Some(magic) = find_method(self.def.name, "__clone") {
             let ctx = Ctx { this: value.clone(), class: magic.class, static_class: Arc::from(self.def.name) };
@@ -557,6 +682,14 @@ pub fn put(target: &Value, name: &str, value: Value) {
         && let Some(instance) = o.0.as_instance()
     {
         instance.props.write().expect("props").insert_key(Key::from_str(name), value);
+        instance.clear_uninit(name);
+    }
+}
+
+pub fn raw_prop(target: &Value, name: &str) -> Option<Value> {
+    match target {
+        Value::Object(o) => o.0.as_instance().and_then(|instance| instance.raw(name)),
+        _ => None,
     }
 }
 
@@ -652,6 +785,12 @@ pub fn null_defaults(_: usize) -> BoxFuture<'static, Result<Value>> {
 
 pub fn no_attributes() -> BoxFuture<'static, Result<Value>> {
     Box::pin(async { Ok(Value::from(crate::Array::new())) })
+}
+
+pub fn find_property(class_name: &str, property: &str) -> Option<(&'static ClassDef, PropMeta)> {
+    ancestry(class_name)
+        .into_iter()
+        .find_map(|def| def.properties.iter().find(|p| p.name == property).map(|p| (def, *p)))
 }
 
 pub fn find_method_meta(class_name: &str, method: &str) -> Option<(&'static ClassDef, MethodMeta)> {
