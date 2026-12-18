@@ -352,6 +352,18 @@ impl Value {
         }
     }
 
+    pub async fn unset_prop_in(&self, name: &str, scope: &str) -> Result<()> {
+        if let Some((_, visibility)) = self.hidden_from(name, scope) {
+            let class_name = self.class_name().unwrap_or_default();
+            if crate::class::find_method(&class_name, "__unset").is_some() {
+                self.call("__unset", vec![Value::from(name)]).await?;
+                return Ok(());
+            }
+            return Err(self.access_error(name, visibility));
+        }
+        self.unset_prop(name)
+    }
+
     pub fn unset_prop(&self, name: &str) -> Result<()> {
         match self {
             Value::Object(o) => o.0.unset(name),

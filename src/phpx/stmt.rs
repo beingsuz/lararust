@@ -584,9 +584,14 @@ fn unset(scope: &Scope, node: Node, indent: &str) -> String {
                 }
             }
             "member_access_expression" | "nullsafe_member_access_expression" => {
-                let object = target.child_by_field_name("object").map(|o| expr(scope, o)).unwrap_or_else(|| "php_rt::Value::Null".into());
-                let name = target.child_by_field_name("name").map(|n| file.text(n).to_owned()).unwrap_or_default();
-                let _ = writeln!(out, "{indent}{object}.unset_prop({name:?})?;");
+                let object_node = target.child_by_field_name("object");
+                let object = object_node.map(|o| expr(scope, o)).unwrap_or_else(|| "php_rt::Value::Null".into());
+                let name = super::expr::property_name(scope, target);
+                if object_node.is_some_and(|o| file.text(o) == "$this") {
+                    let _ = writeln!(out, "{indent}{object}.unset_prop(&{name})?;");
+                } else {
+                    let _ = writeln!(out, "{indent}{object}.unset_prop_in(&{name}, ctx.class).await?;");
+                }
             }
             _ => {
                 let _ = writeln!(out, "{indent}{};", file.unsupported(target, "unset target"));

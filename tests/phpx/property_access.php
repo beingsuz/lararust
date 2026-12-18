@@ -24,6 +24,11 @@ class MagicBox
         return isset($this->attributes[$name]);
     }
 
+    public function __unset($name)
+    {
+        unset($this->attributes[$name]);
+    }
+
     public function same(MagicBox $other)
     {
         return [$other->table, $other->hidden];
@@ -59,6 +64,9 @@ class PropertyAccess
             $out[] = $e->getMessage();
         }
         $out[] = [property_exists($box, 'table'), property_exists(MagicBox::class, 'hidden'), property_exists($box, 'nope'), property_exists('Cases\\PlainBox', 'secret')];
+        $key = 'open';
+        unset($box->table, $box->$key);
+        $out[] = [$box->table, isset($box->open), $box->stored()];
         return $out;
     }
 }
