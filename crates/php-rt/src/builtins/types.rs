@@ -53,10 +53,21 @@ pub fn is_numeric(args: &[Value]) -> Result<Value> {
 }
 
 pub fn is_callable(args: &[Value]) -> Result<Value> {
+    let has = |class_name: &str, method: &str| crate::class::find_method(class_name, method).is_some();
     let callable = match Args::checked("is_callable", args)?.value(0) {
-        Value::Object(o) => o.class() == "Closure",
-        Value::Str(name) => super::is_known_function(&name),
-        Value::Array(a) => a.len() == 2 && matches!(a.get(&Value::Int(0)), Some(Value::Object(_))),
+        Value::Object(o) => o.class() == "Closure" || has(o.class(), "__invoke"),
+        Value::Str(name) => match name.split_once("::") {
+            Some((class_name, method)) => has(class_name, method) || has(class_name, "__callStatic"),
+            None => super::function_exists(&[Value::Str(name.clone())]).is_ok_and(|v| v.truthy()),
+        },
+        Value::Array(a) if a.len() == 2 => {
+            let method = a.get(&Value::Int(1)).map(Value::to_php_string).unwrap_or_default();
+            match a.get(&Value::Int(0)) {
+                Some(Value::Object(o)) => o.class() == "Closure" && method.eq_ignore_ascii_case("__invoke") || has(o.class(), &method) || has(o.class(), "__call"),
+                Some(Value::Str(class_name)) => crate::class::class(class_name).is_some() && (has(class_name, &method) || has(class_name, "__callStatic")),
+                _ => false,
+            }
+        }
         _ => false,
     };
     Ok(Value::Bool(callable))
