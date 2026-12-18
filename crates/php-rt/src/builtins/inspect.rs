@@ -22,13 +22,13 @@ fn address(value: &Value) -> usize {
     }
 }
 
-fn print_hash(entries: Vec<(Key, Value)>, indent: usize, out: &mut String, seen: &mut Vec<usize>) {
+fn print_hash(entries: Vec<(String, Value)>, indent: usize, out: &mut String, seen: &mut Vec<usize>) {
     spaces(out, indent);
     out.push_str("(\n");
     for (key, value) in entries {
         spaces(out, indent + 4);
         out.push('[');
-        out.push_str(&key.to_string());
+        out.push_str(&key);
         out.push_str("] => ");
         print_value(&value, indent + 8, out, seen);
         out.push('\n');
@@ -41,7 +41,7 @@ fn print_value(value: &Value, indent: usize, out: &mut String, seen: &mut Vec<us
     match value {
         Value::Array(items) => {
             out.push_str("Array\n");
-            print_hash(items.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), indent, out, seen);
+            print_hash(items.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(), indent, out, seen);
         }
         Value::Object(o) => {
             out.push_str(o.class());
@@ -52,7 +52,20 @@ fn print_value(value: &Value, indent: usize, out: &mut String, seen: &mut Vec<us
                 return;
             }
             seen.push(id);
-            print_hash(object_entries(value), indent, out, seen);
+            let class_name = o.class().to_owned();
+            let labeled = object_entries(value)
+                .into_iter()
+                .map(|(key, value)| {
+                    let name = key.to_string();
+                    let label = match crate::class::property_scope(&class_name, &name) {
+                        (crate::class::Visibility::Protected, _) => format!("{name}:protected"),
+                        (crate::class::Visibility::Private, owner) => format!("{name}:{owner}:private"),
+                        _ => name,
+                    };
+                    (label, value)
+                })
+                .collect();
+            print_hash(labeled, indent, out, seen);
             seen.pop();
         }
         other => out.push_str(&other.to_php_string()),

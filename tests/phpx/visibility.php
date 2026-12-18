@@ -25,6 +25,6 @@ class Visibility
         $child = new VisChild();
         $data = serialize($child);
         $back = unserialize($data);
-        return [str_replace("\0", '~', $data), $back == $child, str_replace("\0", '~', serialize(new VisBase()))];
+        return [str_replace("\0", '~', $data), $back == $child, str_replace("\0", '~', serialize(new VisBase())), print_r($child, true)];
     }
 }
