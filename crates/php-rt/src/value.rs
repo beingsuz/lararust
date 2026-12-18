@@ -254,6 +254,18 @@ impl Value {
         }
     }
 
+    pub async fn clone_value(&self) -> Result<Value> {
+        match self {
+            Value::Object(o) => match o.0.clone_object() {
+                Some(copy) => Ok(copy),
+                None => o.call("copy", vec![]).await.map_err(|_| {
+                    Error::of("Error", format!("Trying to clone an uncloneable object of class {}", o.class()))
+                }),
+            },
+            _ => Err(Error::of("Error", "__clone method called on non-object")),
+        }
+    }
+
     pub async fn fetch(&self, name: &str) -> Result<Value> {
         match self {
             Value::Object(o) => o.fetch(name).await,

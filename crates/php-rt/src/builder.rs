@@ -28,3 +28,14 @@ impl ArrayBuilder {
         Value::from(self.0)
     }
 }
+
+pub fn spread_args(value: &Value) -> Result<Vec<Value>> {
+    match value {
+        Value::Array(items) => Ok(items.values().cloned().collect()),
+        Value::Object(o) => match o.to_array() {
+            Some(Value::Array(items)) => Ok(items.values().cloned().collect()),
+            _ => Err(Error::of("Error", "Only arrays and Traversables can be unpacked")),
+        },
+        _ => Err(Error::of("Error", "Only arrays and Traversables can be unpacked")),
+    }
+}

@@ -45,6 +45,10 @@ pub trait Object: Send + Sync {
     fn instance_of(&self, class: &str) -> bool {
         same_class(self.class(), class)
     }
+
+    fn clone_object(&self) -> Option<Value> {
+        None
+    }
 }
 
 pub fn same_class(a: &str, b: &str) -> bool {

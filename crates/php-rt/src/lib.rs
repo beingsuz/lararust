@@ -13,12 +13,12 @@ mod value;
 pub mod builtins;
 
 pub use array::{Array, Key};
-pub use builder::ArrayBuilder;
+pub use builder::{ArrayBuilder, spread_args};
 pub use coerce::coerce_return;
 pub use consts::constant;
 pub use exception::ExceptionObject;
-pub use callable::{Closure, arg, invoke};
-pub use error::{Error, Result};
+pub use callable::{Closure, arg, invoke, invoke_ref};
+pub use error::{Error, Result, unsupported};
 pub use object::{BoxFuture, Object, ObjectRef};
 pub use value::Value;
 

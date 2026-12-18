@@ -90,10 +90,14 @@ pub async fn array_reduce(args: &[Value]) -> Result<Value> {
 pub async fn array_walk(target: &mut Value, args: &[Value]) -> Result<Value> {
     let callable = Args::checked("array_walk", args)?.value(0);
     let array = array_of("array_walk", target)?;
-    for (key, value) in entries_of(array) {
+    let entries = entries_of(array);
+    for (key, value) in entries {
         let mut call_args = vec![value, key.to_value()];
         call_args.extend(args.get(1).cloned());
-        invoke(&callable, call_args).await?;
+        let (_, updated) = crate::invoke_ref(&callable, call_args).await?;
+        if let Some(item) = updated.into_iter().next() {
+            array_of("array_walk", target)?.insert_key(key.clone(), item);
+        }
     }
     Ok(Value::Bool(true))
 }
