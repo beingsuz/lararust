@@ -24,7 +24,7 @@ foreach (json_decode($uris, true) as $uri) {
 echo "\n__LARARUST__" . json_encode(get_included_files());
 "#;
 
-const CHUNK_BYTES: usize = 2_000_000;
+const CHUNK_BYTES: usize = 800_000;
 
 fn generated_size(file: &phpx::FileOut) -> usize {
     file.classes.iter().map(|c| c.rust.len()).sum::<usize>() + file.main.as_ref().map_or(0, String::len)
