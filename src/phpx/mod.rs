@@ -447,8 +447,17 @@ pub(crate) fn rust_ident(name: &str) -> String {
     if out.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         out.insert(0, '_');
     }
+    if RESERVED.contains(&out.as_str()) {
+        out.push('_');
+    }
     out
 }
+
+const RESERVED: &[&str] = &[
+    "Option", "Some", "None", "Result", "Ok", "Err", "Box", "Vec", "String", "Send", "Sync", "Sized", "Copy", "Clone",
+    "Default", "Drop", "Fn", "FnMut", "FnOnce", "Iterator", "IntoIterator", "Extend", "ToString", "ToOwned", "Into",
+    "From", "AsRef", "AsMut", "Eq", "PartialEq", "Ord", "PartialOrd", "Unpin", "Self", "self", "super", "crate",
+];
 
 pub(crate) fn var(name: &str) -> String {
     format!("v_{}", rust_ident(name.trim_start_matches('$')))
