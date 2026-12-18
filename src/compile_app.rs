@@ -428,7 +428,8 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     let mut ref_methods = BTreeSet::new();
     for file in &files {
         let source = String::from_utf8_lossy(&std::fs::read(file).unwrap_or_default()).into_owned();
-        phpx::collect_traits(&source, &mut traits);
+        let relative = file.strip_prefix(&php_app).map(|p| p.display().to_string()).unwrap_or_default();
+        phpx::collect_traits_from(&source, &relative, &mut traits);
         phpx::collect_ref_methods(&source, &mut ref_methods);
     }
     let ref_methods = std::sync::Arc::new(ref_methods);

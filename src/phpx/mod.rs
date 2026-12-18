@@ -14,6 +14,7 @@ pub use class::ClassOut;
 pub struct TraitSource {
     pub body: String,
     pub uses: BTreeMap<String, String>,
+    pub file: String,
 }
 
 pub type Traits = BTreeMap<String, TraitSource>;
@@ -225,6 +226,10 @@ fn collect_requires(file: &File, node: Node, out: &mut BTreeSet<String>) {
 }
 
 pub fn collect_traits(source: &str, into: &mut Traits) {
+    collect_traits_from(source, "", into);
+}
+
+pub fn collect_traits_from(source: &str, file_id: &str, into: &mut Traits) {
     let tree = parse(source);
     let file = scan(source);
     let mut found = Vec::new();
@@ -281,7 +286,7 @@ pub fn collect_traits(source: &str, into: &mut Traits) {
         let fqcn = if namespace.is_empty() { file.text(name).to_owned() } else { format!("{namespace}\\{}", file.text(name)) };
         let mut uses = file.uses.borrow().clone();
         uses.insert(file.text(name).to_ascii_lowercase(), fqcn.clone());
-        into.insert(fqcn.to_ascii_lowercase(), TraitSource { body: inner.to_owned(), uses });
+        into.insert(fqcn.to_ascii_lowercase(), TraitSource { body: inner.to_owned(), uses, file: file_id.to_owned() });
     }
 }
 
@@ -356,6 +361,9 @@ fn filtered_trait_body(source: &TraitSource, fqcn: &str, taken: &mut BTreeSet<St
                 continue;
             }
             taken.insert(name);
+        }
+        if member.kind() == "method_declaration" {
+            out.push_str(&format!("/*lararust-trait:{fqcn}|{}*/\n", source.file));
         }
         out.push_str(text);
         out.push('\n');

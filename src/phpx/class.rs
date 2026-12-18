@@ -150,6 +150,31 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
     if !constant_bits.is_empty() {
         let _ = writeln!(extra, "    constant_flags: &[{}],", constant_bits.join(", "));
     }
+    let mut origins = Vec::new();
+    if let Some(body) = node.child_by_field_name("body") {
+        let mut pending: Option<(String, String)> = None;
+        for child in body.named_children(&mut body.walk()) {
+            match child.kind() {
+                "comment" => {
+                    pending = file
+                        .text(child)
+                        .strip_prefix("/*lararust-trait:")
+                        .and_then(|rest| rest.strip_suffix("*/"))
+                        .and_then(|rest| rest.split_once('|'))
+                        .map(|(owner, path)| (owner.to_owned(), path.to_owned()));
+                }
+                "method_declaration" => {
+                    if let (Some((owner, path)), Some(method)) = (pending.take(), child.child_by_field_name("name")) {
+                        origins.push(format!("({:?}, {owner:?}, {path:?})", file.text(method).to_ascii_lowercase()));
+                    }
+                }
+                _ => pending = None,
+            }
+        }
+    }
+    if !origins.is_empty() {
+        let _ = writeln!(extra, "    method_origins: &[{}],", origins.join(", "));
+    }
     let member_attrs = member_attribute_arms(&scope, &members);
     if !member_attrs.is_empty() {
         let _ = writeln!(extra, "    member_attributes: Some({ident}::member_attributes_fn),");

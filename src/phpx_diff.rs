@@ -107,7 +107,8 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
     let mut ref_methods = std::collections::BTreeSet::new();
     for file in &files {
         let source = std::fs::read_to_string(file)?;
-        phpx::collect_traits(&source, &mut traits);
+        let id = file.strip_prefix(dir).unwrap_or(file).display().to_string();
+        phpx::collect_traits_from(&source, &id, &mut traits);
         phpx::collect_ref_methods(&source, &mut ref_methods);
     }
     let ref_methods = std::sync::Arc::new(ref_methods);
