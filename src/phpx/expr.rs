@@ -896,6 +896,12 @@ fn function_call(scope: &Scope, node: Node) -> String {
         "empty" => return format!("php_rt::Value::Bool(!{}.truthy())", values.first().cloned().unwrap_or_else(|| NULL.into())),
         "func_get_args" => return "php_rt::Value::from(args.clone())".into(),
         "func_num_args" => return "php_rt::Value::Int(args.len() as i64)".into(),
+        "get_object_vars" if values.len() == 1 => {
+            return format!(
+                "match php_rt::class::visible_props(&{}, ctx.class) {{ Some(v) => v, None => php_rt::builtins::get_object_vars(&[{}])? }}",
+                values[0], values[0]
+            );
+        }
         "func_get_arg" if values.len() == 1 => {
             return format!("args.get({}.to_int() as usize).cloned().unwrap_or_default()", values[0]);
         }

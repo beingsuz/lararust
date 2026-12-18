@@ -468,6 +468,25 @@ pub fn mangled_property(class_name: &str, property: &str) -> String {
     }
 }
 
+pub fn visible_props(target: &Value, scope: &str) -> Option<Value> {
+    let Value::Object(o) = target else { return None };
+    let all = declared_props(target).or_else(|| o.to_array())?;
+    let Value::Array(entries) = all else { return Some(all) };
+    let class_name = o.class().to_owned();
+    let mut out = crate::Array::new();
+    for (key, value) in entries.iter() {
+        let visible = match property_scope(&class_name, &key.to_string()) {
+            (Visibility::Public, _) => true,
+            (Visibility::Protected, owner) => !scope.is_empty() && (is_a(scope, owner) || is_a(owner, scope)),
+            (Visibility::Private, owner) => owner.eq_ignore_ascii_case(scope),
+        };
+        if visible {
+            out.insert_key(key.clone(), value.clone());
+        }
+    }
+    Some(Value::from(out))
+}
+
 pub fn declared_props(target: &Value) -> Option<Value> {
     let Value::Object(o) = target else { return None };
     let instance = o.0.as_instance()?;
