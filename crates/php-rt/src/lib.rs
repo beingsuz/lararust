@@ -17,6 +17,7 @@ mod error;
 pub mod object;
 mod ops;
 mod value;
+mod vars;
 
 pub mod builtins;
 
@@ -33,6 +34,7 @@ pub use callable::{Closure, Resolver, arg, invoke, invoke_ref, set_function_exis
 pub use error::{Error, Result, unsupported};
 pub use object::{BoxFuture, Object, ObjectRef};
 pub use value::{Value, set_index, unset_index};
+pub use vars::VarTable;
 
 #[macro_export]
 macro_rules! arr {
