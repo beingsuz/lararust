@@ -1,4 +1,5 @@
 mod args;
+pub mod mt;
 mod finfo;
 mod diag;
 pub mod crypto;
@@ -428,6 +429,10 @@ builtins! {
         "str_getcsv" => crate::fs::funcs::str_getcsv,
         "fputcsv" => crate::fs::funcs::fputcsv,
         "is_writeable" => crate::fs::funcs::is_writable,
+        "mt_srand" => mt::mt_srand,
+        "srand" => mt::mt_srand,
+        "mt_getrandmax" => mt::mt_getrandmax,
+        "getrandmax" => mt::mt_getrandmax,
         "finfo_open" => finfo::finfo_open,
         "finfo_file" => finfo::finfo_file,
         "finfo_close" => finfo::finfo_close,
@@ -640,3 +645,4 @@ pub use types::is_string;
 pub use crate::fs::funcs::{fopen, fclose, fread, fwrite, fputs, fgets, fgetc, feof, fflush, ftell, fseek, rewind, ftruncate, flock, fstat, stream_get_contents, stream_get_meta_data, stream_copy_to_stream, fpassthru, file_get_contents, file_put_contents, readfile, file, file_exists, is_file, is_dir, is_link, is_readable, is_writable, is_executable, filesize, filemtime, fileatime, filectime, fileperms, fileowner, filegroup, fileinode, stat, lstat, filetype, touch, unlink, mkdir, rmdir, rename, copy, realpath, sys_get_temp_dir, tempnam, tmpfile, scandir, glob, opendir, readdir, rewinddir, closedir, chmod, chown, chgrp, clearstatcache, disk_free_space, diskfreespace, disk_total_space, dirname, basename, pathinfo, fnmatch, umask, getcwd, chdir, readlink, symlink, link, is_resource, get_resource_type, get_resource_id, stream_context_create, stream_get_wrappers, fprintf, vfprintf, fgetcsv, str_getcsv, fputcsv, is_writable as is_writeable};
 pub use crypto::{openssl_encrypt, openssl_decrypt, openssl_cipher_iv_length, random_bytes, md5_file, hash_file};
 pub use finfo::{finfo_open, finfo_file, finfo_close};
+pub use mt::{mt_srand, mt_srand as srand, mt_getrandmax, mt_getrandmax as getrandmax};

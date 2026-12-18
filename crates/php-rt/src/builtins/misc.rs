@@ -16,6 +16,10 @@ fn now() -> std::time::Duration {
 }
 
 fn random_in(min: i64, max: i64) -> i64 {
+    super::mt::range(min, max).unwrap_or_else(|| unseeded_in(min, max))
+}
+
+fn unseeded_in(min: i64, max: i64) -> i64 {
     let span = (max as i128 - min as i128 + 1) as u128;
     if let Some(next) = super::random::deterministic_next() {
         return (min as i128 + (next as u128 % span) as i128) as i64;
@@ -29,13 +33,13 @@ pub fn random_int(args: &[Value]) -> Result<Value> {
     if min > max {
         return Err(Error::of("ValueError", "random_int(): Argument #1 ($min) must be less than or equal to argument #2 ($max)"));
     }
-    Ok(Value::Int(random_in(min, max)))
+    Ok(Value::Int(unseeded_in(min, max)))
 }
 
 fn bounded_random(name: &'static str, args: &[Value]) -> Result<Value> {
     let a = Args::checked(name, args)?;
     match args.len() {
-        0 => Ok(Value::Int(random_in(0, 2_147_483_647))),
+        0 => Ok(Value::Int(super::mt::next_31().unwrap_or_else(|| unseeded_in(0, 2_147_483_647)))),
         2 => {
             let (min, max) = (a.int(0, "min")?, a.int(1, "max")?);
             if max < min {
