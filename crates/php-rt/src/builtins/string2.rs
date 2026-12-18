@@ -137,10 +137,7 @@ pub fn levenshtein(args: &[Value]) -> Result<Value> {
 }
 
 fn known_encoding(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "utf-8" | "utf8" | "ascii" | "us-ascii" | "iso-8859-1" | "latin1" | "windows-1252" | "cp1252" | "8bit" | "binary" | "pass" | "auto"
-    )
+    super::mbstring::lookup(name).is_some()
 }
 
 fn check_encoding(func: &str, position: usize, value: Option<&Value>) -> Result<()> {
@@ -195,27 +192,7 @@ pub fn mb_strcut(args: &[Value]) -> Result<Value> {
 }
 
 fn char_width(c: char) -> i64 {
-    match c as u32 {
-        0x1100..=0x115F
-        | 0x2329..=0x232A
-        | 0x2E80..=0x303E
-        | 0x3041..=0x33FF
-        | 0x3400..=0x4DBF
-        | 0x4E00..=0x9FFF
-        | 0xA000..=0xA4CF
-        | 0xA960..=0xA97F
-        | 0xAC00..=0xD7A3
-        | 0xF900..=0xFAFF
-        | 0xFE10..=0xFE19
-        | 0xFE30..=0xFE6F
-        | 0xFF00..=0xFF60
-        | 0xFFE0..=0xFFE6
-        | 0x1F300..=0x1F64F
-        | 0x1F900..=0x1F9FF
-        | 0x20000..=0x2FFFD
-        | 0x30000..=0x3FFFD => 2,
-        _ => 1,
-    }
+    super::mbstring::character_width(c as u32) as i64
 }
 
 fn str_width(s: &str) -> i64 {
