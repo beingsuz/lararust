@@ -1,5 +1,5 @@
 use crate::class::{ClassDef, MethodInfo, Visibility, insert_class, put};
-use crate::{Error, Result, Value, arg};
+use crate::{Error, Value, arg};
 
 fn fiber(name: &str) -> Option<MethodInfo> {
     let func: crate::class::MethodFn = match name {
