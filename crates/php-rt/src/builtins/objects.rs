@@ -31,7 +31,9 @@ pub fn get_parent_class(args: &[Value]) -> Result<Value> {
 pub fn method_exists(args: &[Value]) -> Result<Value> {
     let Some(class) = class_name_of(&arg(args, 0)) else { return Ok(Value::Bool(false)) };
     let method = arg(args, 1).to_php_string();
-    Ok(Value::Bool(crate::class::find_method(&class, &method).is_some()))
+    Ok(Value::Bool(
+        crate::class::find_method(&class, &method).is_some() || crate::class::find_method_meta(&class, &method).is_some(),
+    ))
 }
 
 pub fn property_exists(args: &[Value]) -> Result<Value> {
