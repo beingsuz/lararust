@@ -46,6 +46,8 @@ mod hashing;
 mod password;
 mod pointer;
 mod dump;
+mod textfn;
+mod mathfn;
 
 pub use json::StdClass;
 pub use binary::{pack, unpack};
@@ -607,6 +609,36 @@ builtins! {
         "var_dump" => dump::var_dump,
         "printf" => dump::printf,
         "vprintf" => dump::vprintf,
+        "stripslashes" => textfn::stripslashes,
+        "stripcslashes" => textfn::stripcslashes,
+        "chunk_split" => textfn::chunk_split,
+        "quoted_printable_encode" => textfn::quoted_printable_encode,
+        "quoted_printable_decode" => textfn::quoted_printable_decode,
+        "utf8_encode" => textfn::utf8_encode,
+        "utf8_decode" => textfn::utf8_decode,
+        "base_convert" => mathfn::base_convert,
+        "bindec" => mathfn::bindec,
+        "decbin" => mathfn::decbin,
+        "decoct" => mathfn::decoct,
+        "octdec" => mathfn::octdec,
+        "log" => mathfn::log,
+        "log10" => mathfn::log10,
+        "log1p" => mathfn::log1p,
+        "exp" => mathfn::exp,
+        "expm1" => mathfn::expm1,
+        "asin" => mathfn::asin,
+        "acos" => mathfn::acos,
+        "atan" => mathfn::atan,
+        "tan" => mathfn::tan,
+        "sinh" => mathfn::sinh,
+        "cosh" => mathfn::cosh,
+        "tanh" => mathfn::tanh,
+        "asinh" => mathfn::asinh,
+        "acosh" => mathfn::acosh,
+        "atanh" => mathfn::atanh,
+        "hypot" => mathfn::hypot,
+        "fdiv" => mathfn::fdiv,
+        "pi" => mathfn::pi,
     }
     asynchronous {
         "trigger_error" => process::trigger_error,
@@ -665,6 +697,7 @@ builtins! {
         "exec" => process::exec [1, 2],
         "proc_open" => process::proc_open [2],
         "openssl_encrypt" => crypto::openssl_encrypt [5],
+        "similar_text" => textfn::similar_text [2],
     }
 }
 
@@ -692,6 +725,9 @@ pub use runtime::{ini_get, ini_set, getenv, putenv, set_error_handler, set_excep
 pub use objects::{get_class, get_parent_class, method_exists, property_exists, class_exists, interface_exists, enum_exists, is_a, is_subclass_of, get_object_vars, spl_object_id, spl_object_hash, class_implements};
 pub use pointer::{current, current as pos, key, next, prev, natsort, natcasesort};
 pub use dump::{var_dump, printf, vprintf};
+pub use textfn::similar_text;
+pub use textfn::{stripslashes, stripcslashes, chunk_split, quoted_printable_encode, quoted_printable_decode, utf8_encode, utf8_decode};
+pub use mathfn::{base_convert, bindec, decbin, decoct, octdec, log, log10, log1p, exp, expm1, asin, acos, atan, tan, sinh, cosh, tanh, asinh, acosh, atanh, hypot, fdiv, pi};
 pub use array::array_key_last;
 pub use array::array_keys;
 pub use array::array_merge;
