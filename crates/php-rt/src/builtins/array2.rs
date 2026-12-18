@@ -150,6 +150,10 @@ pub async fn array_diff_ukey(args: &[Value]) -> Result<Value> {
     user_set("array_diff_ukey", args, Compare::Keys, false).await
 }
 
+pub async fn array_intersect_ukey(args: &[Value]) -> Result<Value> {
+    user_set("array_intersect_ukey", args, Compare::Keys, true).await
+}
+
 pub async fn array_diff_uassoc(args: &[Value]) -> Result<Value> {
     user_set("array_diff_uassoc", args, Compare::Assoc, false).await
 }

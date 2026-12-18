@@ -46,6 +46,7 @@ mod hashing;
 mod password;
 mod pointer;
 mod dump;
+mod callfn;
 mod streamfn;
 mod imagesize;
 mod sysfn;
@@ -612,6 +613,7 @@ builtins! {
         "var_dump" => dump::var_dump,
         "printf" => dump::printf,
         "vprintf" => dump::vprintf,
+        "preg_filter" => callfn::preg_filter,
         "stream_get_line" => streamfn::stream_get_line,
         "stream_set_blocking" => streamfn::stream_set_blocking,
         "stream_set_timeout" => streamfn::stream_set_timeout,
@@ -692,6 +694,8 @@ builtins! {
         "array_intersect_uassoc" => array2::array_intersect_uassoc,
         "serialize" => serial::serialize,
         "unserialize" => serial::unserialize,
+        "preg_replace_callback_array" => callfn::preg_replace_callback_array,
+        "array_intersect_ukey" => array2::array_intersect_ukey,
     }
     ref_first {
         "sort" => array_ref::sort,
@@ -762,6 +766,9 @@ pub use runtime::{ini_get, ini_set, getenv, putenv, set_error_handler, set_excep
 pub use objects::{get_class, get_parent_class, method_exists, property_exists, class_exists, interface_exists, enum_exists, is_a, is_subclass_of, get_object_vars, spl_object_id, spl_object_hash, class_implements};
 pub use pointer::{current, current as pos, key, next, prev, natsort, natcasesort};
 pub use dump::{var_dump, printf, vprintf};
+pub use callfn::preg_replace_callback_array;
+pub use array2::array_intersect_ukey;
+pub use callfn::{preg_filter};
 pub use streamfn::{stream_get_line, stream_set_blocking, stream_set_timeout, stream_set_write_buffer, stream_set_read_buffer, stream_set_chunk_size};
 pub use imagesize::{getimagesize, getimagesizefromstring};
 pub use sysfn::get_included_files as get_required_files;

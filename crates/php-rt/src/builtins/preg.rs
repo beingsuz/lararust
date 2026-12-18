@@ -103,7 +103,7 @@ fn char_width_at(text: &str, at: usize) -> usize {
     text[at..].chars().next().map_or(1, char::len_utf8)
 }
 
-fn find_all<'t>(compiled: &Compiled, text: &'t str, start: usize, limit: Option<usize>) -> Vec<Captures<'t, str>> {
+pub(super) fn find_all<'t>(compiled: &Compiled, text: &'t str, start: usize, limit: Option<usize>) -> Vec<Captures<'t, str>> {
     let mut found = Vec::new();
     let mut position = start;
     while position <= text.len() && limit.is_none_or(|l| found.len() < l) {
@@ -261,7 +261,7 @@ fn splice_matches(
     Ok(out)
 }
 
-fn replace_text(compiled: &Compiled, subject: &str, template: &str, limit: Option<usize>) -> Result<String> {
+pub(super) fn replace_text(compiled: &Compiled, subject: &str, template: &str, limit: Option<usize>) -> Result<String> {
     let found = find_all(compiled, subject, 0, limit);
     splice_matches(subject, &found, |caps| {
         let mut piece = String::new();
@@ -270,7 +270,7 @@ fn replace_text(compiled: &Compiled, subject: &str, template: &str, limit: Optio
     })
 }
 
-fn limit_of(a: &Args, i: usize) -> Result<Option<usize>> {
+pub(super) fn limit_of(a: &Args, i: usize) -> Result<Option<usize>> {
     Ok(usize::try_from(a.int_or(i, "limit", -1)?).ok())
 }
 
@@ -278,7 +278,7 @@ fn strings_of(value: &Value) -> Vec<String> {
     value.to_array().values().map(Value::to_php_string).collect()
 }
 
-fn pattern_templates(func: &str, a: &Args) -> Result<Vec<(String, Option<String>)>> {
+pub(super) fn pattern_templates(func: &str, a: &Args) -> Result<Vec<(String, Option<String>)>> {
     let patterns = a.value(0);
     let replacement = a.value(1);
     match (&patterns, &replacement) {
