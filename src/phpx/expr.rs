@@ -1130,6 +1130,9 @@ fn closure(scope: &Scope, node: Node) -> String {
     let mut captures = BTreeSet::new();
     if node.kind() == "arrow_function" {
         if let Some(body) = body {
+            if body.kind() == "variable_name" {
+                captures.insert(file.text(body).trim_start_matches('$').to_owned());
+            }
             free_variables(file, body, &mut captures);
         }
         captures.retain(|c| !param_names.contains(c) && scope.locals.contains(c));

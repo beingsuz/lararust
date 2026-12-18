@@ -43,6 +43,7 @@ class TranslatorGaps
             $this->testNamespacedConstant(),
             $this->testForeachRefOverExpression(),
             $this->testRefIntoArrayElement(),
+            $this->testArrowReturningCapturedVariable(),
         ];
     }
 
@@ -92,5 +93,13 @@ class TranslatorGaps
         $data = [];
         $data['x'] = &$value;
         return $data;
+    }
+
+    public function testArrowReturningCapturedVariable()
+    {
+        $handler = 'h';
+        $first = fn () => $handler;
+        $second = fn () => $handler . '2';
+        return [$first(), $second(), $handler];
     }
 }
