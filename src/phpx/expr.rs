@@ -328,9 +328,22 @@ fn heredoc(scope: &Scope, node: Node) -> String {
 const LITERAL_THRESHOLD: usize = 128;
 
 fn literal_json(scope: &Scope, node: Node, count: &mut usize) -> Option<serde_json::Value> {
+    let mut variables = BTreeSet::new();
+    literal_json_with(scope, node, count, &mut variables).filter(|_| variables.is_empty())
+}
+
+fn literal_json_with(scope: &Scope, node: Node, count: &mut usize, variables: &mut BTreeSet<String>) -> Option<serde_json::Value> {
     use serde_json::{Value as Json, json};
     let file = scope.file;
     Some(match node.kind() {
+        "variable_name" if file.text(node) != "$this" && !scope.dynamic => {
+            let name = file.text(node).trim_start_matches('$').to_owned();
+            if php_rt::sapi::SUPERGLOBALS.contains(&name.as_str()) {
+                return None;
+            }
+            variables.insert(name.clone());
+            json!({"v": name})
+        }
         "integer" => {
             let text = integer(file.text(node));
             match text.strip_prefix("php_rt::Value::Int(").and_then(|t| t.strip_suffix(')')) {
@@ -349,14 +362,14 @@ fn literal_json(scope: &Scope, node: Node, count: &mut usize) -> Option<serde_js
             let dir = std::path::Path::new(&file.file_id).parent().map(|p| p.display().to_string()).unwrap_or_default();
             json!({"d": dir})
         }
-        "unary_op_expression" if file.text(node).starts_with('-') => match literal_json(scope, inner(node)?, count)? {
+        "unary_op_expression" if file.text(node).starts_with('-') => match literal_json_with(scope, inner(node)?, count, variables)? {
             Json::Number(n) => Json::from(-n.as_i64()?),
             Json::Object(map) if map.contains_key("f") => json!({"f": -map.get("f")?.as_f64()?}),
             _ => return None,
         },
         "binary_expression" if node.child_by_field_name("operator").is_some_and(|o| file.text(o) == ".") => {
-            let left = literal_json(scope, node.child_by_field_name("left")?, count)?;
-            let right = literal_json(scope, node.child_by_field_name("right")?, count)?;
+            let left = literal_json_with(scope, node.child_by_field_name("left")?, count, variables)?;
+            let right = literal_json_with(scope, node.child_by_field_name("right")?, count, variables)?;
             let mut parts = match left {
                 Json::Object(map) if map.contains_key("c") => map.get("c")?.as_array()?.clone(),
                 other => vec![other],
@@ -373,13 +386,13 @@ fn literal_json(scope: &Scope, node: Node, count: &mut usize) -> Option<serde_js
                 let parts: Vec<Node> = element.named_children(&mut element.walk()).collect();
                 *count += 1;
                 match parts.as_slice() {
-                    [value] if value.kind() != "variadic_unpacking" => pairs.push(json!([null, literal_json(scope, *value, count)?])),
+                    [value] if value.kind() != "variadic_unpacking" => pairs.push(json!([null, literal_json_with(scope, *value, count, variables)?])),
                     [key, value] if value.kind() != "by_ref" => {
-                        let key = literal_json(scope, *key, count)?;
+                        let key = literal_json_with(scope, *key, count, variables)?;
                         if !matches!(key, Json::String(_) | Json::Number(_)) {
                             return None;
                         }
-                        pairs.push(json!([key, literal_json(scope, *value, count)?]));
+                        pairs.push(json!([key, literal_json_with(scope, *value, count, variables)?]));
                     }
                     _ => return None,
                 }
@@ -391,6 +404,17 @@ fn literal_json(scope: &Scope, node: Node, count: &mut usize) -> Option<serde_js
 }
 
 fn array(scope: &Scope, node: Node) -> String {
+    let mut count = 0;
+    let mut variables = BTreeSet::new();
+    if let Some(json) = literal_json_with(scope, node, &mut count, &mut variables)
+        && count >= LITERAL_THRESHOLD
+        && !variables.is_empty()
+    {
+        let text = json.to_string();
+        let hashes = "#".repeat((1..).find(|n| !text.contains(&format!("\"{}", "#".repeat(*n)))).unwrap_or(1));
+        let bindings: Vec<String> = variables.iter().map(|name| format!("({name:?}, {})", scope.read(name))).collect();
+        return format!("php_rt::literal_with(r{hashes}\"{text}\"{hashes}, &[{}])", bindings.join(", "));
+    }
     let mut count = 0;
     if let Some(json) = literal_json(scope, node, &mut count)
         && count >= LITERAL_THRESHOLD
