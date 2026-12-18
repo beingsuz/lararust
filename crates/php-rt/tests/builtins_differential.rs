@@ -40,6 +40,8 @@ mod pointer;
 mod dump;
 #[path = "builtins_differential/extra_system.rs"]
 mod extra_system;
+#[path = "builtins_differential/extra_request.rs"]
+mod extra_request;
 
 #[test]
 fn extra_functions_are_registered_and_exported() {
@@ -113,6 +115,11 @@ fn pointer_builtins_match_php() {
 #[test]
 fn dump_builtins_match_php() {
     harness::compare("dump", dump::cases());
+}
+
+#[test]
+fn extra_request_builtins_match_php() {
+    harness::compare("extra_request", extra_request::cases());
 }
 
 #[test]
