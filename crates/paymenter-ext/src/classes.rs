@@ -132,10 +132,29 @@ pub fn register_file(path: &str, run: Constructor) {
 
 pub fn file(path: &str) -> Option<Constructor> {
     let files = FILES.read().expect("files");
+    let root = php_rt::sapi::root();
     let wanted = path.replace('\\', "/");
+    let wanted = normalize(wanted.strip_prefix(&format!("{root}/")).unwrap_or(&wanted));
+    if let Some(run) = files.get(&wanted) {
+        return Some(*run);
+    }
     files
         .iter()
         .filter(|(relative, _)| wanted == **relative || wanted.ends_with(&format!("/{relative}")))
         .max_by_key(|(relative, _)| relative.len())
         .map(|(_, run)| *run)
+}
+
+fn normalize(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
 }

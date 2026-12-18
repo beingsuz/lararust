@@ -20,6 +20,7 @@ pub const SUPERGLOBALS: &[&str] = &["_SERVER", "_GET", "_POST", "_COOKIE", "_FIL
 
 pub fn reset() {
     REQUEST.with(|r| *r.borrow_mut() = Request { status: 200, ..Request::default() });
+    reset_required();
 }
 
 pub fn global(name: &str) -> Location {
@@ -90,4 +91,39 @@ pub fn write(text: &str) {
 
 pub fn take_output() -> String {
     REQUEST.with(|r| std::mem::take(&mut r.borrow_mut().output).concat())
+}
+
+static ROOT: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+pub fn set_root(root: &str) {
+    *ROOT.write().expect("root") = root.trim_end_matches('/').to_owned();
+}
+
+pub fn root() -> String {
+    let root = ROOT.read().expect("root").clone();
+    if root.is_empty() {
+        std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default()
+    } else {
+        root
+    }
+}
+
+pub fn path(relative: &str) -> String {
+    if relative.is_empty() {
+        root()
+    } else {
+        format!("{}/{}", root(), relative.trim_start_matches('/'))
+    }
+}
+
+thread_local! {
+    static REQUIRED: RefCell<std::collections::BTreeSet<String>> = RefCell::new(std::collections::BTreeSet::new());
+}
+
+pub fn mark_required(path: &str) -> bool {
+    REQUIRED.with(|r| r.borrow_mut().insert(path.to_owned()))
+}
+
+pub fn reset_required() {
+    REQUIRED.with(|r| r.borrow_mut().clear());
 }

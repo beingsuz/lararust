@@ -22,11 +22,12 @@ pub struct Options {
     pub host: String,
     pub file_id: String,
     pub traits: Traits,
+    pub runtime_requires: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { host: "__host".into(), file_id: "file".into(), traits: Traits::new() }
+        Self { host: "__host".into(), file_id: "file".into(), traits: Traits::new(), runtime_requires: false }
     }
 }
 
@@ -49,6 +50,7 @@ fn scan<'s>(source: &'s str) -> File<'s> {
         functions: RefCell::new(Vec::new()),
         pending_uses: RefCell::new(BTreeMap::new()),
         file_id: String::new(),
+        runtime_requires: false,
     }
 }
 
@@ -158,6 +160,7 @@ pub fn translate(source: &str, options: &Options) -> FileOut {
         functions: RefCell::new(Vec::new()),
         pending_uses: RefCell::new(BTreeMap::new()),
         file_id: options.file_id.clone(),
+        runtime_requires: options.runtime_requires,
     };
     let mut classes = Vec::new();
     let mut statements = Vec::new();
@@ -188,6 +191,7 @@ pub(crate) struct File<'s> {
     pub functions: RefCell<Vec<(String, String, String)>>,
     pub pending_uses: RefCell<BTreeMap<String, String>>,
     pub file_id: String,
+    pub runtime_requires: bool,
 }
 
 impl<'s> File<'s> {

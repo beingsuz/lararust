@@ -103,7 +103,7 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
     for file in &files {
         let source = std::fs::read_to_string(file)?;
         let id = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let translated = phpx::translate(&source, &phpx::Options { host: "__host".into(), file_id: id.clone(), traits: traits.clone() });
+        let translated = phpx::translate(&source, &phpx::Options { host: "__host".into(), file_id: id.clone(), traits: traits.clone(), runtime_requires: false });
         unsupported.extend(translated.unsupported.iter().map(|u| format!("{id}: {u}")));
         let module = phpx::rust_ident(&id);
         let _ = writeln!(code, "pub mod {module} {{\nuse super::__host;\n");

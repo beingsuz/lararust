@@ -61,7 +61,7 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
     for file in &files {
         let source = String::from_utf8_lossy(&std::fs::read(file).with_context(|| format!("reading {}", file.display()))?).into_owned();
         let relative = file.strip_prefix(dir).unwrap_or(file).display().to_string();
-        let options = phpx::Options { host: "__host".into(), file_id: relative.clone(), traits: traits.clone() };
+        let options = phpx::Options { host: "__host".into(), file_id: relative.clone(), traits: traits.clone(), runtime_requires: false };
         let translated = phpx::translate(&source, &options);
         unsupported.extend(translated.unsupported.into_iter().map(|u| format!("{relative}: {u}")));
         classes.extend(translated.classes);

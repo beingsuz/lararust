@@ -116,7 +116,18 @@ pub fn expr(scope: &Scope, node: Node) -> String {
                 _ => file.unsupported(node, "array append used as a value"),
             }
         }
-        "name" | "qualified_name" => constant(scope, file.text(node)),
+        "name" | "qualified_name" => match file.text(node) {
+            "__DIR__" => {
+                let dir = std::path::Path::new(&file.file_id).parent().map(|p| p.display().to_string()).unwrap_or_default();
+                format!("php_rt::Value::from(php_rt::sapi::path({dir:?}))")
+            }
+            "__FILE__" => format!("php_rt::Value::from(php_rt::sapi::path({:?}))", file.file_id),
+            "__LINE__" => format!("php_rt::Value::Int({})", node.start_position().row + 1),
+            "__CLASS__" => format!("php_rt::Value::from({:?})", scope.class),
+            "__NAMESPACE__" => format!("php_rt::Value::from({:?})", file.namespace.borrow().as_str()),
+            "__FUNCTION__" | "__METHOD__" => "php_rt::Value::from(\"\")".into(),
+            text => constant(scope, text),
+        },
         "require_expression" | "require_once_expression" | "include_expression" | "include_once_expression" => {
             require(scope, node)
         }
@@ -1312,9 +1323,16 @@ fn require(scope: &Scope, node: Node) -> String {
     let file = scope.file;
     let Some(target) = node.named_child(0).and_then(|t| static_path(scope, t)) else {
         let path = node.named_child(0).map(|t| expr(scope, t)).unwrap_or_else(|| NULL.into());
-        return format!("{}::require_file(&{path}.to_php_string()).await?", file.host);
+        let once = matches!(node.kind(), "require_once_expression" | "include_once_expression");
+        let function = if once { "require_once" } else { "require_file" };
+        return format!("{}::{function}(&{path}.to_php_string()).await?", file.host);
     };
     let path = normalize_path(&target);
+    let once = matches!(node.kind(), "require_once_expression" | "include_once_expression");
+    if file.runtime_requires {
+        let function = if once { "require_once" } else { "require_file" };
+        return format!("{}::{function}({path:?}).await?", file.host);
+    }
     format!("file_{}(vec![]).await?", super::rust_ident(&path))
 }
 

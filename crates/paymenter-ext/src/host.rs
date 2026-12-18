@@ -264,6 +264,15 @@ pub fn define_function(name: &str, function: crate::classes::Constructor) {
     crate::classes::register_function(name, function);
 }
 
+pub async fn require_once(path: &str) -> Result<Value> {
+    let key = php_rt::sapi::root();
+    let relative = path.strip_prefix(&format!("{key}/")).unwrap_or(path).trim_start_matches('/').to_owned();
+    if !php_rt::sapi::mark_required(&relative) {
+        return Ok(Value::Bool(true));
+    }
+    require_file(path).await
+}
+
 pub async fn require_file(path: &str) -> Result<Value> {
     match crate::classes::file(path) {
         Some(run) => run(vec![]).await,
