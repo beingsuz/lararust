@@ -462,16 +462,20 @@ pub fn install_hooks() {
     php_rt::sapi::set_output_hook(buffer_hook);
 }
 
-pub async fn require_file_in(vars: &php_rt::VarTable, path: &str) -> Result<Value> {
+pub async fn require_file_in(ctx: &php_rt::Ctx, vars: &php_rt::VarTable, path: &str) -> Result<Value> {
     vars.push_including();
+    php_rt::VarTable::push_including_ctx(ctx);
     let result = require_file(path).await;
+    php_rt::VarTable::pop_including_ctx();
     php_rt::VarTable::pop_including();
     result
 }
 
-pub async fn require_once_in(vars: &php_rt::VarTable, path: &str) -> Result<Value> {
+pub async fn require_once_in(ctx: &php_rt::Ctx, vars: &php_rt::VarTable, path: &str) -> Result<Value> {
     vars.push_including();
+    php_rt::VarTable::push_including_ctx(ctx);
     let result = require_once(path).await;
+    php_rt::VarTable::pop_including_ctx();
     php_rt::VarTable::pop_including();
     result
 }

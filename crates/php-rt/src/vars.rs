@@ -15,6 +15,7 @@ pub struct Table {
 
 thread_local! {
     static INCLUDING: RefCell<Vec<VarTable>> = const { RefCell::new(Vec::new()) };
+static INCLUDING_CTX: RefCell<Vec<crate::Ctx>> = const { RefCell::new(Vec::new()) };
 }
 
 impl VarTable {
@@ -113,6 +114,20 @@ impl VarTable {
             ordered.insert_key(key.clone(), value.clone());
         }
         Value::from(ordered)
+    }
+
+    pub fn push_including_ctx(ctx: &crate::Ctx) {
+        INCLUDING_CTX.with(|stack| stack.borrow_mut().push(ctx.clone()));
+    }
+
+    pub fn pop_including_ctx() {
+        INCLUDING_CTX.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+    }
+
+    pub fn including_ctx() -> crate::Ctx {
+        INCLUDING_CTX.with(|stack| stack.borrow().last().cloned()).unwrap_or_else(|| crate::Ctx::for_static("", ""))
     }
 
     pub fn current_or_new() -> Self {

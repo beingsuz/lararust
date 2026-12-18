@@ -1866,14 +1866,14 @@ fn require(scope: &Scope, node: Node) -> String {
         let once = matches!(node.kind(), "require_once_expression" | "include_once_expression");
         let function = if once { "require_once_in" } else { "require_file_in" };
         let vars = if scope.dynamic { "&__vars" } else { "&php_rt::VarTable::new()" };
-        return format!("{}::{function}({vars}, &{path}.to_php_string()).await?", file.host);
+        return format!("{}::{function}(&ctx, {vars}, &{path}.to_php_string()).await?", file.host);
     };
     let path = normalize_path(&target);
     let once = matches!(node.kind(), "require_once_expression" | "include_once_expression");
     if file.runtime_requires || scope.dynamic {
         let function = if once { "require_once_in" } else { "require_file_in" };
         let vars = if scope.dynamic { "&__vars" } else { "&php_rt::VarTable::new()" };
-        return format!("{}::{function}({vars}, {path:?}).await?", file.host);
+        return format!("{}::{function}(&ctx, {vars}, {path:?}).await?", file.host);
     }
     format!("file_{}(vec![]).await?", super::rust_ident(&path))
 }

@@ -595,7 +595,7 @@ impl<'s> File<'s> {
             body.push_str(&stmt::statement(&scope, *statement, "        "));
         }
         format!(
-            "pub fn file_{}(args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n    Box::pin(async move {{\n        let _ = &args;\n        let ctx = php_rt::Ctx::for_static(\"\", \"\");\n        let _ = &ctx;\n{body}        #[allow(unreachable_code)]\n        Ok(php_rt::Value::Null)\n    }})\n}}\n",
+            "pub fn file_{}(args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n    Box::pin(async move {{\n        let _ = &args;\n        let ctx = php_rt::VarTable::including_ctx();\n        let _ = &ctx;\n{body}        #[allow(unreachable_code)]\n        Ok(php_rt::Value::Null)\n    }})\n}}\n",
             rust_ident(&self.file_id)
         )
     }
