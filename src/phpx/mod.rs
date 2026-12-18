@@ -234,12 +234,41 @@ pub fn collect_traits(source: &str, into: &mut Traits) {
         let Some(body) = node.child_by_field_name("body") else { continue };
         let mut qualified = file.text(body).to_owned();
         let mut edits = Vec::new();
-        for member in body.named_children(&mut body.walk()).filter(|m| m.kind() == "use_declaration") {
-            for used in member.named_children(&mut member.walk()).filter(|n| matches!(n.kind(), "name" | "qualified_name")) {
-                let written = file.text(used);
-                if !written.starts_with('\\') {
-                    edits.push((used.start_byte() - body.start_byte(), used.end_byte() - body.start_byte(), format!("\\{}", file.resolve(written))));
+        let mut stack = vec![body];
+        while let Some(current) = stack.pop() {
+            let mut cursor = current.walk();
+            for child in current.named_children(&mut cursor) {
+                if matches!(child.kind(), "name" | "qualified_name") {
+                    let parent = child.parent().map(|p| p.kind()).unwrap_or_default();
+                    let written = file.text(child);
+                    let reserved = matches!(written.to_ascii_lowercase().as_str(), "self" | "static" | "parent" | "array" | "callable" | "iterable" | "mixed" | "void" | "never" | "null" | "false" | "true" | "bool" | "int" | "float" | "string" | "object");
+                    let is_class_ref = matches!(
+                        parent,
+                        "object_creation_expression"
+                            | "scoped_call_expression"
+                            | "class_constant_access_expression"
+                            | "scoped_property_access_expression"
+                            | "use_declaration"
+                            | "named_type"
+                            | "type_list"
+                            | "attribute"
+                            | "catch_clause"
+                    ) || (parent == "binary_expression" && child.prev_sibling().is_some_and(|op| file.text(op) == "instanceof"));
+                    let scoped_target = parent == "scoped_call_expression" || parent == "class_constant_access_expression" || parent == "scoped_property_access_expression";
+                    let is_scope_side = !scoped_target || child.parent().and_then(|p| p.child_by_field_name("scope")).is_some_and(|s| s.id() == child.id()) || (parent == "class_constant_access_expression" && child.prev_named_sibling().is_none());
+                    if is_class_ref && is_scope_side && !reserved && !written.starts_with('\\') {
+                        edits.push((child.start_byte() - body.start_byte(), child.end_byte() - body.start_byte(), format!("\\{}", file.resolve(written))));
+                        continue;
+                    }
+                    if parent == "function_call_expression"
+                        && child.parent().and_then(|p| p.child_by_field_name("function")).is_some_and(|f| f.id() == child.id())
+                        && let Some(full) = file.function_uses.borrow().get(&written.to_ascii_lowercase())
+                    {
+                        edits.push((child.start_byte() - body.start_byte(), child.end_byte() - body.start_byte(), format!("\\{full}")));
+                        continue;
+                    }
                 }
+                stack.push(child);
             }
         }
         edits.sort_by(|a, b| b.0.cmp(&a.0));
