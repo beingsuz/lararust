@@ -58,6 +58,13 @@ fn rust_response(base: &str, uri: &str, cookie: Option<&str>) -> (Value, String)
 }
 
 fn normalize(body: &str) -> String {
+    let mut body = body.to_owned();
+    if let Ok(ids) = Regex::new(r#"wire:id="([A-Za-z0-9]{16,})""#) {
+        let found: Vec<String> = ids.captures_iter(&body).map(|c| c[1].to_owned()).collect();
+        for (index, id) in found.iter().enumerate() {
+            body = body.replace(id.as_str(), &format!("LWID{index}"));
+        }
+    }
     let rules = [
         (r#"(name="_token" value=")[^"]+"#, "${1}T"),
         (r#"(csrf-token" content=")[^"]+"#, "${1}T"),
@@ -69,7 +76,7 @@ fn normalize(body: &str) -> String {
         (r#"wire:key="lw-[^"]*""#, r#"wire:key="K""#),
         (r#""challenge":"[^"]*""#, r#""challenge":"C""#),
     ];
-    rules.iter().fold(body.to_owned(), |text, (pattern, with)| {
+    rules.iter().fold(body, |text, (pattern, with)| {
         Regex::new(pattern).map(|re| re.replace_all(&text, *with).into_owned()).unwrap_or(text)
     })
 }

@@ -141,6 +141,13 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
         "compound_statement" => format!("{indent}{{\n{}{indent}}}\n", block_inner(scope, node, &deeper(indent))),
         "expression_statement" => {
             let Some(inner) = super::expr::inner(node) else { return String::new() };
+            let short_echo = node.prev_named_sibling().is_some_and(|prev| {
+                let tag = if prev.kind() == "text_interpolation" { prev.named_children(&mut prev.walk()).last() } else { Some(prev) };
+                tag.is_some_and(|t| t.kind() == "php_tag" && file.text(t).trim() == "<?=")
+            });
+            if short_echo {
+                return format!("{indent}{}::echo(&{}.try_to_string()?);\n", file.host, expr(scope, inner));
+            }
             expression_statement(scope, inner, indent)
         }
         "return_statement" => {
