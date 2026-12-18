@@ -205,8 +205,17 @@ fn install_from(scratch: &Path, zip_path: &Path, php_app: &Path, rust_app: &Path
             .and_then(|scenario| crate::ext_gate::run(php_app, &crate_dir, &scenario, runtime_crates));
         match gated {
             Ok(outcome) if outcome.failed == 0 && outcome.passed > 0 => {
-                status.runs = "native".into();
-                status.gate = Some(format!("auto scenario: {} of {} calls match", outcome.passed, outcome.passed));
+                status.runs = "php-shadow".into();
+                status.gate = Some(format!(
+                    "auto scenario: {} of {} calls match; runs in PHP recording production calls until `lararust ext-shadow {} --php-app {} --promote-after N` passes",
+                    outcome.passed,
+                    outcome.passed,
+                    crate_dir.display(),
+                    php_app.display()
+                ));
+                if let Err(error) = crate::ext_shadow::watch(php_app, &name) {
+                    status.gate = Some(format!("{}; recorder not installed: {error:#}", status.gate.unwrap_or_default()));
+                }
             }
             Ok(outcome) => {
                 status.gate = Some(format!(
