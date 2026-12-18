@@ -1094,6 +1094,13 @@ fn routine_common(name: &str) -> Option<Method> {
 }
 
 fn method_methods(name: &str) -> Option<MethodInfo> {
+    if name == "getfilename" {
+        let func: Method = |ctx, _| Box::pin(async move {
+            let file = ctx.this.prop("__file").to_php_string();
+            Ok(if file.is_empty() { Value::Bool(false) } else { Value::from(crate::sapi::path(&file)) })
+        });
+        return info(func, "ReflectionMethod");
+    }
     if let Some(func) = routine_common(name) {
         return info(func, "ReflectionMethod");
     }
@@ -1108,10 +1115,25 @@ fn method_methods(name: &str) -> Option<MethodInfo> {
                 (other, None) => (class_of(&other)?.name.to_owned(), String::new()),
             };
             let def = class_of(&Value::from(class_name.as_str()))?;
+            let lower = method.to_ascii_lowercase();
+            if def.is_trait && lookup_method(def, &method).is_none() {
+                let user = crate::class::all_classes()
+                    .into_iter()
+                    .find(|c| c.method_origins.iter().any(|(m, t, _)| *m == lower && t.eq_ignore_ascii_case(def.name)))
+                    .ok_or_else(|| reflection_error(format!("Method {class_name}::{method}() does not exist")))?;
+                let (_, meta) = lookup_method(user, &method).ok_or_else(|| reflection_error(format!("Method {class_name}::{method}() does not exist")))?;
+                let file = user.method_origins.iter().find(|(m, _, _)| *m == lower).map(|(_, _, f)| *f).unwrap_or(def.file);
+                put(&ctx.this, "name", Value::from(meta.name));
+                put(&ctx.this, "class", Value::from(user.name));
+                put(&ctx.this, "__file", Value::from(file));
+                return Ok(Value::Null);
+            }
             let (owner, meta) = lookup_method(def, &method)
                 .ok_or_else(|| reflection_error(format!("Method {class_name}::{method}() does not exist")))?;
+            let file = owner.method_origins.iter().find(|(m, _, _)| *m == lower).map(|(_, _, f)| *f).unwrap_or(owner.file);
             put(&ctx.this, "name", Value::from(meta.name));
             put(&ctx.this, "class", Value::from(owner.name));
+            put(&ctx.this, "__file", Value::from(file));
             Ok(Value::Null)
         }),
         "getname" | "getshortname" => |ctx, _| Box::pin(async move { Ok(ctx.this.prop("name")) }),

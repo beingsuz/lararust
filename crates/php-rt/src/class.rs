@@ -129,6 +129,7 @@ pub struct ClassDef {
     pub ref_methods: Option<fn(&str) -> Option<RefMethodFn>>,
     pub is_trait: bool,
     pub file: &'static str,
+    pub method_origins: &'static [(&'static str, &'static str, &'static str)],
 }
 
 fn no_meta(_: &str) -> Option<MethodMeta> {
@@ -170,6 +171,7 @@ impl ClassDef {
             ref_methods: None,
             is_trait: false,
             file: "",
+            method_origins: &[],
         }
     }
 }
@@ -224,6 +226,17 @@ pub fn registered_classes() -> Vec<&'static ClassDef> {
         }
     }
     seen
+}
+
+pub fn all_classes() -> Vec<&'static ClassDef> {
+    crate::builtin_classes::ensure();
+    let mut seen = std::collections::HashSet::new();
+    CLASSES
+        .read()
+        .expect("classes")
+        .as_ref()
+        .map(|m| m.values().copied().filter(|d| seen.insert(*d as *const ClassDef as usize)).collect())
+        .unwrap_or_default()
 }
 
 pub fn lookup(name: &str) -> Option<&'static ClassDef> {
