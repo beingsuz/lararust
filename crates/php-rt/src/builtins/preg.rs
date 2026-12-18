@@ -32,10 +32,24 @@ fn build(pattern: &str) -> Option<Arc<Compiled>> {
     Some(Arc::new(Compiled { regex, names }))
 }
 
-fn compile(pattern: &str) -> Option<Arc<Compiled>> {
+thread_local! {
+    static LAST_ERROR: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn last_error() -> i64 {
+    LAST_ERROR.with(std::cell::Cell::get)
+}
+
+pub(super) fn compile(pattern: &str) -> Option<Arc<Compiled>> {
     static CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<Compiled>>>>> = OnceLock::new();
     let mut cache = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    cache.entry(pattern.to_owned()).or_insert_with(|| build(pattern)).clone()
+    let compiled = cache.entry(pattern.to_owned()).or_insert_with(|| build(pattern)).clone();
+    LAST_ERROR.with(|e| e.set(i64::from(compiled.is_none())));
+    compiled
+}
+
+pub(super) fn matches_pattern(compiled: &Compiled, subject: &str) -> bool {
+    matches!(compiled.regex.is_match(subject), Ok(true))
 }
 
 #[derive(Clone, Copy)]

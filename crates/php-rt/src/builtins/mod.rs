@@ -27,6 +27,7 @@ mod sort;
 mod string;
 mod types;
 mod util;
+mod preg2;
 mod filter;
 mod url;
 mod inspect;
@@ -172,6 +173,9 @@ pub fn is_known_function(name: &str) -> bool {
 builtins! {
     plain {
         "count" => array::count,
+        "preg_grep" => preg2::preg_grep,
+        "preg_last_error" => preg2::preg_last_error,
+        "preg_last_error_msg" => preg2::preg_last_error_msg,
         "filter_var" => filter::filter_var,
         "parse_url" => url::parse_url,
         "print_r" => inspect::print_r,
@@ -593,6 +597,7 @@ pub use array2::{array_change_key_case, array_diff_assoc, array_intersect_assoc,
 pub use inspect::{print_r, var_export};
 pub use url::parse_url;
 pub use filter::{filter_constants, filter_var};
+pub use preg2::{preg_grep, preg_last_error, preg_last_error_msg};
 pub use array::array_chunk;
 pub use array::array_column;
 pub use array::array_combine;
