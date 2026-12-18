@@ -131,7 +131,7 @@ fn lib_rs(
         let ident = phpx::rust_ident(&class.name);
         let _ = writeln!(
             out,
-            "    paymenter_ext::classes::register(paymenter_ext::classes::ClassEntry {{ fqcn: {ident}::CLASS, parent: {ident}::PARENT, create: |args| Box::pin({ident}::create(args)) }});"
+            "    paymenter_ext::classes::register({ident}::entry());"
         );
     }
     out.push_str("}\n");

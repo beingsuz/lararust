@@ -109,7 +109,7 @@ impl<'s> File<'s> {
         self.unsupported
             .borrow_mut()
             .push(format!("line {line}: {what}: {}", snippet.replace('\n', " ")));
-        format!("{{ return Err(php_rt::Error::of(\"LararustUnsupported\", {:?})) }}", format!("line {line}: {what}"))
+        format!("php_rt::unsupported({:?})?", format!("line {line}: {what}"))
     }
 
     pub fn resolve(&self, name: &str) -> String {

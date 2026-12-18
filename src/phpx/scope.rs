@@ -10,6 +10,7 @@ use super::File;
 pub struct Breakable {
     pub label: String,
     pub continue_to: String,
+    pub before_break: String,
 }
 
 #[derive(Clone)]
@@ -19,6 +20,7 @@ pub struct Scope<'f, 's> {
     pub parent: Option<String>,
     pub methods: BTreeSet<String>,
     pub params: Rc<BTreeMap<String, Vec<(String, Option<String>)>>>,
+    pub ref_params: Rc<BTreeMap<String, Vec<usize>>>,
     pub this: &'static str,
     pub try_depth: usize,
     pub breakables: Vec<Breakable>,
@@ -38,6 +40,7 @@ impl<'f, 's> Scope<'f, 's> {
             parent,
             methods,
             params: Rc::new(BTreeMap::new()),
+            ref_params: Rc::new(BTreeMap::new()),
             this: "self",
             try_depth: 0,
             breakables: Vec::new(),
@@ -127,7 +130,17 @@ impl<'f, 's> Scope<'f, 's> {
 
     pub fn in_breakable(&self, label: &str, continue_to: &str) -> Self {
         let mut s = self.clone();
-        s.breakables.push(Breakable { label: label.into(), continue_to: continue_to.into() });
+        s.breakables.push(Breakable { label: label.into(), continue_to: continue_to.into(), before_break: String::new() });
+        s
+    }
+
+    pub fn in_breakable_with(&self, label: &str, continue_to: &str, before_break: &str) -> Self {
+        let mut s = self.clone();
+        s.breakables.push(Breakable {
+            label: label.into(),
+            continue_to: continue_to.into(),
+            before_break: before_break.into(),
+        });
         s
     }
 
@@ -192,6 +205,25 @@ pub fn free_variables(file: &File, node: Node, out: &mut BTreeSet<String>) {
 pub fn by_ref_captures(file: &File, node: Node, out: &mut BTreeSet<String>) {
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
+        if child.kind() == "foreach_statement" {
+            for part in child.named_children(&mut child.walk()) {
+                let by_ref = if part.kind() == "pair" {
+                    part.named_children(&mut part.walk()).find(|c| c.kind() == "by_ref")
+                } else if part.kind() == "by_ref" {
+                    Some(part)
+                } else {
+                    None
+                };
+                if let Some(by_ref) = by_ref {
+                    out.insert(file.text(by_ref).trim_start_matches(['&', ' ']).trim_start_matches('$').to_owned());
+                }
+            }
+        }
+        if child.kind() == "static_variable_declaration"
+            && let Some(name) = child.child_by_field_name("name")
+        {
+            out.insert(file.text(name).trim_start_matches('$').to_owned());
+        }
         if child.kind() == "anonymous_function_use_clause" {
             let mut inner = child.walk();
             for part in child.named_children(&mut inner).filter(|p| p.kind() == "by_ref") {

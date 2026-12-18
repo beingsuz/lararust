@@ -66,6 +66,25 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
         params.insert(file.text(name).to_ascii_lowercase(), list);
     }
     scope.params = std::rc::Rc::new(params);
+    let mut ref_params = std::collections::BTreeMap::new();
+    for method in &methods {
+        let Some(name) = method.child_by_field_name("name") else { continue };
+        let positions: Vec<usize> = method
+            .child_by_field_name("parameters")
+            .map(|formal| {
+                formal
+                    .named_children(&mut formal.walk())
+                    .enumerate()
+                    .filter(|(_, p)| p.child_by_field_name("reference_modifier").is_some())
+                    .map(|(i, _)| i)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !positions.is_empty() {
+            ref_params.insert(file.text(name).to_ascii_lowercase(), positions);
+        }
+    }
+    scope.ref_params = std::rc::Rc::new(ref_params);
     let host = &file.host;
     let ident = rust_ident(&name);
     let mut out = String::new();
@@ -92,6 +111,11 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
         "    fn arc(&self) -> std::sync::Arc<Self> {{\n        self.me.upgrade().expect(\"object alive\")\n    }}\n\n    pub fn this(&self) -> php_rt::Value {{\n        php_rt::Value::Object(php_rt::ObjectRef(self.arc()))\n    }}\n"
     );
     out.push_str(&props_init(&scope, &members));
+    out.push_str(&statics(&scope, &members));
+    let _ = writeln!(
+        out,
+        "    pub async fn bare() -> php_rt::Result<std::sync::Arc<Self>> {{\n        let object = std::sync::Arc::new_cyclic(|me| Self {{ me: me.clone(), props: Default::default() }});\n        object.init_props().await?;\n        Ok(object)\n    }}\n\n    pub fn entry() -> {host}::ClassEntry {{\n        let mut entry = {host}::ClassEntry::new(Self::CLASS, Self::PARENT, |args| Box::pin(Self::create(args)));\n        entry.statics = |name| Box::pin(Self::static_default(name));\n        entry.constant = |name| Box::pin(Self::constant_opt(name));\n        entry.static_call = |method, args| Box::pin(async move {{\n            let object = Self::bare().await?;\n            php_rt::Object::call(&*object, &method, args).await\n        }});\n        entry\n    }}\n"
+    );
     out.push_str(&constants(&scope, &members));
     let mut method_list = Vec::new();
     for method in &methods {
@@ -125,10 +149,34 @@ fn attributes(file: &File, node: Node) -> BTreeMap<String, String> {
     meta
 }
 
+fn is_static(member: &Node) -> bool {
+    member.named_children(&mut member.walk()).any(|c| c.kind() == "static_modifier")
+}
+
+fn statics(scope: &Scope, members: &[Node]) -> String {
+    let file = scope.file;
+    let mut arms = String::new();
+    for member in members.iter().filter(|m| m.kind() == "property_declaration" && is_static(m)) {
+        let mut cursor = member.walk();
+        for element in member.named_children(&mut cursor).filter(|e| e.kind() == "property_element") {
+            let Some(name) = element.child_by_field_name("name") else { continue };
+            let name = file.text(name).trim_start_matches('$').to_owned();
+            let value = element
+                .child_by_field_name("default_value")
+                .map(|d| super::expr::expr(scope, d))
+                .unwrap_or_else(|| "php_rt::Value::Null".into());
+            let _ = writeln!(arms, "            {name:?} => Some({value}),");
+        }
+    }
+    format!(
+        "    pub async fn static_default(name: String) -> php_rt::Result<Option<php_rt::Value>> {{\n        Ok(match name.as_str() {{\n{arms}            _ => None,\n        }})\n    }}\n\n"
+    )
+}
+
 fn props_init(scope: &Scope, members: &[Node]) -> String {
     let file = scope.file;
     let mut body = String::new();
-    for member in members.iter().filter(|m| m.kind() == "property_declaration") {
+    for member in members.iter().filter(|m| m.kind() == "property_declaration" && !is_static(m)) {
         let mut cursor = member.walk();
         for element in member.named_children(&mut cursor).filter(|e| e.kind() == "property_element") {
             let Some(name) = element.child_by_field_name("name") else { continue };
@@ -163,7 +211,7 @@ fn constants(scope: &Scope, members: &[Node]) -> String {
         }
     }
     format!(
-        "    pub async fn constant(name: &str) -> php_rt::Result<php_rt::Value> {{\n        Ok(match name {{\n{arms}            _ => php_rt::Value::Null,\n        }})\n    }}\n\n"
+        "    pub async fn constant_opt(name: String) -> php_rt::Result<Option<php_rt::Value>> {{\n        Ok(Some(match name.as_str() {{\n{arms}            _ => return Ok(None),\n        }}))\n    }}\n\n    pub async fn constant(name: &str) -> php_rt::Result<php_rt::Value> {{\n        Ok(Self::constant_opt(name.to_owned()).await?.unwrap_or_default())\n    }}\n\n"
     )
 }
 
@@ -174,11 +222,20 @@ fn method_code(scope: &Scope, method: Node) -> (String, String) {
         .map(|n| file.text(n).to_owned())
         .unwrap_or_default();
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "    pub fn {}<'a>(&'a self, args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'a, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{",
-        method_fn(&name)
-    );
+    let by_ref = scope.ref_params.get(&name.to_ascii_lowercase()).cloned().unwrap_or_default();
+    if by_ref.is_empty() {
+        let _ = writeln!(
+            out,
+            "    pub fn {}<'a>(&'a self, args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'a, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{",
+            method_fn(&name)
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "    pub fn {0}<'a>(&'a self, args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'a, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{\n            let mut args = args;\n            self.{0}_ref(&mut args).await\n        }})\n    }}\n\n    pub fn {0}_ref<'a>(&'a self, args: &'a mut Vec<php_rt::Value>) -> php_rt::BoxFuture<'a, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{",
+            method_fn(&name)
+        );
+    }
     let params = method.child_by_field_name("parameters");
     let body = method.child_by_field_name("body");
     let mut method_scope = scope.clone();
@@ -188,17 +245,32 @@ fn method_code(scope: &Scope, method: Node) -> (String, String) {
         super::scope::by_ref_captures(file, body, &mut method_scope.refs);
     }
     let coerced = method.child_by_field_name("return_type").and_then(|t| coercible_return_type(file.text(t)));
-    if coerced.is_some() {
-        out.push_str("            let __outcome: php_rt::Result<php_rt::Value> = async move {\n");
-    }
     out.push_str(&prologue_with(&method_scope, params, body, "            ", &BTreeSet::new()));
+    out.push_str("            let __outcome: php_rt::Result<php_rt::Value> = async {\n");
     if let Some(body) = body {
         out.push_str(&stmt::block_inner(&method_scope, body, "            "));
     }
-    out.push_str("            #[allow(unreachable_code)]\n            Ok(php_rt::Value::Null)\n");
-    if let Some(spec) = coerced {
-        let function = format!("{}::{name}", scope.class);
-        let _ = writeln!(out, "            }}.await;\n            php_rt::coerce_return(__outcome, {spec:?}, {function:?})");
+    out.push_str("            #[allow(unreachable_code)]\n            Ok(php_rt::Value::Null)\n            }.await;\n");
+    if !by_ref.is_empty() {
+        let names: Vec<String> = params
+            .map(|p| p.named_children(&mut p.walk()).filter_map(|c| c.child_by_field_name("name")).map(|n| file.text(n).to_owned()).collect())
+            .unwrap_or_default();
+        for position in &by_ref {
+            if let Some(param) = names.get(*position) {
+                let _ = writeln!(
+                    out,
+                    "            if args.len() > {position} {{ args[{position}] = {}; }}",
+                    method_scope.read(param)
+                );
+            }
+        }
+    }
+    match coerced {
+        Some(spec) => {
+            let function = format!("{}::{name}", scope.class);
+            let _ = writeln!(out, "            php_rt::coerce_return(__outcome, {spec:?}, {function:?})");
+        }
+        None => out.push_str("            __outcome\n"),
     }
     out.push_str("        })\n    }\n\n");
     (out, name)
@@ -239,9 +311,6 @@ pub fn prologue_with(
         for (i, param) in params.named_children(&mut cursor).enumerate() {
             let Some(name) = param.child_by_field_name("name") else { continue };
             let pname = file.text(name).trim_start_matches('$').to_owned();
-            if param.child_by_field_name("reference_modifier").is_some() {
-                file.unsupported(param, "by-reference parameter");
-            }
             let value = match param.kind() {
                 "variadic_parameter" => format!("php_rt::Value::from(args.get({i}..).map(|a| a.to_vec()).unwrap_or_default())"),
                 _ => match param.child_by_field_name("default_value") {
@@ -291,6 +360,6 @@ fn object_impl(scope: &Scope, ident: &str, methods: &[String]) -> String {
         format!("Err(php_rt::Error::of(\"BadMethodCallException\", format!(\"Call to undefined method {{}}::{{method}}()\", Self::CLASS)))")
     };
     format!(
-        "impl php_rt::Object for {ident} {{\n    fn class(&self) -> &str {{\n        Self::CLASS\n    }}\n\n    fn get(&self, name: &str) -> php_rt::Value {{\n        self.props.read().expect(\"props\").get_key(&php_rt::Key::from_str(name)).cloned().unwrap_or_default()\n    }}\n\n    fn set(&self, name: &str, value: php_rt::Value) -> php_rt::Result<()> {{\n        self.props.write().expect(\"props\").insert_key(php_rt::Key::from_str(name), value);\n        Ok(())\n    }}\n\n    fn call<'a>(&'a self, method: &'a str, args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'a, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{\n            match method.to_ascii_lowercase().as_str() {{\n{arms}                _ => {fallback},\n            }}\n        }})\n    }}\n\n    fn to_array(&self) -> Option<php_rt::Value> {{\n        Some(php_rt::Value::from(self.props.read().expect(\"props\").clone()))\n    }}\n}}\n"
+        "impl php_rt::Object for {ident} {{\n    fn class(&self) -> &str {{\n        Self::CLASS\n    }}\n\n    fn get(&self, name: &str) -> php_rt::Value {{\n        self.props.read().expect(\"props\").get_key(&php_rt::Key::from_str(name)).cloned().unwrap_or_default()\n    }}\n\n    fn set(&self, name: &str, value: php_rt::Value) -> php_rt::Result<()> {{\n        self.props.write().expect(\"props\").insert_key(php_rt::Key::from_str(name), value);\n        Ok(())\n    }}\n\n    fn call<'a>(&'a self, method: &'a str, args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'a, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{\n            match method.to_ascii_lowercase().as_str() {{\n{arms}                _ => {fallback},\n            }}\n        }})\n    }}\n\n    fn to_array(&self) -> Option<php_rt::Value> {{\n        Some(php_rt::Value::from(self.props.read().expect(\"props\").clone()))\n    }}\n\n    fn clone_object(&self) -> Option<php_rt::Value> {{\n        let props = self.props.read().expect(\"props\").clone();\n        let copy = std::sync::Arc::new_cyclic(|me| Self {{ me: me.clone(), props: std::sync::RwLock::new(props) }});\n        Some(copy.this())\n    }}\n}}\n"
     )
 }

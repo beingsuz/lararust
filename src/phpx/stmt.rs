@@ -53,6 +53,29 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
         "try_statement" => try_statement(scope, node, indent),
         "break_statement" | "continue_statement" => jump(scope, node, indent),
         "unset_statement" => unset(scope, node, indent),
+        "function_static_declaration" => {
+            let mut out = String::new();
+            for declaration in node.named_children(&mut node.walk()) {
+                let Some(name) = declaration.child_by_field_name("name") else { continue };
+                let name = file.text(name).trim_start_matches('$').to_owned();
+                let init = declaration
+                    .child_by_field_name("value")
+                    .map(|v| expr(scope, v))
+                    .unwrap_or_else(|| "php_rt::Value::Null".into());
+                let site = format!("{}:{}:{name}", scope.class, declaration.start_position().row + 1);
+                let _ = writeln!(
+                    out,
+                    "{indent}let __ref_{} = {}::static_var({site:?}, || async {{ Ok({init}) }}).await?;",
+                    super::rust_ident(&name),
+                    file.host
+                );
+            }
+            out
+        }
+        "exit_statement" => {
+            let code = node.named_child(0).map(|e| expr(scope, e)).unwrap_or_else(|| "php_rt::Value::Int(0)".into());
+            format!("{indent}return Err(php_rt::Error::of(\"LararustExit\", {code}.to_php_string()));\n")
+        }
         other => format!("{indent}{};\n", file.unsupported(node, &format!("statement {other}"))),
     }
 }
@@ -112,6 +135,20 @@ fn foreach_statement(scope: &Scope, node: Node, indent: &str) -> String {
     let (Some(iterable), Some(binding)) = (iterable, binding) else {
         return format!("{indent}{};\n", file.unsupported(node, "foreach shape"));
     };
+    let ref_target = match binding.kind() {
+        "by_ref" => Some((None, binding)),
+        "pair" => {
+            let kv: Vec<Node> = binding.named_children(&mut binding.walk()).collect();
+            match (kv.first(), kv.last()) {
+                (Some(k), Some(v)) if v.kind() == "by_ref" => Some((Some(*k), *v)),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    if let Some((key_node, value_node)) = ref_target {
+        return foreach_by_ref(scope, iterable, key_node, value_node, body, indent);
+    }
     let label = scope.tmp("loop");
     let key_tmp = scope.tmp("k");
     let value_tmp = scope.tmp("v");
@@ -313,7 +350,9 @@ fn jump(scope: &Scope, node: Node, indent: &str) -> String {
         .and_then(|n| file.text(n).parse::<usize>().ok())
         .unwrap_or(1);
     match scope.jump_target(levels) {
-        Some(target) if node.kind() == "break_statement" => format!("{indent}break '{};\n", target.label),
+        Some(target) if node.kind() == "break_statement" => {
+            format!("{indent}{{ {} break '{}; }}\n", target.before_break, target.label)
+        }
         Some(target) => format!("{indent}{};\n", target.continue_to),
         None => format!("{indent}{};\n", file.unsupported(node, "break/continue across try or out of range")),
     }
@@ -350,4 +389,43 @@ fn unset(scope: &Scope, node: Node, indent: &str) -> String {
         }
     }
     out
+}
+
+fn foreach_by_ref(
+    scope: &Scope,
+    iterable: Node,
+    key_node: Option<Node>,
+    value_node: Node,
+    body: Option<Node>,
+    indent: &str,
+) -> String {
+    let file = scope.file;
+    let name = file.text(value_node).trim_start_matches(['&', ' ']).trim_start_matches('$').to_owned();
+    let cell = format!("__ref_{}", super::rust_ident(&name));
+    let label = scope.tmp("loop");
+    let body_label = scope.tmp("body");
+    let key = scope.tmp("k");
+    let keys = scope.tmp("keys");
+    let inner = deeper(indent);
+    let mut pre = Vec::new();
+    let mut post = Vec::new();
+    let target = super::expr::place(scope, iterable, &mut pre, &mut post);
+    post.reverse();
+    let written = scope.tmp("w");
+    let writeback = format!(
+        "{{ let {written} = {cell}.lock().expect(\"ref\").clone(); {} *{target}.index_mut({key}.clone())? = {written}; {} }}",
+        pre.join(" "),
+        post.join(" ")
+    );
+    let mut body_scope = scope.in_breakable_with(&label, &format!("break '{body_label}"), &writeback);
+    body_scope.refs.insert(name.clone());
+    let key_assign = key_node
+        .map(|k| format!("{inner}{}\n", super::expr::assign_to(&body_scope, k, &format!("{key}.clone()"))))
+        .unwrap_or_default();
+    let body = body.map(|b| block_inner(&body_scope, b, &deeper(&inner))).unwrap_or_default();
+    format!(
+        "{indent}let {keys}: Vec<php_rt::Value> = {}.iter().into_iter().map(|(k, _)| k).collect();\n{indent}'{label}: for {key} in {keys} {{\n{inner}let {cell} = std::sync::Arc::new(std::sync::Mutex::new({}.index({key}.clone())));\n{key_assign}{inner}'{body_label}: {{\n{body}{inner}}}\n{inner}{writeback}\n{indent}}}\n",
+        expr(scope, iterable),
+        expr(&scope.quietly(), iterable),
+    )
 }
