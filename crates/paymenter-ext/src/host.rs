@@ -294,6 +294,9 @@ pub fn constant(name: &str) -> Value {
     if let Some(value) = php_rt::builtins::runtime::user_constant(name).or_else(|| php_rt::builtins::runtime::user_constant(bare)) {
         return value;
     }
+    if let Some(value) = php_rt::builtins::crypto_string_constant(bare) {
+        return Value::from(value);
+    }
     let builtin = match bare {
         "PHP_VERSION" => Some(Value::from("8.4.28")),
         "PHP_MAJOR_VERSION" => Some(Value::Int(8)),
