@@ -230,6 +230,23 @@ fn array_iterator(name: &str) -> Option<MethodInfo> {
             put(&ctx.this, "__position", Value::Int(target));
             Ok(Value::Null)
         }),
+        "__serialize" => |ctx, _| Box::pin(async move {
+            let members = crate::class::declared_props(&ctx.this).unwrap_or_else(|| Value::from(Vec::<Value>::new()));
+            Ok(Value::from(vec![Value::Int(0), storage(&ctx), members, Value::Null]))
+        }),
+        "__unserialize" => |ctx, args| Box::pin(async move {
+            let data = arg(&args, 0);
+            let (flags, items, members) = (data.index(0), data.index(1), data.index(2));
+            if !matches!(flags, Value::Int(_)) || !matches!(items, Value::Array(_) | Value::Object(_)) || !matches!(members, Value::Array(_)) {
+                return Err(crate::Error::of("UnexpectedValueException", "Incomplete or ill-typed serialization data"));
+            }
+            put(&ctx.this, "__storage", items);
+            put(&ctx.this, "__position", Value::Int(0));
+            for (key, value) in members.to_array().iter() {
+                put(&ctx.this, &key.to_string(), value.clone());
+            }
+            Ok(Value::Null)
+        }),
         "count" => |ctx, _| Box::pin(async move { Ok(Value::Int(storage(&ctx).as_array().map_or(0, |a| a.len()) as i64)) }),
         "getarraycopy" => |ctx, _| Box::pin(async move { Ok(storage(&ctx)) }),
         "offsetget" => |ctx, args| Box::pin(async move { Ok(storage(&ctx).index(arg(&args, 0))) }),
