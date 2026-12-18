@@ -127,3 +127,96 @@ pub fn date_default_timezone_set(args: &[Value]) -> Result<Value> {
     require("date_default_timezone_set", args, 1)?;
     Ok(Value::Bool(super::set_default_timezone(&arg(args, 0).to_php_string())))
 }
+
+fn errors_into(out: &mut crate::Array, errors: &super::scan::Errors) {
+    let list = |items: &Vec<(usize, u8, String)>| {
+        let mut a = crate::Array::new();
+        for (pos, _, msg) in items {
+            a.insert(Value::Int(*pos as i64), Value::from(msg.as_str()));
+        }
+        Value::from(a)
+    };
+    out.insert(Value::from("warning_count"), Value::Int(errors.warnings.len() as i64));
+    out.insert(Value::from("warnings"), list(&errors.warnings));
+    out.insert(Value::from("error_count"), Value::Int(errors.errors.len() as i64));
+    out.insert(Value::from("errors"), list(&errors.errors));
+}
+
+fn parsed_array(t: &Time, errors: &super::scan::Errors) -> Value {
+    use super::calendar::UNSET;
+    use super::time::{FIRST_DAY_OF_MONTH, SPECIAL_WEEKDAY, ZONE_ABBR, ZONE_OFFSET};
+    let mut out = crate::Array::new();
+    let field = |v: i64| if v == UNSET { Value::Bool(false) } else { Value::Int(v) };
+    for (name, v) in [("year", t.y), ("month", t.m), ("day", t.d), ("hour", t.h), ("minute", t.i), ("second", t.s)] {
+        out.insert(Value::from(name), field(v));
+    }
+    out.insert(Value::from("fraction"), if t.us == UNSET { Value::Bool(false) } else { Value::Float(t.us as f64 / 1_000_000.0) });
+    errors_into(&mut out, errors);
+    out.insert(Value::from("is_localtime"), Value::Bool(t.is_localtime));
+    if t.is_localtime {
+        out.insert(Value::from("zone_type"), Value::Int(i64::from(t.zone_type)));
+        match t.zone_type {
+            ZONE_OFFSET => {
+                out.insert(Value::from("zone"), field(t.z));
+                out.insert(Value::from("is_dst"), Value::Bool(t.dst != 0));
+            }
+            ZONE_ID => {
+                if let Some(abbr) = &t.abbr {
+                    out.insert(Value::from("tz_abbr"), Value::from(abbr.as_str()));
+                }
+                if t.tz.is_some() {
+                    out.insert(Value::from("tz_id"), Value::from(t.tz_name()));
+                }
+            }
+            ZONE_ABBR => {
+                out.insert(Value::from("zone"), field(t.z));
+                out.insert(Value::from("is_dst"), Value::Bool(t.dst != 0));
+                out.insert(Value::from("tz_abbr"), Value::from(t.abbr.clone().unwrap_or_default()));
+            }
+            _ => {}
+        }
+    }
+    if t.have_relative {
+        let r = &t.relative;
+        let mut rel = crate::Array::new();
+        for (name, v) in [("year", r.y), ("month", r.m), ("day", r.d), ("hour", r.h), ("minute", r.i), ("second", r.s)] {
+            rel.insert(Value::from(name), Value::Int(v));
+        }
+        if r.have_weekday_relative {
+            rel.insert(Value::from("weekday"), Value::Int(r.weekday));
+        }
+        if r.have_special_relative && r.special_type == SPECIAL_WEEKDAY {
+            rel.insert(Value::from("weekdays"), Value::Int(r.special_amount));
+        }
+        if r.first_last_day_of != 0 {
+            let key = if r.first_last_day_of == FIRST_DAY_OF_MONTH { "first_day_of_month" } else { "last_day_of_month" };
+            rel.insert(Value::from(key), Value::Bool(true));
+        }
+        out.insert(Value::from("relative"), Value::from(rel));
+    }
+    Value::from(out)
+}
+
+pub fn date_parse(args: &[Value]) -> Result<Value> {
+    require("date_parse", args, 1)?;
+    let (t, errors) = scan::strtotime(&arg(args, 0).to_php_string());
+    Ok(parsed_array(&t, &errors))
+}
+
+pub fn date_parse_from_format(args: &[Value]) -> Result<Value> {
+    require("date_parse_from_format", args, 2)?;
+    let (t, errors) = super::from_format::parse_from_format(&arg(args, 0).to_php_string(), &arg(args, 1).to_php_string());
+    Ok(parsed_array(&t, &errors))
+}
+
+pub fn timezone_name_from_abbr(args: &[Value]) -> Result<Value> {
+    require("timezone_name_from_abbr", args, 1)?;
+    let offset = if args.len() > 1 { arg(args, 1).to_int() } else { -1 };
+    let dst = if args.len() > 2 { arg(args, 2).to_int() } else { -1 };
+    Ok(super::zone::id_from_abbr(&arg(args, 0).to_php_string(), offset, dst).map_or(Value::Bool(false), Value::from))
+}
+
+pub fn timezone_identifiers_list(args: &[Value]) -> Result<Value> {
+    let group = if args.is_empty() { 2047 } else { arg(args, 0).to_int() };
+    Ok(Value::from(super::timezone_class::identifiers_in(group).into_iter().map(Value::Str).collect::<Vec<_>>()))
+}
