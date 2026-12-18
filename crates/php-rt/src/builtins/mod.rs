@@ -428,7 +428,6 @@ builtins! {
         "register_shutdown_function" => runtime::register_shutdown_function,
         "error_reporting" => runtime::error_reporting,
         "define" => runtime::define,
-        "defined" => runtime::defined,
         "header" => runtime::header,
         "header_remove" => runtime::header_remove,
         "headers_sent" => runtime::headers_sent,
@@ -846,6 +845,7 @@ builtins! {
         "pi" => mathfn::pi,
     }
     asynchronous {
+        "defined" => runtime::defined,
         "constant" => runtime::constant_fn,
         "array_find" => php84::array_find,
         "array_find_key" => php84::array_find_key,

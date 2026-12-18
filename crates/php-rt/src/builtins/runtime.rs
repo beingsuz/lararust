@@ -132,8 +132,13 @@ pub fn define(args: &[Value]) -> Result<Value> {
     Ok(Value::Bool(true))
 }
 
-pub fn defined(args: &[Value]) -> Result<Value> {
+pub async fn defined(args: &[Value]) -> Result<Value> {
     let name = arg(args, 0).to_php_string();
+    if let Some((class, constant)) = name.split_once("::") {
+        let class = class.trim_start_matches('\\');
+        let found = crate::class::class(class).is_some() && crate::class::class_constant(class, constant).await?.is_some();
+        return Ok(Value::Bool(found));
+    }
     Ok(Value::Bool(CONSTANTS.with(|c| c.borrow().contains_key(&name)) || crate::constant(&name).is_some()))
 }
 
