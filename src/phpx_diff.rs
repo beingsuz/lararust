@@ -141,6 +141,7 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
         }
         for (qualified, ident) in &translated.functions {
             let _ = writeln!(registrations, "    paymenter_ext::classes::register_function({qualified:?}, {module}::{ident});");
+            let _ = writeln!(registrations, "    {module}::{ident}_meta();");
         }
         code.push_str("}\n");
     }

@@ -187,6 +187,7 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
             let (qualified, ident) = file.function(node, false);
             let refs = file.ref_functions.borrow().iter().find(|(_, i, _)| *i == format!("{ident}_refs")).cloned();
             let mut out = format!("{indent}{}::define_function({qualified:?}, {ident});\n", file.host);
+            out.push_str(&format!("{indent}{ident}_meta();\n"));
             if let Some((_, refs_ident, mask)) = refs {
                 out.push_str(&format!("{indent}{}::define_function_refs({qualified:?}, {refs_ident}, &[{mask}]);\n", file.host));
             }

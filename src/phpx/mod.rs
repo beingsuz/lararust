@@ -565,6 +565,12 @@ impl<'s> File<'s> {
             let mask: Vec<String> = by_ref.iter().map(|(i, _)| i.to_string()).collect();
             self.ref_functions.borrow_mut().push((qualified.clone(), format!("{ident}_refs"), mask.join(", ")));
         }
+        let meta_scope = scope::Scope::new(self, String::new(), None, Default::default());
+        let (meta, default_arms) = class::param_meta(&meta_scope, params);
+        code.push_str(&format!(
+            "\npub fn {ident}_meta() {{\n    php_rt::reflection::register_function_meta({qualified:?}, &[{}], |index| Box::pin(async move {{\n        let ctx = php_rt::Ctx::for_static(\"\", \"\");\n        let _ = &ctx;\n        Ok(match index {{\n{default_arms}            _ => php_rt::Value::Null,\n        }})\n    }}));\n}}\n",
+            meta.join(", ")
+        ));
         self.functions.borrow_mut().push((qualified.clone(), ident.clone(), code));
         (qualified, ident)
     }

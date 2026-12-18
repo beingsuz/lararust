@@ -331,7 +331,7 @@ fn heredoc(scope: &Scope, node: Node) -> String {
         .filter(|prefix| prefix.chars().all(|c| c == ' ' || c == '\t'))
         .unwrap_or_default();
     let mut pieces: Vec<HeredocPiece> = Vec::new();
-    let mut push_text = |pieces: &mut Vec<HeredocPiece>, text: &str| match pieces.last_mut() {
+    let push_text = |pieces: &mut Vec<HeredocPiece>, text: &str| match pieces.last_mut() {
         Some(HeredocPiece::Text(existing)) => existing.push_str(text),
         _ => pieces.push(HeredocPiece::Text(text.to_owned())),
     };
@@ -1029,6 +1029,17 @@ fn slice_args(values: &[String]) -> String {
     }
 }
 
+fn qualified_function(scope: &Scope, raw: &str, fully_qualified: bool) -> String {
+    let file = scope.file;
+    let namespace = file.namespace.borrow().clone();
+    let imported = if fully_qualified { None } else { file.function_uses.borrow().get(&raw.to_ascii_lowercase()).cloned() };
+    match imported {
+        Some(full) => full,
+        None if fully_qualified || namespace.is_empty() => raw.to_owned(),
+        None => format!("{namespace}\\{raw}"),
+    }
+}
+
 fn function_call(scope: &Scope, node: Node) -> String {
     let file = scope.file;
     let Some(function) = node.child_by_field_name("function") else {
@@ -1106,17 +1117,12 @@ fn function_call(scope: &Scope, node: Node) -> String {
     }
     if flagged {
         if let Some(named) = named_arguments(scope, args_node) {
-            return format!("{}::function_named({name:?}, {named}).await?", file.host);
+            let target = if REGISTRY.iter().any(|(n, _)| *n == name) { name.clone() } else { qualified_function(scope, raw, fully_qualified) };
+            return format!("{}::function_named({target:?}, {named}).await?", file.host);
         }
     }
     let Some((_, kind)) = REGISTRY.iter().find(|(n, _)| *n == name) else {
-        let namespace = file.namespace.borrow().clone();
-        let imported = if fully_qualified { None } else { file.function_uses.borrow().get(&raw.to_ascii_lowercase()).cloned() };
-        let qualified = match imported {
-            Some(full) => full,
-            None if fully_qualified || namespace.is_empty() => raw.to_owned(),
-            None => format!("{namespace}\\{raw}"),
-        };
+        let qualified = qualified_function(scope, raw, fully_qualified);
         let bare = qualified.rsplit('\\').next().unwrap_or(&qualified).to_owned();
         if let Some(code) = ref_call(scope, &bare, &nodes, &values, |args| format!("{}::function_refs({qualified:?}, {args})", file.host)) {
             return code;

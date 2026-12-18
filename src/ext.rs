@@ -138,6 +138,7 @@ fn lib_rs(
     out.push_str("pub fn register() {\n    for (path, run) in FILES {\n        paymenter_ext::classes::register_file(path, *run);\n    }\n");
     for (qualified, ident) in functions {
         let _ = writeln!(out, "    paymenter_ext::classes::register_function({qualified:?}, {ident});");
+        let _ = writeln!(out, "    {ident}_meta();");
     }
     for class in classes {
         let ident = class.rust_name.clone();

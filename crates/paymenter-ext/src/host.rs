@@ -123,6 +123,11 @@ pub fn to_object(value: Value) -> Value {
 }
 
 pub async fn function(name: &str, args: Vec<Value>) -> Result<Value> {
+    let args = if php_rt::named::has_named(&args) {
+        php_rt::reflection::order_named_function(name, Value::from(php_rt::named::merge(&args))).await?
+    } else {
+        args
+    };
     if let Some(defined) = crate::classes::function(name) {
         return defined(args).await;
     }
@@ -164,8 +169,8 @@ pub async fn function(name: &str, args: Vec<Value>) -> Result<Value> {
 }
 
 pub async fn function_named(name: &str, args: Value) -> Result<Value> {
-    let positional = args.iter().into_iter().map(|(_, v)| v).collect();
-    function(name, positional).await
+    let ordered = php_rt::reflection::order_named_function(name, args).await?;
+    function(name, ordered).await
 }
 
 fn facade_alias(class: &str) -> &str {

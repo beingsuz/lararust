@@ -540,6 +540,7 @@ fn write_package(dir: &Path, name: &str, translated: &[(String, phpx::FileOut)],
         }
         for (qualified, ident) in &file.functions {
             let _ = writeln!(register, "    paymenter_ext::classes::register_function({qualified:?}, {module}::{ident});");
+            let _ = writeln!(register, "    {module}::{ident}_meta();");
         }
         lib.push_str("}\n\n");
     }

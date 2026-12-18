@@ -694,7 +694,7 @@ pub fn prologue_with(
             let Some(name) = param.child_by_field_name("name") else { continue };
             let pname = file.text(name).trim_start_matches('$').to_owned();
             let value = match param.kind() {
-                "variadic_parameter" => format!("php_rt::Value::from(args.get({i}..).map(|a| a.to_vec()).unwrap_or_default())"),
+                "variadic_parameter" => format!("php_rt::named::variadic_args(&args, {i})"),
                 _ => match param.child_by_field_name("default_value") {
                     Some(default) => format!(
                         "match args.get({i}) {{ Some(v) => v.clone(), None => {} }}",
