@@ -310,7 +310,7 @@ pub fn strrev(args: &[Value]) -> Result<Value> {
 fn byte_difference(x: &[u8], y: &[u8]) -> i64 {
     match x.iter().zip(y).find(|(p, q)| p != q) {
         Some((p, q)) => i64::from(*p) - i64::from(*q),
-        None => x.len() as i64 - y.len() as i64,
+        None => (x.len() as i64 - y.len() as i64).signum(),
     }
 }
 
