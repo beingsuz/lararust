@@ -1,0 +1,15 @@
+[package]
+name = "php-pdo"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "PHP's PDO extension (sqlite, mysql) for code translated by lararust"
+
+[dependencies]
+php-rt = { path = "../php-rt" }
+rusqlite = { version = "0.32", features = ["bundled", "column_decltype"] }
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
