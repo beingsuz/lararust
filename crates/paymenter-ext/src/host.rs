@@ -392,24 +392,30 @@ pub fn constant(name: &str) -> Value {
 
 type OnceEntry = (std::sync::Weak<dyn php_rt::Object>, usize, String, Value);
 
-static ONCE: std::sync::Mutex<Vec<OnceEntry>> = std::sync::Mutex::new(Vec::new());
+thread_local! {
+    static ONCE: std::cell::RefCell<Vec<OnceEntry>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn reset_request() {
+    ONCE.with(|once| once.borrow_mut().clear());
+}
 
 pub async fn once(this: &Value, site: &str, callback: Value) -> Result<Value> {
     let (weak, address) = match this {
         Value::Object(o) => (std::sync::Arc::downgrade(&o.0), std::sync::Arc::as_ptr(&o.0) as *const () as usize),
         _ => (std::sync::Weak::<crate::paymenter::Opaque>::new() as std::sync::Weak<dyn php_rt::Object>, 0),
     };
-    let known = ONCE
-        .lock()
-        .expect("once")
-        .iter()
-        .find(|(w, a, s, _)| *a == address && s == site && (address == 0 || w.upgrade().is_some()))
-        .map(|(_, _, _, v)| v.clone());
+    let known = ONCE.with(|once| {
+        once.borrow()
+            .iter()
+            .find(|(w, a, s, _)| *a == address && s == site && (address == 0 || w.upgrade().is_some()))
+            .map(|(_, _, _, v)| v.clone())
+    });
     if let Some(value) = known {
         return Ok(value);
     }
     let value = php_rt::invoke(&callback, vec![]).await?;
-    ONCE.lock().expect("once").push((weak, address, site.to_owned(), value.clone()));
+    ONCE.with(|once| once.borrow_mut().push((weak, address, site.to_owned(), value.clone())));
     Ok(value)
 }
 

@@ -207,6 +207,7 @@ fn rand_suffix() -> u64 {
 
 async fn handle(mut request: tiny_http::Request, root: Arc<String>) {
     php_rt::class::reset_request_state();
+    paymenter_ext::host::reset_request();
     let url = request.url().to_owned();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
     if let Some(file) = static_file(&root, path)
@@ -280,6 +281,7 @@ async fn handle(mut request: tiny_http::Request, root: Arc<String>) {
 fn console(root: &str, args: &[String]) -> i32 {
     php_rt::sapi::set_cli(true);
     php_rt::class::reset_request_state();
+    paymenter_ext::host::reset_request();
     let argv = Value::from(args.iter().map(|a| Value::from(a.as_str())).collect::<Vec<_>>());
     let mut server = Array::new();
     for (key, value) in std::env::vars() {
@@ -357,6 +359,7 @@ fn main() {
                     let served = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runtime.block_on(handle(request, root.clone()))));
                     if served.is_err() {
                         php_rt::class::reset_request_state();
+                        paymenter_ext::host::reset_request();
                     }
                 }
             })
