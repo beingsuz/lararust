@@ -4,6 +4,8 @@ use crate::{Result, Value};
 
 const QUOTE_DOUBLE: i64 = 2;
 const QUOTE_SINGLE: i64 = 1;
+const ENT_IGNORE: i64 = 4;
+const ENT_SUBSTITUTE: i64 = 8;
 const DOCTYPE_MASK: i64 = 48;
 pub(super) const DEFAULT_FLAGS: i64 = 11;
 
@@ -44,6 +46,14 @@ fn single_quote_entity(flags: i64) -> &'static str {
 }
 
 pub(super) fn escape_html(text: &str, flags: i64, double_encode: bool) -> String {
+    if !crate::bytes::is_utf8(text) {
+        let Some(clean) = valid_utf8(text, flags) else { return String::new() };
+        return crate::bytes::from_bytes(escape_valid(&clean, flags, double_encode).as_bytes());
+    }
+    escape_valid(text, flags, double_encode)
+}
+
+fn escape_valid(text: &str, flags: i64, double_encode: bool) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
@@ -72,6 +82,22 @@ pub(super) fn escape_html(text: &str, flags: i64, double_encode: bool) -> String
         i += 1;
     }
     out
+}
+
+fn valid_utf8(text: &str, flags: i64) -> Option<String> {
+    let raw = crate::bytes::to_bytes(text);
+    let mut out = String::with_capacity(raw.len());
+    for chunk in raw.utf8_chunks() {
+        out.push_str(chunk.valid());
+        if chunk.invalid().is_empty() || flags & ENT_IGNORE != 0 {
+            continue;
+        }
+        if flags & ENT_SUBSTITUTE == 0 {
+            return None;
+        }
+        out.push('\u{fffd}');
+    }
+    Some(out)
 }
 
 pub fn htmlspecialchars(args: &[Value]) -> Result<Value> {
@@ -128,7 +154,7 @@ fn tag_end(bytes: &[u8], start: usize) -> usize {
 
 pub fn strip_tags(args: &[Value]) -> Result<Value> {
     let a = Args::checked("strip_tags", args)?;
-    let bytes = a.string(0, "string")?.into_bytes();
+    let bytes = a.bytes(0, "string")?;
     let allowed = allowed_tag_names(&a.value(1));
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

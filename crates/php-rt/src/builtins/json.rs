@@ -21,6 +21,9 @@ const PRESERVE_ZERO_FRACTION: i64 = 1024;
 const UNESCAPED_LINE_TERMINATORS: i64 = 2048;
 const BIGINT_AS_STRING: i64 = 2;
 const OBJECT_AS_ARRAY: i64 = 1;
+const PARTIAL_OUTPUT_ON_ERROR: i64 = 512;
+const INVALID_UTF8_IGNORE: i64 = 1_048_576;
+const INVALID_UTF8_SUBSTITUTE: i64 = 2_097_152;
 
 #[derive(Default)]
 pub struct StdClass {
@@ -112,6 +115,7 @@ fn succeed(flags: i64, value: Value) -> Result<Value> {
 
 struct Encoder {
     flags: i64,
+    partial: Cell<i64>,
 }
 
 impl Encoder {
@@ -119,12 +123,38 @@ impl Encoder {
         self.flags & flag != 0
     }
 
-    fn string(&self, text: &str, out: &mut String) {
-        out.push('"');
-        for c in text.chars() {
-            self.character(c, out);
+    fn string(&self, text: &str, out: &mut String) -> std::result::Result<(), i64> {
+        if crate::bytes::is_utf8(text) {
+            out.push('"');
+            for c in text.chars() {
+                self.character(c, out);
+            }
+            out.push('"');
+            return Ok(());
+        }
+        let raw = crate::bytes::to_bytes(text);
+        let mut body = String::new();
+        for chunk in raw.utf8_chunks() {
+            for c in chunk.valid().chars() {
+                self.character(c, &mut body);
+            }
+            if chunk.invalid().is_empty() || self.has(INVALID_UTF8_IGNORE) {
+                continue;
+            }
+            if !self.has(INVALID_UTF8_SUBSTITUTE) {
+                if self.has(PARTIAL_OUTPUT_ON_ERROR) {
+                    self.partial.set(5);
+                    out.push_str("null");
+                    return Ok(());
+                }
+                return Err(5);
+            }
+            self.character('\u{fffd}', &mut body);
         }
         out.push('"');
+        out.push_str(&body);
+        out.push('"');
+        Ok(())
     }
 
     fn character(&self, c: char, out: &mut String) {
@@ -184,7 +214,7 @@ impl Encoder {
             }
             self.newline(depth + 1, out);
             if let Some(key) = key {
-                self.string(key, out);
+                self.string(key, out)?;
                 out.push(':');
                 if self.has(PRETTY_PRINT) {
                     out.push(' ');
@@ -218,7 +248,7 @@ impl Encoder {
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Int(i) => out.push_str(&i.to_string()),
             Value::Float(f) => out.push_str(&self.float(*f)?),
-            Value::Str(s) => self.encode_string(s, out),
+            Value::Str(s) => self.encode_string(s, out)?,
             Value::Array(a) => self.array(a, depth, out)?,
             Value::Object(o) => match o.to_array() {
                 Some(Value::Array(a)) if a.is_empty() => out.push_str("{}"),
@@ -232,17 +262,21 @@ impl Encoder {
         Ok(())
     }
 
-    fn encode_string(&self, text: &str, out: &mut String) {
+    fn encode_string(&self, text: &str, out: &mut String) -> std::result::Result<(), i64> {
         if self.has(NUMERIC_CHECK) {
             match Value::Str(text.to_owned()).numeric() {
-                Some(crate::value::Numeric::Int(i)) => return out.push_str(&i.to_string()),
+                Some(crate::value::Numeric::Int(i)) => {
+                    out.push_str(&i.to_string());
+                    return Ok(());
+                }
                 Some(crate::value::Numeric::Float(f)) if f.is_finite() => {
-                    return out.push_str(&shortest_float(f).replace('E', "e"));
+                    out.push_str(&shortest_float(f).replace('E', "e"));
+                    return Ok(());
                 }
                 _ => {}
             }
         }
-        self.string(text, out);
+        self.string(text, out)
     }
 }
 
@@ -250,7 +284,12 @@ pub fn json_encode(args: &[Value]) -> Result<Value> {
     let a = Args::checked("json_encode", args)?;
     let flags = a.int_or(1, "flags", 0)?;
     let mut out = String::new();
-    match (Encoder { flags }).value(&a.value(0), 0, &mut out) {
+    let encoder = Encoder { flags, partial: Cell::new(0) };
+    match encoder.value(&a.value(0), 0, &mut out) {
+        Ok(()) if encoder.partial.get() != 0 => {
+            LAST_ERROR.with(|c| c.set(encoder.partial.get()));
+            Ok(Value::Str(out))
+        }
         Ok(()) => succeed(flags, Value::Str(out)),
         Err(code) => fail(code, flags, Value::Bool(false)),
     }
@@ -402,7 +441,8 @@ impl Decoder<'_> {
                 c => out.push(c),
             }
         }
-        String::from_utf8(out).map_err(|_| 5)
+        std::str::from_utf8(&out).map_err(|_| 5)?;
+        Ok(crate::bytes::from_vec(out))
     }
 
     fn list(&mut self, depth: usize) -> Parsed {
@@ -493,7 +533,8 @@ pub fn json_decode(args: &[Value]) -> Result<Value> {
     if depth <= 0 {
         return Err(Error::of("ValueError", "json_decode(): Argument #3 ($depth) must be greater than 0"));
     }
-    let mut decoder = Decoder { bytes: text.as_bytes(), at: 0, assoc, flags, max_depth: depth as usize };
+    let raw = crate::bytes::to_bytes(&text);
+    let mut decoder = Decoder { bytes: &raw, at: 0, assoc, flags, max_depth: depth as usize };
     let parsed = decoder.value(0).and_then(|v| {
         decoder.skip_whitespace();
         if decoder.at == decoder.bytes.len() { Ok(v) } else { Err(4) }

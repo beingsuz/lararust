@@ -18,6 +18,7 @@ const SPLIT_OFFSET_CAPTURE: i64 = 4;
 pub struct Compiled {
     regex: Regex,
     names: Vec<Option<String>>,
+    utf8: bool,
 }
 
 fn build(pattern: &str) -> Option<Arc<Compiled>> {
@@ -29,7 +30,7 @@ fn build(pattern: &str) -> Option<Arc<Compiled>> {
     if duplicated && !parsed.flags.contains('J') {
         return None;
     }
-    Some(Arc::new(Compiled { regex, names }))
+    Some(Arc::new(Compiled { regex, names, utf8: parsed.flags.contains('u') }))
 }
 
 thread_local! {
@@ -46,6 +47,14 @@ pub(super) fn compile(pattern: &str) -> Option<Arc<Compiled>> {
     let compiled = cache.entry(pattern.to_owned()).or_insert_with(|| build(pattern)).clone();
     LAST_ERROR.with(|e| e.set(i64::from(compiled.is_none())));
     compiled
+}
+
+pub(super) fn bad_utf8(compiled: &Compiled, subject: &str) -> bool {
+    let bad = compiled.utf8 && !crate::bytes::is_utf8(subject) && std::str::from_utf8(&crate::bytes::to_bytes(subject)).is_err();
+    if bad {
+        LAST_ERROR.with(|e| e.set(4));
+    }
+    bad
 }
 
 pub(super) fn matches_pattern(compiled: &Compiled, subject: &str) -> bool {
@@ -135,6 +144,9 @@ pub fn preg_match(args: &[Value], matches: Option<&mut Value>) -> Result<Value> 
     let (pattern, subject) = (a.string(0, "pattern")?, a.string(1, "subject")?);
     let flags = a.int_or(2, "flags", 0)?;
     let Some(compiled) = compile(&pattern) else { return Ok(invalid_pattern()) };
+    if bad_utf8(&compiled, &subject) {
+        return Ok(bad_offset(matches));
+    }
     let Some(start) = resolve_start(&subject, a.int_or(3, "offset", 0)?) else {
         return Ok(bad_offset(matches));
     };
@@ -166,6 +178,9 @@ pub fn preg_match_all(args: &[Value], matches: Option<&mut Value>) -> Result<Val
     let (pattern, subject) = (a.string(0, "pattern")?, a.string(1, "subject")?);
     let flags = a.int_or(2, "flags", 0)?;
     let Some(compiled) = compile(&pattern) else { return Ok(invalid_pattern()) };
+    if bad_utf8(&compiled, &subject) {
+        return Ok(bad_offset(matches));
+    }
     let Some(start) = resolve_start(&subject, a.int_or(3, "offset", 0)?) else {
         return Ok(bad_offset(matches));
     };
@@ -291,6 +306,9 @@ fn replace_subject(rules: &[(String, Option<String>)], subject: &str, limit: Opt
     let mut current = subject.to_owned();
     for (pattern, template) in rules {
         let Some(compiled) = compile(pattern) else { return Ok(Value::Null) };
+        if bad_utf8(&compiled, &current) {
+            return Ok(Value::Null);
+        }
         current = replace_text(&compiled, &current, template.as_deref().unwrap_or(""), limit)?;
     }
     Ok(Value::Str(current))
@@ -321,6 +339,9 @@ async fn callback_subject(patterns: &[String], callable: &Value, subject: &str, 
     let mut current = subject.to_owned();
     for pattern in patterns {
         let Some(compiled) = compile(pattern) else { return Ok(Value::Null) };
+        if bad_utf8(&compiled, &current) {
+            return Ok(Value::Null);
+        }
         let found = find_all(&compiled, &current, 0, limit);
         let mut replacements = Vec::with_capacity(found.len());
         for caps in &found {
@@ -374,6 +395,9 @@ pub fn preg_split(args: &[Value]) -> Result<Value> {
     let limit = a.opt_int(2, "limit")?.filter(|l| *l > 0).map(|l| l as usize);
     let flags = a.int_or(3, "flags", 0)?;
     let Some(compiled) = compile(&pattern) else { return Ok(Value::Bool(false)) };
+    if bad_utf8(&compiled, &subject) {
+        return Ok(Value::Bool(false));
+    }
     let mut splitter = Splitter {
         no_empty: flags & SPLIT_NO_EMPTY != 0,
         delim_capture: flags & SPLIT_DELIM_CAPTURE != 0,
