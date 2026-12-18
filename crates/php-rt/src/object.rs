@@ -58,6 +58,14 @@ pub trait Object: Send + Sync {
         None
     }
 
+    fn int_value(&self) -> Option<i64> {
+        None
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+
     fn as_instance(&self) -> Option<&crate::Instance> {
         None
     }

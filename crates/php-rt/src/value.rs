@@ -82,7 +82,7 @@ impl Value {
                 None => 0,
             },
             Value::Array(a) => i64::from(!a.is_empty()),
-            Value::Object(_) => 1,
+            Value::Object(o) => o.0.int_value().unwrap_or(1),
         }
     }
 
