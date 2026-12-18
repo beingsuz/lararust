@@ -68,6 +68,7 @@ class TranslatorGaps
             iterator_to_array((static fn () => yield from ['a' => 1, 'b' => 2])()),
             $this->globals(),
             $this->destructureArrayAccess(),
+            [$this::class, (new GapBag())::class, ChildCalled::class],
             ChildCalled::who(),
         ];
     }

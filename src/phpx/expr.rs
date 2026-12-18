@@ -1352,6 +1352,14 @@ fn class_constant(scope: &Scope, node: Node) -> String {
     let constant = file.text(*name);
     let class_text = file.text(*class);
     let lower = class_text.to_ascii_lowercase();
+    if !matches!(class.kind(), "name" | "qualified_name" | "relative_scope") {
+        let value = expr(scope, *class);
+        let class_name = format!("{{ let __scope = {value}; match &__scope {{ php_rt::Value::Object(o) => o.class().to_owned(), other => other.to_php_string() }} }}");
+        if constant.eq_ignore_ascii_case("class") {
+            return format!("php_rt::Value::from({class_name})");
+        }
+        return format!("{}::class_const(&{class_name}, {constant:?}).await?", file.host);
+    }
     if constant.eq_ignore_ascii_case("class") {
         if lower == "static" {
             return "php_rt::Value::from(&*ctx.static_class)".into();
