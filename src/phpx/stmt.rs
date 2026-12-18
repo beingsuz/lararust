@@ -185,7 +185,12 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
         "unset_statement" => unset(scope, node, indent),
         "function_definition" => {
             let (qualified, ident) = file.function(node, false);
-            format!("{indent}{}::define_function({qualified:?}, {ident});\n", file.host)
+            let refs = file.ref_functions.borrow().iter().find(|(_, i, _)| *i == format!("{ident}_refs")).cloned();
+            let mut out = format!("{indent}{}::define_function({qualified:?}, {ident});\n", file.host);
+            if let Some((_, refs_ident, mask)) = refs {
+                out.push_str(&format!("{indent}{}::define_function_refs({qualified:?}, {refs_ident}, &[{mask}]);\n", file.host));
+            }
+            out
         }
         "function_static_declaration" => {
             let mut out = String::new();

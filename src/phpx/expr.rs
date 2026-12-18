@@ -1032,6 +1032,10 @@ fn function_call(scope: &Scope, node: Node) -> String {
             None if raw.contains('\\') || namespace.is_empty() => raw.to_owned(),
             None => format!("{namespace}\\{raw}"),
         };
+        let bare = qualified.rsplit('\\').next().unwrap_or(&qualified).to_owned();
+        if let Some(code) = ref_call(scope, &bare, &nodes, &values, |args| format!("{}::function_refs({qualified:?}, {args})", file.host)) {
+            return code;
+        }
         return format!("{}::function({qualified:?}, {}).await?", file.host, vec_args(&values));
     };
     let path = format!("php_rt::builtins::{name}");

@@ -136,6 +136,9 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
             }
             let _ = writeln!(registrations, "    paymenter_ext::classes::register_file({id:?}, {module}::file_{});", phpx::rust_ident(&id));
         }
+        for (qualified, ident, mask) in &translated.ref_functions {
+            let _ = writeln!(registrations, "    paymenter_ext::classes::register_function_refs({qualified:?}, {module}::{ident}, &[{mask}]);");
+        }
         for (qualified, ident) in &translated.functions {
             let _ = writeln!(registrations, "    paymenter_ext::classes::register_function({qualified:?}, {module}::{ident});");
         }

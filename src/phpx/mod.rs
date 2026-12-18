@@ -37,7 +37,7 @@ pub fn collect_ref_methods(source: &str, into: &mut BTreeSet<String>) {
     let file = scan(source);
     let mut stack = vec![tree.root_node()];
     while let Some(node) = stack.pop() {
-        if node.kind() == "method_declaration"
+        if matches!(node.kind(), "method_declaration" | "function_definition")
             && let (Some(name), Some(params)) = (node.child_by_field_name("name"), node.child_by_field_name("parameters"))
             && params.named_children(&mut params.walk()).any(|p| p.child_by_field_name("reference_modifier").is_some())
         {
@@ -66,6 +66,7 @@ fn scan<'s>(source: &'s str) -> File<'s> {
         unsupported: RefCell::new(Vec::new()),
         anonymous: RefCell::new(Vec::new()),
         functions: RefCell::new(Vec::new()),
+        ref_functions: RefCell::new(Vec::new()),
         nested_functions: RefCell::new(Vec::new()),
         pending_uses: RefCell::new(BTreeMap::new()),
         file_id: String::new(),
@@ -386,6 +387,7 @@ pub struct FileOut {
     pub classes: Vec<ClassOut>,
     pub main: Option<String>,
     pub functions: Vec<(String, String)>,
+    pub ref_functions: Vec<(String, String, String)>,
     pub unsupported: Vec<String>,
 }
 
@@ -409,6 +411,7 @@ pub fn translate(source: &str, options: &Options) -> FileOut {
         unsupported: RefCell::new(Vec::new()),
         anonymous: RefCell::new(Vec::new()),
         functions: RefCell::new(Vec::new()),
+        ref_functions: RefCell::new(Vec::new()),
         nested_functions: RefCell::new(Vec::new()),
         pending_uses: RefCell::new(BTreeMap::new()),
         file_id: options.file_id.clone(),
@@ -431,6 +434,10 @@ pub fn translate(source: &str, options: &Options) -> FileOut {
     FileOut {
         classes,
         main,
+        ref_functions: {
+            let nested = file.nested_functions.borrow().clone();
+            file.ref_functions.take().into_iter().filter(|(_, i, _)| !nested.iter().any(|n| format!("{n}_refs") == *i)).collect()
+        },
         functions: {
             let nested = file.nested_functions.take();
             functions.into_iter().filter(|(_, i, _)| !nested.contains(i)).map(|(n, i, _)| (n, i)).collect()
@@ -448,6 +455,7 @@ pub(crate) struct File<'s> {
     pub unsupported: RefCell<Vec<String>>,
     pub anonymous: RefCell<Vec<ClassOut>>,
     pub functions: RefCell<Vec<(String, String, String)>>,
+    pub ref_functions: RefCell<Vec<(String, String, String)>>,
     pub nested_functions: RefCell<Vec<String>>,
     pub pending_uses: RefCell<BTreeMap<String, String>>,
     pub file_id: String,
@@ -482,17 +490,52 @@ impl<'s> File<'s> {
             scope::by_ref_captures(self, body, &mut scope.refs);
             scope.dynamic = scope::needs_dynamic(self, body);
         }
-        let mut code = format!(
-            "pub fn {ident}(args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n    Box::pin(async move {{\n        let ctx = php_rt::Ctx::for_static(\"\", \"\");\n        let _ = &ctx;\n"
-        );
+        let param_nodes: Vec<Node> = params.map(|p| p.named_children(&mut p.walk()).collect()).unwrap_or_default();
+        let by_ref: Vec<(usize, String)> = param_nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.child_by_field_name("reference_modifier").is_some())
+            .filter_map(|(i, p)| p.child_by_field_name("name").map(|n| (i, self.text(n).trim_start_matches('$').to_owned())))
+            .collect();
+        let mut code = if by_ref.is_empty() {
+            format!(
+                "pub fn {ident}(args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n    Box::pin(async move {{\n        let ctx = php_rt::Ctx::for_static(\"\", \"\");\n        let _ = &ctx;\n"
+            )
+        } else {
+            format!(
+                "pub fn {ident}(args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n    Box::pin(async move {{ Ok({ident}_refs(args).await?.0) }})\n}}\n\npub fn {ident}_refs(args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<(php_rt::Value, Vec<php_rt::Value>)>> {{\n    Box::pin(async move {{\n        let mut args = args;\n        let ctx = php_rt::Ctx::for_static(\"\", \"\");\n        let _ = &ctx;\n"
+            )
+        };
         if scope.dynamic {
             code.push_str("        let __vars = php_rt::VarTable::new();\n");
         }
         code.push_str(&class::prologue_with(&scope, params, body, "        ", &Default::default()));
-        if let Some(body) = body {
-            code.push_str(&stmt::block_inner(&scope, body, "        "));
+        if by_ref.is_empty() {
+            if let Some(body) = body {
+                code.push_str(&stmt::block_inner(&scope, body, "        "));
+            }
+            code.push_str("        #[allow(unreachable_code)]\n        Ok(php_rt::Value::Null)\n    })\n}\n");
+        } else {
+            let mut rooted = std::collections::BTreeSet::new();
+            for (_, param) in &by_ref {
+                if scope.is_ref(param) && !scope.dynamic {
+                    code.push_str(&format!("        let __root_{0} = __ref_{0}.clone();\n", rust_ident(param)));
+                    rooted.insert(param.clone());
+                }
+            }
+            code.push_str("        let __outcome: php_rt::Result<php_rt::Value> = async {\n");
+            if let Some(body) = body {
+                code.push_str(&stmt::block_inner(&scope, body, "        "));
+            }
+            code.push_str("        #[allow(unreachable_code)]\n        Ok(php_rt::Value::Null)\n        }.await;\n");
+            for (position, param) in &by_ref {
+                let value = if rooted.contains(param) { format!("__root_{}.get()", rust_ident(param)) } else { scope.read(param) };
+                code.push_str(&format!("        if args.len() > {position} {{ args[{position}] = {value}; }}\n"));
+            }
+            code.push_str("        Ok((__outcome?, args))\n    })\n}\n");
+            let mask: Vec<String> = by_ref.iter().map(|(i, _)| i.to_string()).collect();
+            self.ref_functions.borrow_mut().push((qualified.clone(), format!("{ident}_refs"), mask.join(", ")));
         }
-        code.push_str("        #[allow(unreachable_code)]\n        Ok(php_rt::Value::Null)\n    })\n}\n");
         self.functions.borrow_mut().push((qualified.clone(), ident.clone(), code));
         (qualified, ident)
     }
