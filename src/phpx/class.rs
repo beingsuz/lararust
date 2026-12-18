@@ -735,6 +735,16 @@ pub fn prologue_with(
                     None => format!("php_rt::arg(&args, {i})"),
                 },
             };
+            let value = match param.child_by_field_name("type").map(|t| file.text(t).trim().to_owned()) {
+                Some(spec)
+                    if param.kind() != "variadic_parameter"
+                        && param.child_by_field_name("reference_modifier").is_none()
+                        && spec.split('|').any(|part| matches!(part.trim_start_matches('?').to_ascii_lowercase().as_str(), "int" | "float" | "string" | "bool")) =>
+                {
+                    format!("php_rt::coerce::coerce_param({value}, {spec:?})")
+                }
+                _ => value,
+            };
             let _ = writeln!(out, "{indent}{}", scope.declare(&pname, &value));
             if param.kind() == "property_promotion_parameter" {
                 let key = if scope.private_props.contains(pname.trim_start_matches('$')) {
