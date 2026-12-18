@@ -17,7 +17,7 @@ pub use builder::{ArrayBuilder, spread_args};
 pub use coerce::coerce_return;
 pub use consts::constant;
 pub use exception::ExceptionObject;
-pub use callable::{Closure, arg, invoke, invoke_ref};
+pub use callable::{Closure, Resolver, arg, invoke, invoke_ref, set_function_exists, set_resolver};
 pub use error::{Error, Result, unsupported};
 pub use object::{BoxFuture, Object, ObjectRef};
 pub use value::Value;

@@ -95,7 +95,19 @@ impl Value {
 pub async fn invoke(callable: &Value, args: Vec<Value>) -> Result<Value> {
     match callable {
         Value::Object(o) => o.call("__invoke", args).await,
-        Value::Str(name) => crate::builtins::dispatch(name, args).await,
+        Value::Str(name) if crate::builtins::is_known_function(name) => crate::builtins::dispatch(name, args).await,
+        Value::Str(name) => match resolver() {
+            Some(resolve) => resolve(name.clone(), args).await,
+            None => crate::builtins::dispatch(name, args).await,
+        },
+        Value::Array(a) if a.len() == 2 && matches!(a.get(&Value::Int(0)), Some(Value::Str(_))) => {
+            let class = a.get(&Value::Int(0)).map(Value::to_php_string).unwrap_or_default();
+            let method = a.get(&Value::Int(1)).map(Value::to_php_string).unwrap_or_default();
+            match resolver() {
+                Some(resolve) => resolve(format!("{class}::{method}"), args).await,
+                None => Err(Error::type_error(format!("{class}::{method} is not callable"))),
+            }
+        }
         Value::Array(a) if a.len() == 2 => {
             let target = a.get(&Value::Int(0)).cloned().unwrap_or_default();
             let method = a.get(&Value::Int(1)).map(Value::to_php_string).unwrap_or_default();
@@ -107,4 +119,26 @@ pub async fn invoke(callable: &Value, args: Vec<Value>) -> Result<Value> {
 
 pub fn arg(args: &[Value], i: usize) -> Value {
     args.get(i).cloned().unwrap_or_default()
+}
+
+pub type Resolver = fn(String, Vec<Value>) -> BoxFuture<'static, Result<Value>>;
+
+static RESOLVER: std::sync::RwLock<Option<Resolver>> = std::sync::RwLock::new(None);
+
+pub fn set_resolver(resolver: Resolver) {
+    *RESOLVER.write().expect("resolver") = Some(resolver);
+}
+
+fn resolver() -> Option<Resolver> {
+    *RESOLVER.read().expect("resolver")
+}
+
+static EXISTS: std::sync::RwLock<Option<fn(&str) -> bool>> = std::sync::RwLock::new(None);
+
+pub fn set_function_exists(check: fn(&str) -> bool) {
+    *EXISTS.write().expect("exists") = Some(check);
+}
+
+pub fn user_function_exists(name: &str) -> bool {
+    EXISTS.read().expect("exists").is_some_and(|check| check(name))
 }

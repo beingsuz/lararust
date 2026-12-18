@@ -264,7 +264,7 @@ pub fn validate_callback(func: &str, position: usize, nullable: bool, value: &Va
     let expected = if nullable { "a valid callback or null" } else { "a valid callback" };
     let reason = match value {
         Value::Object(_) => return Ok(()),
-        Value::Str(name) if super::is_known_function(name) => return Ok(()),
+        Value::Str(name) if super::is_known_function(name) || crate::callable::user_function_exists(name) => return Ok(()),
         Value::Str(name) => format!("function \"{name}\" not found or invalid function name"),
         Value::Array(parts) if parts.len() != 2 => "array callback must have exactly two members".to_owned(),
         Value::Array(_) => return Ok(()),
