@@ -43,7 +43,7 @@ fn output_buffering(name: &str) -> Option<Value> {
 
 pub fn instance_of(value: &Value, class: &str) -> bool {
     match value {
-        Value::Object(o) => o.instance_of(class) || crate::classes::is_subclass(o.class(), class),
+        Value::Object(o) => o.instance_of(class) || crate::classes::is_subclass(o.class(), class) || php_rt::class::is_a(o.class(), class),
         _ => false,
     }
 }
@@ -110,8 +110,34 @@ fn facade_alias(class: &str) -> &str {
     }
 }
 
+pub async fn scoped_call(ctx: &php_rt::Ctx, class: &str, method: &str, args: Vec<Value>) -> Result<Value> {
+    let class = class.trim_start_matches('\\');
+    if php_rt::class::class(class).is_some()
+        && let Some(info) = php_rt::class::find_method(class, method)
+        && !info.is_static
+        && let Value::Object(o) = &ctx.this
+        && php_rt::class::is_a(o.class(), class)
+    {
+        return php_rt::class::call_in(ctx, class, method, args).await;
+    }
+    static_call(class, method, args).await
+}
+
+pub async fn call_parent(ctx: &php_rt::Ctx, parent: &str, method: &str, args: Vec<Value>) -> Result<Value> {
+    if php_rt::class::class(parent).is_some() {
+        if php_rt::class::find_method(parent, method).is_none() && method.eq_ignore_ascii_case("__construct") {
+            return Ok(Value::Null);
+        }
+        return php_rt::class::call_in(ctx, parent, method, args).await;
+    }
+    parent_call(&ctx.this, parent, method, args).await
+}
+
 pub async fn static_call(class: &str, method: &str, args: Vec<Value>) -> Result<Value> {
     let class = facade_alias(class.trim_start_matches('\\'));
+    if php_rt::class::class(class).is_some() {
+        return php_rt::class::call_static(class, method, args).await;
+    }
     if let Some(result) = http::static_call(class, method, args.clone()).await {
         return result;
     }
@@ -150,6 +176,9 @@ pub async fn parent_call(this: &Value, parent: &str, method: &str, args: Vec<Val
 
 pub async fn class_const(class: &str, name: &str) -> Result<Value> {
     let class = class.trim_start_matches('\\');
+    if let Some(value) = php_rt::class::class_constant(class, name).await? {
+        return Ok(value);
+    }
     for candidate in crate::classes::ancestry(class) {
         if let Some(entry) = crate::classes::lookup(&candidate)
             && let Some(value) = (entry.constant)(name.to_owned()).await?
@@ -165,6 +194,9 @@ pub async fn class_const(class: &str, name: &str) -> Result<Value> {
 
 pub async fn new_object(class: &str, args: Vec<Value>) -> Result<Value> {
     let class = class.trim_start_matches('\\');
+    if php_rt::class::class(class).is_some() {
+        return php_rt::class::instantiate(class, args).await;
+    }
     if let Some(result) = orm::new_object(class, args.clone()).await {
         return result;
     }
@@ -176,6 +208,10 @@ pub async fn new_object(class: &str, args: Vec<Value>) -> Result<Value> {
     }
     if let Some(result) = crate::classes::create(class, args.clone()).await {
         return result;
+    }
+    let short = class.rsplit('\\').next().unwrap_or(class);
+    if short.ends_with("Exception") || short.ends_with("Error") || short == "Throwable" {
+        return Value::try_new_exception(class, args);
     }
     if let Some(result) = runtime()?.new_object(class, args).await {
         return result;
@@ -219,4 +255,17 @@ pub async fn require_file(path: &str) -> Result<Value> {
         Some(run) => run(vec![]).await,
         None => Err(Error::of("Error", format!("Failed opening required '{path}': no translated file matches"))),
     }
+}
+
+fn foreign(this: Value, parent: String, method: String, args: Vec<Value>) -> php_rt::BoxFuture<'static, Option<Result<Value>>> {
+    Box::pin(async move {
+        if let Some(result) = base::call(&this, &parent, &method, args.clone()).await {
+            return Some(result);
+        }
+        orm::parent_call(&this, &parent, &method, args).await
+    })
+}
+
+pub fn install_hooks() {
+    php_rt::class::set_foreign_hook(foreign);
 }

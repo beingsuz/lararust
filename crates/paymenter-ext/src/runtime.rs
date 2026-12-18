@@ -68,6 +68,7 @@ pub trait Runtime: Send + Sync {
 static RUNTIME: RwLock<Option<Arc<dyn Runtime>>> = RwLock::new(None);
 
 pub fn install(runtime: Arc<dyn Runtime>) {
+    crate::host::install_hooks();
     *RUNTIME.write().expect("runtime lock") = Some(runtime);
 }
 
