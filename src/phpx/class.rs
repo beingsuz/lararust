@@ -14,6 +14,7 @@ pub struct ClassOut {
     pub meta: BTreeMap<String, String>,
     pub methods: Vec<String>,
     pub rust: String,
+    pub rust_name: String,
 }
 
 pub fn translate(file: &File, node: Node) -> ClassOut {
@@ -185,7 +186,8 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
         out,
         "    pub fn lookup(name: &str) -> Option<php_rt::MethodInfo> {{\n        match name {{\n{lookup_arms}            _ => None,\n        }}\n    }}\n}}\n"
     );
-    ClassOut { name, fqcn, parent, meta, methods: method_list, rust: out }
+    let rust_name = super::rust_ident(&name);
+    ClassOut { name, fqcn, parent, meta, methods: method_list, rust: out, rust_name }
 }
 
 fn attributes(file: &File, node: Node) -> BTreeMap<String, String> {

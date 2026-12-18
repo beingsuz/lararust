@@ -140,7 +140,7 @@ fn lib_rs(
         let _ = writeln!(out, "    paymenter_ext::classes::register_function({qualified:?}, {ident});");
     }
     for class in classes {
-        let ident = phpx::rust_ident(&class.name);
+        let ident = class.rust_name.clone();
         let _ = writeln!(
             out,
             "    {ident}::register();"

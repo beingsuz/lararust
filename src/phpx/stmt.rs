@@ -156,8 +156,13 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
         }
         "class_declaration" | "interface_declaration" | "trait_declaration" | "enum_declaration" => {
             if matches!(node.kind(), "class_declaration" | "enum_declaration" | "interface_declaration") {
-                let class = super::class::translate(file, node);
+                let mut class = super::class::translate(file, node);
+                let variant = format!("variant_{}", file.anonymous.borrow().len());
+                class.rust = format!("pub mod {variant} {{\nuse super::*;\n{}}}\n", class.rust);
+                class.rust_name = format!("{variant}::{}", class.rust_name);
+                let register = format!("{indent}{}::register();\n", class.rust_name);
                 file.anonymous.borrow_mut().push(class);
+                return register;
             }
             String::new()
         }

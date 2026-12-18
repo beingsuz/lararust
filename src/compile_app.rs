@@ -297,7 +297,7 @@ fn write_package(dir: &Path, name: &str, translated: &[(String, phpx::FileOut)],
         let _ = writeln!(lib, "pub mod {module} {{\nuse super::__host;\n");
         for class in &file.classes {
             lib.push_str(&class.rust);
-            let _ = writeln!(register, "    {module}::{}::register();", phpx::rust_ident(&class.name));
+            let _ = writeln!(register, "    {module}::{}::register();", class.rust_name.clone());
         }
         if let Some(main) = &file.main {
             lib.push_str(main);

@@ -116,7 +116,7 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
         let _ = writeln!(code, "pub mod {module} {{\nuse super::__host;\n");
         for class in &translated.classes {
             code.push_str(&class.rust);
-            let ident = phpx::rust_ident(&class.name);
+            let ident = class.rust_name.clone();
             let _ = writeln!(
                 registrations,
                 "    {module}::{ident}::register();"
