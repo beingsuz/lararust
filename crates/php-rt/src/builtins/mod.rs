@@ -1,4 +1,5 @@
 mod args;
+mod process;
 mod classes_info;
 pub mod mt;
 mod finfo;
@@ -430,6 +431,30 @@ builtins! {
         "str_getcsv" => crate::fs::funcs::str_getcsv,
         "fputcsv" => crate::fs::funcs::fputcsv,
         "is_writeable" => crate::fs::funcs::is_writable,
+        "debug_backtrace" => process::debug_backtrace,
+        "error_get_last" => process::error_get_last,
+        "spl_autoload_unregister" => process::spl_autoload_unregister,
+        "gc_enable" => process::gc_enable,
+        "gc_disable" => process::gc_disable,
+        "gc_enabled" => process::gc_enabled,
+        "setlocale" => process::setlocale,
+        "php_uname" => process::php_uname,
+        "posix_getpwuid" => process::posix_getpwuid,
+        "posix_getgrgid" => process::posix_getgrgid,
+        "usleep" => process::usleep,
+        "flush" => process::flush,
+        "ignore_user_abort" => process::ignore_user_abort,
+        "connection_aborted" => process::connection_aborted,
+        "escapeshellarg" => process::escapeshellarg,
+        "proc_close" => process::proc_close,
+        "session_create_id" => process::session_create_id,
+        "stream_isatty" => process::stream_isatty,
+        "stream_resolve_include_path" => process::stream_resolve_include_path,
+        "stream_context_set_option" => process::stream_context_set_option,
+        "opcache_invalidate" => process::opcache_invalidate,
+        "memory_reset_peak_usage" => process::memory_reset_peak_usage,
+        "get_cfg_var" => process::get_cfg_var,
+        "curl_version" => process::curl_version,
         "class_alias" => classes_info::class_alias,
         "class_parents" => classes_info::class_parents,
         "class_uses" => classes_info::class_uses,
@@ -450,6 +475,8 @@ builtins! {
         "hash_file" => crypto::hash_file,
     }
     asynchronous {
+        "trigger_error" => process::trigger_error,
+        "user_error" => process::user_error,
         "iterator_to_array" => callback::iterator_to_array,
         "iterator_count" => callback::iterator_count,
         "array_map" => callback::array_map,
@@ -488,6 +515,8 @@ builtins! {
         "preg_match_all" => preg::preg_match_all,
     }
     outs {
+        "exec" => process::exec [1, 2],
+        "proc_open" => process::proc_open [2],
         "openssl_encrypt" => crypto::openssl_encrypt [5],
     }
 }
@@ -654,3 +683,4 @@ pub use crypto::{openssl_encrypt, openssl_decrypt, openssl_cipher_iv_length, ran
 pub use finfo::{finfo_open, finfo_file, finfo_close};
 pub use mt::{mt_srand, mt_srand as srand, mt_getrandmax, mt_getrandmax as getrandmax};
 pub use classes_info::{class_alias, class_parents, class_uses, trait_exists, get_class_methods, get_class_vars};
+pub use process::{debug_backtrace, error_get_last, spl_autoload_unregister, gc_enable, gc_disable, gc_enabled, setlocale, php_uname, posix_getpwuid, posix_getgrgid, usleep, flush, ignore_user_abort, connection_aborted, escapeshellarg, proc_close, session_create_id, stream_isatty, stream_resolve_include_path, stream_context_set_option, opcache_invalidate, memory_reset_peak_usage, get_cfg_var, curl_version, exec, proc_open, trigger_error, user_error};
