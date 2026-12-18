@@ -230,6 +230,7 @@ impl Value {
     pub async fn fetch_index_strict(&self, key: impl Into<Value>) -> Result<Value> {
         let key = key.into();
         match self {
+            Value::Object(o) if o.instance_of("ArrayAccess") => o.call("offsetGet", vec![key]).await,
             Value::Object(o) => o.fetch(&key.to_php_string()).await,
             other => other.index_strict(key),
         }
@@ -276,6 +277,12 @@ impl Value {
     pub async fn fetch_index(&self, key: impl Into<Value>) -> Result<Value> {
         let key = key.into();
         match self {
+            Value::Object(o) if o.instance_of("ArrayAccess") => {
+                if !o.call("offsetExists", vec![key.clone()]).await?.truthy() {
+                    return Ok(Value::Null);
+                }
+                o.call("offsetGet", vec![key]).await
+            }
             Value::Object(o) => o.fetch(&key.to_php_string()).await,
             other => Ok(other.index(key)),
         }
@@ -451,4 +458,30 @@ pub fn leading_numeric(s: &str) -> Option<(Numeric, bool)> {
     let number = parse_number(&start[..end])?;
     let whole = numeric_string(s).is_some();
     Some((number, whole))
+}
+
+pub fn set_index(target: &mut Value, key: Option<Value>, value: Value) -> Result<()> {
+    if let Value::Object(o) = target {
+        let object = o.clone();
+        return crate::class::block_on(object.call("offsetSet", vec![key.unwrap_or_default(), value])).map(|_| ());
+    }
+    match key {
+        Some(key) => *target.index_mut(key)? = value,
+        None => *target.push_mut()? = value,
+    }
+    Ok(())
+}
+
+pub fn unset_index(target: &mut Value, key: Value) -> Result<()> {
+    match target {
+        Value::Object(o) => {
+            let object = o.clone();
+            crate::class::block_on(object.call("offsetUnset", vec![key])).map(|_| ())
+        }
+        Value::Array(_) => {
+            target.array_mut()?.remove(&key);
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }

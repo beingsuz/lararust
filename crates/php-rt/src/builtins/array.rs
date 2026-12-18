@@ -28,6 +28,10 @@ pub fn count(args: &[Value]) -> Result<Value> {
             let recursive = args.get(1).is_some_and(|m| m.to_int() == 1);
             Ok(Value::Int(if recursive { count_recursive(a) } else { a.len() as i64 }))
         }
+        Some(Value::Object(o)) if o.instance_of("Countable") => {
+            let object = o.clone();
+            Ok(Value::Int(crate::class::block_on(object.call("count", vec![]))?.to_int()))
+        }
         Some(Value::Object(o)) if o.class().ends_with("Collection") && o.to_array().is_some() => {
             Ok(Value::Int(o.to_array().and_then(|a| a.as_array().map(|a| a.len() as i64)).unwrap_or(0)))
         }

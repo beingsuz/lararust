@@ -289,6 +289,8 @@ builtins! {
         "htmlspecialchars_decode" => html::htmlspecialchars_decode,
     }
     asynchronous {
+        "iterator_to_array" => callback::iterator_to_array,
+        "iterator_count" => callback::iterator_count,
         "array_map" => callback::array_map,
         "array_filter" => callback::array_filter,
         "array_reduce" => callback::array_reduce,
@@ -336,6 +338,7 @@ pub use array::array_flip;
 pub use array::array_is_list;
 pub use array::array_key_exists;
 pub use array::array_key_first;
+pub use callback::{iterator_count, iterator_to_array};
 pub use objects::{get_class, get_parent_class, method_exists, property_exists, class_exists, interface_exists, enum_exists, is_a, is_subclass_of, get_object_vars, spl_object_id, spl_object_hash, class_implements};
 pub use array_ref::{current, current as pos, key};
 pub use array::array_key_last;

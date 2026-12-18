@@ -62,6 +62,10 @@ pub trait Object: Send + Sync {
         None
     }
 
+    fn as_bound_closure(&self) -> Option<&crate::bound::BoundClosure> {
+        None
+    }
+
     fn unset(&self, name: &str) -> Result<()> {
         self.set(name, Value::Null)
     }

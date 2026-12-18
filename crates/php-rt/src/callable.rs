@@ -37,6 +37,12 @@ fn ref_closure_of(callable: &Value) -> Option<Arc<RefClosureFn>> {
 }
 
 pub async fn invoke_ref(callable: &Value, args: Vec<Value>) -> Result<(Value, Vec<Value>)> {
+    if let Value::Object(o) = callable {
+        let object = o.0.clone();
+        if let Some(bound) = object.as_bound_closure() {
+            return bound.invoke_with_refs(args).await;
+        }
+    }
     match ref_closure_of(callable) {
         Some(f) => f(args).await,
         None => {

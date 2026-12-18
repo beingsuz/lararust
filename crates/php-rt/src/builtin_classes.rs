@@ -181,5 +181,86 @@ pub fn ensure() {
         ] {
             insert_class(def);
         }
+        crate::bound::register();
+        register_iterators();
     });
+}
+
+fn storage(ctx: &Ctx) -> Value {
+    ctx.this.prop("__storage")
+}
+
+fn position(ctx: &Ctx) -> i64 {
+    ctx.this.prop("__position").to_int()
+}
+
+fn array_iterator(name: &str) -> Option<MethodInfo> {
+    let func: crate::class::MethodFn = match name {
+        "__construct" => |ctx, args| Box::pin(async move {
+            put(&ctx.this, "__storage", if args.is_empty() { Value::from(Vec::<Value>::new()) } else { arg(&args, 0) });
+            put(&ctx.this, "__position", Value::Int(0));
+            Ok(Value::Null)
+        }),
+        "rewind" => |ctx, _| Box::pin(async move {
+            put(&ctx.this, "__position", Value::Int(0));
+            Ok(Value::Null)
+        }),
+        "valid" => |ctx, _| Box::pin(async move {
+            Ok(Value::Bool((position(&ctx) as usize) < storage(&ctx).as_array().map_or(0, |a| a.len())))
+        }),
+        "current" => |ctx, _| Box::pin(async move {
+            Ok(storage(&ctx).as_array().and_then(|a| a.iter().nth(position(&ctx) as usize).map(|(_, v)| v.clone())).unwrap_or_default())
+        }),
+        "key" => |ctx, _| Box::pin(async move {
+            Ok(storage(&ctx).as_array().and_then(|a| a.iter().nth(position(&ctx) as usize).map(|(k, _)| k.to_value())).unwrap_or_default())
+        }),
+        "next" => |ctx, _| Box::pin(async move {
+            put(&ctx.this, "__position", Value::Int(position(&ctx) + 1));
+            Ok(Value::Null)
+        }),
+        "count" => |ctx, _| Box::pin(async move { Ok(Value::Int(storage(&ctx).as_array().map_or(0, |a| a.len()) as i64)) }),
+        "getarraycopy" => |ctx, _| Box::pin(async move { Ok(storage(&ctx)) }),
+        "offsetget" => |ctx, args| Box::pin(async move { Ok(storage(&ctx).index(arg(&args, 0))) }),
+        "offsetexists" => |ctx, args| Box::pin(async move { Ok(Value::Bool(storage(&ctx).as_array().is_some_and(|a| a.contains_key(&arg(&args, 0))))) }),
+        "offsetset" => |ctx, args| Box::pin(async move {
+            let mut items = storage(&ctx);
+            crate::set_index(&mut items, Some(arg(&args, 0)).filter(|k| !k.is_null()), arg(&args, 1))?;
+            put(&ctx.this, "__storage", items);
+            Ok(Value::Null)
+        }),
+        "offsetunset" => |ctx, args| Box::pin(async move {
+            let mut items = storage(&ctx);
+            crate::unset_index(&mut items, arg(&args, 0))?;
+            put(&ctx.this, "__storage", items);
+            Ok(Value::Null)
+        }),
+        _ => return None,
+    };
+    Some(MethodInfo { func, is_static: false, visibility: Visibility::Public, class: "ArrayIterator" })
+}
+
+static ARRAY_ITERATOR: ClassDef = ClassDef {
+    interfaces: &["Iterator", "ArrayAccess", "Countable"],
+    methods: array_iterator,
+    ..ClassDef::new("ArrayIterator")
+};
+
+static ARRAY_OBJECT: ClassDef = ClassDef {
+    parent: Some("ArrayIterator"),
+    interfaces: &["IteratorAggregate"],
+    methods: |name| match name {
+        "getiterator" => Some(MethodInfo {
+            func: |ctx, _| Box::pin(async move { crate::class::instantiate("ArrayIterator", vec![storage(&ctx)]).await }),
+            is_static: false,
+            visibility: Visibility::Public,
+            class: "ArrayObject",
+        }),
+        _ => None,
+    },
+    ..ClassDef::new("ArrayObject")
+};
+
+pub fn register_iterators() {
+    insert_class(&ARRAY_ITERATOR);
+    insert_class(&ARRAY_OBJECT);
 }

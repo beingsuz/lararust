@@ -161,3 +161,26 @@ pub async fn call_user_func_array(args: &[Value]) -> Result<Value> {
     invoke(&a.value(0), list).await
 }
 
+
+pub async fn iterator_to_array(args: &[crate::Value]) -> crate::Result<crate::Value> {
+    let preserve = args.get(1).is_none_or(crate::Value::truthy);
+    let mut iterator = crate::Iter::new(crate::arg(args, 0));
+    let mut out = crate::Array::new();
+    while let Some((key, value)) = iterator.next().await? {
+        if preserve {
+            out.insert(key, value);
+        } else {
+            out.push(value);
+        }
+    }
+    Ok(crate::Value::from(out))
+}
+
+pub async fn iterator_count(args: &[crate::Value]) -> crate::Result<crate::Value> {
+    let mut iterator = crate::Iter::new(crate::arg(args, 0));
+    let mut count = 0;
+    while iterator.next().await?.is_some() {
+        count += 1;
+    }
+    Ok(crate::Value::Int(count))
+}

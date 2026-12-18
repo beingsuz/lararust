@@ -1,4 +1,5 @@
 mod array;
+pub mod bound;
 mod builder;
 mod builtin_classes;
 pub mod class;
@@ -29,7 +30,7 @@ pub use location::{Location, LocationGuard};
 pub use callable::{Closure, Resolver, arg, invoke, invoke_ref, set_function_exists, set_resolver};
 pub use error::{Error, Result, unsupported};
 pub use object::{BoxFuture, Object, ObjectRef};
-pub use value::Value;
+pub use value::{Value, set_index, unset_index};
 
 #[macro_export]
 macro_rules! arr {
