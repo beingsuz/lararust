@@ -435,8 +435,13 @@ pub async fn call_static(class_name: &str, method: &str, args: Vec<Value>) -> Re
 
 pub async fn call_in(ctx: &Ctx, from_class: &str, method: &str, args: Vec<Value>) -> Result<Value> {
     let Some(info) = find_method(from_class, method) else {
-        if let Some(result) = call_foreign(&ctx.this, from_class, method, args).await {
+        if let Some(result) = call_foreign(&ctx.this, from_class, method, args.clone()).await {
             return result;
+        }
+        let magic_name = if matches!(ctx.this, Value::Object(_)) { "__call" } else { "__callstatic" };
+        if let Some(magic) = find_method(from_class, magic_name) {
+            let magic_ctx = Ctx { this: if magic.is_static { Value::Null } else { ctx.this.clone() }, class: magic.class, static_class: ctx.static_class.clone() };
+            return (magic.func)(magic_ctx, vec![Value::from(method), Value::from(args)]).await;
         }
         return Err(Error::of("Error", format!("Call to undefined method {from_class}::{method}()")));
     };
