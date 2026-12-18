@@ -60,6 +60,9 @@ fn is_quantifier(rest: &[char]) -> bool {
 fn escape_outside_class(c: char, modifiers: Modifiers) -> Option<&'static str> {
     if modifiers.unicode {
         return match c {
+            'v' => Some("[\\n\\x0B\\f\\r\\x{85}\\x{2028}\\x{2029}]"),
+            'V' => Some("[^\\n\\x0B\\f\\r\\x{85}\\x{2028}\\x{2029}]"),
+            'H' => Some("[^ \\t]"),
             'h' => Some("[ \\t]"),
             'R' => Some("(?:\\r\\n|\\n|\\r|\\x0B|\\x0C)"),
             'e' => Some("\\x1B"),
@@ -76,6 +79,9 @@ fn escape_outside_class(c: char, modifiers: Modifiers) -> Option<&'static str> {
         'W' => Some("[^0-9A-Za-z_]"),
         's' => Some("[ \\t\\n\\x0B\\f\\r]"),
         'S' => Some("[^ \\t\\n\\x0B\\f\\r]"),
+        'v' => Some("[\\n\\x0B\\f\\r\\x{85}\\x{2028}\\x{2029}]"),
+        'V' => Some("[^\\n\\x0B\\f\\r\\x{85}\\x{2028}\\x{2029}]"),
+        'H' => Some("[^ \\t]"),
         'h' => Some("[ \\t]"),
         'R' => Some("(?:\\r\\n|\\n|\\r|\\x0B|\\x0C)"),
         'e' => Some("\\x1B"),
@@ -89,6 +95,7 @@ fn escape_outside_class(c: char, modifiers: Modifiers) -> Option<&'static str> {
 fn escape_inside_class(c: char, modifiers: Modifiers) -> Option<&'static str> {
     match c {
         'h' => Some(" \\t"),
+        'v' => Some("\\n\\x0B\\f\\r\\x{85}\\x{2028}\\x{2029}"),
         'e' => Some("\\x1B"),
         'a' => Some("\\x07"),
         'd' if !modifiers.unicode => Some("0-9"),
