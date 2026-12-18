@@ -1,4 +1,5 @@
 <?php
+ini_set('memory_limit', '-1');
 [$script, $app, $uris] = $argv;
 define('LARAVEL_START', microtime(true));
 require $app . '/vendor/autoload.php';

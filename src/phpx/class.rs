@@ -138,6 +138,7 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
     }
     let parent = if is_interface { None } else { parent };
     let mut out = String::new();
+    let file_id = file.file_id.as_str();
     let interface_list = interfaces.iter().map(|i| format!("{i:?}")).collect::<Vec<_>>().join(", ");
     let class_readonly = node.named_children(&mut node.walk()).any(|c| c.kind() == "readonly_modifier");
     let mut extra = String::new();
@@ -158,7 +159,7 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
     }
     let _ = writeln!(
         out,
-        "pub struct {ident};\n\npub static DEF_{ident}: php_rt::ClassDef = php_rt::ClassDef {{\n    parent: {:?},\n    interfaces: &[{interface_list}],\n    traits: &[{}],\n    is_abstract: {is_abstract},\n    is_interface: {is_interface},\n    is_final: {is_final},\n    methods: {ident}::lookup,\n    method_meta: {ident}::meta,\n    method_names: &[{}],\n    property_names: &[{}],\n    property_visibility: &[{}],\n    constant_names: &[{}],\n{extra}    attributes: Some({ident}::attributes_fn),\n    init_props: Some({ident}::init_props),\n    constants: {ident}::constants_fn,\n    statics: {ident}::statics_fn,\n    ref_methods: {ref_methods},\n    ..php_rt::ClassDef::new({fqcn:?})\n}};\n",
+        "pub struct {ident};\n\npub static DEF_{ident}: php_rt::ClassDef = php_rt::ClassDef {{\n    parent: {:?},\n    interfaces: &[{interface_list}],\n    traits: &[{}],\n    is_abstract: {is_abstract},\n    is_interface: {is_interface},\n    is_final: {is_final},\n    methods: {ident}::lookup,\n    method_meta: {ident}::meta,\n    method_names: &[{}],\n    property_names: &[{}],\n    property_visibility: &[{}],\n    constant_names: &[{}],\n{extra}    attributes: Some({ident}::attributes_fn),\n    init_props: Some({ident}::init_props),\n    constants: {ident}::constants_fn,\n    statics: {ident}::statics_fn,\n    ref_methods: {ref_methods},\n    file: {file_id:?},\n    ..php_rt::ClassDef::new({fqcn:?})\n}};\n",
         parent.as_deref(),
         quoted(&direct_traits),
         quoted(&all_methods.iter().filter_map(|m| m.child_by_field_name("name")).map(|n| file.text(n).to_owned()).collect::<Vec<_>>()),

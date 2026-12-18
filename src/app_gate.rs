@@ -64,6 +64,8 @@ fn normalize(body: &str) -> String {
         (r#"wire:snapshot="[^"]*""#, r#"wire:snapshot="S""#),
         (r#"wire:id="[^"]*""#, r#"wire:id="I""#),
         (r#"\?id=[0-9a-f]+"#, "?id=V"),
+        (r#"Livewire\.find\('[^']*'\)"#, "Livewire.find('I')"),
+        (r#"wire:key="lw-[^"]*""#, r#"wire:key="K""#),
     ];
     rules.iter().fold(body.to_owned(), |text, (pattern, with)| {
         Regex::new(pattern).map(|re| re.replace_all(&text, *with).into_owned()).unwrap_or(text)

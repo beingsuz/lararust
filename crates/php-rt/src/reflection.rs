@@ -940,7 +940,11 @@ fn class_methods(name: &str) -> Option<MethodInfo> {
         "getattributes" => |ctx, args| Box::pin(async move {
             attribute_objects(class_attribute_list(stored_class(&ctx)?).await?, &args, TARGET_CLASS).await
         }),
-        "getfilename" | "getdoccomment" | "getstartline" | "getendline" | "getextension" | "getextensionname" => {
+        "getfilename" => |ctx, _| Box::pin(async move {
+            let def = stored_class(&ctx)?;
+            Ok(if def.file.is_empty() { Value::Bool(false) } else { Value::from(crate::sapi::path(def.file)) })
+        }),
+        "getdoccomment" | "getstartline" | "getendline" | "getextension" | "getextensionname" => {
             |_, _| Box::pin(async { Ok(Value::Bool(false)) })
         }
         _ => return None,

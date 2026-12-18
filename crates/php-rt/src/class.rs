@@ -128,6 +128,7 @@ pub struct ClassDef {
     pub statics: Lookup,
     pub ref_methods: Option<fn(&str) -> Option<RefMethodFn>>,
     pub is_trait: bool,
+    pub file: &'static str,
 }
 
 fn no_meta(_: &str) -> Option<MethodMeta> {
@@ -168,6 +169,7 @@ impl ClassDef {
             statics: no_lookup,
             ref_methods: None,
             is_trait: false,
+            file: "",
         }
     }
 }
