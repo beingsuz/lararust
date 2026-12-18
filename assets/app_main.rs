@@ -298,6 +298,10 @@ fn console(root: &str, args: &[String]) -> i32 {
     }
 }
 
+fn stack_size() -> usize {
+    std::env::var("LARARUST_STACK_MB").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(256) * 1024 * 1024
+}
+
 fn main() {
     let root = Arc::new(std::env::var("LARARUST_APP_ROOT").unwrap_or_else(|_| "__ROOT__".to_owned()));
     php_rt::sapi::set_root(&root);
@@ -306,7 +310,14 @@ fn main() {
     register_all();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "artisan") {
-        std::process::exit(console(&root, &args));
+        let root = root.clone();
+        let code = std::thread::Builder::new()
+            .stack_size(stack_size())
+            .spawn(move || console(&root, &args))
+            .expect("console thread")
+            .join()
+            .unwrap_or(70);
+        std::process::exit(code);
     }
     let address = std::env::var("LARARUST_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let workers: usize = std::env::var("LARARUST_WORKERS").ok().and_then(|w| w.parse().ok()).unwrap_or(4);
@@ -316,7 +327,7 @@ fn main() {
         .map(|_| {
             let server = server.clone();
             let root = root.clone();
-            std::thread::spawn(move || {
+            std::thread::Builder::new().stack_size(stack_size()).spawn(move || {
                 let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
                 for request in server.incoming_requests() {
                     let served = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runtime.block_on(handle(request, root.clone()))));
@@ -325,6 +336,7 @@ fn main() {
                     }
                 }
             })
+            .expect("worker thread")
         })
         .collect();
     for thread in threads {
