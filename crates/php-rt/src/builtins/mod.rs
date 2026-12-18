@@ -46,6 +46,7 @@ mod hashing;
 mod password;
 mod pointer;
 mod dump;
+mod imagesize;
 mod sysfn;
 mod textfn;
 mod mathfn;
@@ -723,6 +724,8 @@ builtins! {
         "exec" => process::exec [1, 2],
         "proc_open" => process::proc_open [2],
         "openssl_encrypt" => crypto::openssl_encrypt [5],
+        "getimagesize" => imagesize::getimagesize [1],
+        "getimagesizefromstring" => imagesize::getimagesizefromstring [1],
         "passthru" => sysfn::passthru [1],
         "similar_text" => textfn::similar_text [2],
     }
@@ -752,6 +755,7 @@ pub use runtime::{ini_get, ini_set, getenv, putenv, set_error_handler, set_excep
 pub use objects::{get_class, get_parent_class, method_exists, property_exists, class_exists, interface_exists, enum_exists, is_a, is_subclass_of, get_object_vars, spl_object_id, spl_object_hash, class_implements};
 pub use pointer::{current, current as pos, key, next, prev, natsort, natcasesort};
 pub use dump::{var_dump, printf, vprintf};
+pub use imagesize::{getimagesize, getimagesizefromstring};
 pub use sysfn::get_included_files as get_required_files;
 pub use sysfn::passthru;
 pub fn extra_constant(name: &str) -> Option<i64> {
