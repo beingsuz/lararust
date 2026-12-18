@@ -1708,7 +1708,15 @@ fn first_class(scope: &Scope, node: Node) -> String {
                 return file.unsupported(node, "first-class callable");
             };
             if matches!(function.kind(), "name" | "qualified_name") {
-                let raw = file.text(function).trim_start_matches('\\').to_owned();
+                let written = file.text(function);
+                let bare = written.trim_start_matches('\\').to_owned();
+                let namespace = file.namespace.borrow().clone();
+                let raw = match file.function_uses.borrow().get(&bare.to_ascii_lowercase()) {
+                    Some(full) if !written.starts_with('\\') => full.clone(),
+                    _ if written.starts_with('\\') || bare.contains('\\') || namespace.is_empty() => bare.clone(),
+                    _ if REGISTRY.iter().any(|(n, _)| n.eq_ignore_ascii_case(&bare)) => bare.clone(),
+                    _ => format!("{namespace}\\{bare}"),
+                };
                 origin = format!("php_rt::Value::from({raw:?})");
                 (String::new(), format!("{host}::function({raw:?}, args).await"))
             } else {

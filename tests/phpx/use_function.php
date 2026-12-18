@@ -11,6 +11,6 @@ class UseFunction
 {
     public function run()
     {
-        return [join_parts('a', 'b', 'c'), joinAlias('x'), \Lararust\Paths\join_parts('q', 'r')];
+        return [join_parts('a', 'b', 'c'), joinAlias('x'), \Lararust\Paths\join_parts('q', 'r'), array_map(join_parts(...), ['m', 'n']), array_map(strtoupper(...), ['k'])];
     }
 }
