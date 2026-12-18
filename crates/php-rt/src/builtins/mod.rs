@@ -46,6 +46,7 @@ mod hashing;
 mod password;
 mod pointer;
 mod dump;
+mod sysfn;
 mod textfn;
 mod mathfn;
 
@@ -609,6 +610,31 @@ builtins! {
         "var_dump" => dump::var_dump,
         "printf" => dump::printf,
         "vprintf" => dump::vprintf,
+        "get_required_files" => sysfn::get_included_files,
+        "hrtime" => sysfn::hrtime,
+        "gettimeofday" => sysfn::gettimeofday,
+        "getmypid" => sysfn::getmypid,
+        "gethostname" => sysfn::gethostname,
+        "sleep" => sysfn::sleep,
+        "time_nanosleep" => sysfn::time_nanosleep,
+        "error_log" => sysfn::error_log,
+        "error_clear_last" => sysfn::error_clear_last,
+        "spl_autoload_functions" => sysfn::spl_autoload_functions,
+        "get_included_files" => sysfn::get_included_files,
+        "get_declared_classes" => sysfn::get_declared_classes,
+        "get_declared_interfaces" => sysfn::get_declared_interfaces,
+        "get_declared_traits" => sysfn::get_declared_traits,
+        "get_mangled_object_vars" => sysfn::get_mangled_object_vars,
+        "openlog" => sysfn::openlog,
+        "syslog" => sysfn::syslog,
+        "closelog" => sysfn::closelog,
+        "escapeshellcmd" => sysfn::escapeshellcmd,
+        "shell_exec" => sysfn::shell_exec,
+        "inet_pton" => sysfn::inet_pton,
+        "inet_ntop" => sysfn::inet_ntop,
+        "is_uploaded_file" => sysfn::is_uploaded_file,
+        "move_uploaded_file" => sysfn::move_uploaded_file,
+        "mime_content_type" => sysfn::mime_content_type,
         "stripslashes" => textfn::stripslashes,
         "stripcslashes" => textfn::stripcslashes,
         "chunk_split" => textfn::chunk_split,
@@ -697,6 +723,7 @@ builtins! {
         "exec" => process::exec [1, 2],
         "proc_open" => process::proc_open [2],
         "openssl_encrypt" => crypto::openssl_encrypt [5],
+        "passthru" => sysfn::passthru [1],
         "similar_text" => textfn::similar_text [2],
     }
 }
@@ -725,6 +752,12 @@ pub use runtime::{ini_get, ini_set, getenv, putenv, set_error_handler, set_excep
 pub use objects::{get_class, get_parent_class, method_exists, property_exists, class_exists, interface_exists, enum_exists, is_a, is_subclass_of, get_object_vars, spl_object_id, spl_object_hash, class_implements};
 pub use pointer::{current, current as pos, key, next, prev, natsort, natcasesort};
 pub use dump::{var_dump, printf, vprintf};
+pub use sysfn::get_included_files as get_required_files;
+pub use sysfn::passthru;
+pub fn extra_constant(name: &str) -> Option<i64> {
+    password::constant(name).or_else(|| sysfn::constant(name))
+}
+pub use sysfn::{hrtime, gettimeofday, getmypid, gethostname, sleep, time_nanosleep, error_log, error_clear_last, spl_autoload_functions, get_included_files, get_declared_classes, get_declared_interfaces, get_declared_traits, get_mangled_object_vars, openlog, syslog, closelog, escapeshellcmd, shell_exec, inet_pton, inet_ntop, is_uploaded_file, move_uploaded_file, mime_content_type};
 pub use textfn::similar_text;
 pub use textfn::{stripslashes, stripcslashes, chunk_split, quoted_printable_encode, quoted_printable_decode, utf8_encode, utf8_decode};
 pub use mathfn::{base_convert, bindec, decbin, decoct, octdec, log, log10, log1p, exp, expm1, asin, acos, atan, tan, sinh, cosh, tanh, asinh, acosh, atanh, hypot, fdiv, pi};

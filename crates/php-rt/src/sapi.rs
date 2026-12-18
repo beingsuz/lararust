@@ -167,3 +167,7 @@ pub fn mark_required(path: &str) -> bool {
 pub fn reset_required() {
     REQUIRED.with(|r| r.borrow_mut().clear());
 }
+
+pub fn required_files() -> Vec<String> {
+    REQUIRED.with(|r| r.borrow().iter().cloned().collect())
+}

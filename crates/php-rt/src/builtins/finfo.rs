@@ -1,7 +1,7 @@
 use super::args::Args;
 use crate::{BoxFuture, Error, Object, ObjectRef, Result, Value};
 
-const MIME_TYPE: i64 = 16;
+pub(super) const MIME_TYPE: i64 = 16;
 const MIME_ENCODING: i64 = 1024;
 
 struct Finfo {
@@ -108,7 +108,7 @@ fn describe(bytes: &[u8], flags: i64) -> String {
     }
 }
 
-fn describe_file(func: &str, args: &[Value], flags: i64) -> Result<Value> {
+pub(super) fn describe_file(func: &str, args: &[Value], flags: i64) -> Result<Value> {
     let path = args.first().map(Value::to_php_string).unwrap_or_default();
     if path.is_empty() {
         return Err(Error::of("ValueError", format!("{func}(): Argument #1 ($filename) cannot be empty")));

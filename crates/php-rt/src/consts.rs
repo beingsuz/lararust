@@ -102,6 +102,6 @@ pub fn constant(name: &str) -> Option<i64> {
         "FILTER_VALIDATE_EMAIL" => 274,
         "FILTER_VALIDATE_URL" => 273,
         "FILTER_VALIDATE_IP" => 275,
-        _ => return crate::builtins::filter_constants(name).or_else(|| crate::fs::constants::lookup(name)).or_else(|| crate::builtins::password_constant(name)),
+        _ => return crate::builtins::filter_constants(name).or_else(|| crate::fs::constants::lookup(name)).or_else(|| crate::builtins::extra_constant(name)),
     })
 }
