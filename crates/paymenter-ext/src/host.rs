@@ -29,11 +29,36 @@ pub fn echo(text: &str) {
     }
 }
 
-fn output_buffering(name: &str) -> Option<Value> {
-    OUTPUT.with(|buffers| output_buffering_in(&mut buffers.borrow_mut(), name))
+fn output_buffering(name: &str, full: bool) -> Option<Value> {
+    OUTPUT.with(|buffers| output_buffering_in(&mut buffers.borrow_mut(), name, full))
 }
 
-fn output_buffering_in(buffers: &mut Vec<String>, name: &str) -> Option<Value> {
+fn buffer_status(buffers: &[String], full: bool) -> php_rt::Array {
+    let entry = |level: usize| {
+        let mut status = php_rt::Array::new();
+        status.insert(Value::from("name"), Value::from("default output handler"));
+        status.insert(Value::from("type"), Value::Int(0));
+        status.insert(Value::from("flags"), Value::Int(112));
+        status.insert(Value::from("level"), Value::Int(level as i64));
+        status.insert(Value::from("chunk_size"), Value::Int(0));
+        status.insert(Value::from("buffer_size"), Value::Int(16384));
+        status.insert(Value::from("buffer_used"), Value::Int(buffers[level].len() as i64));
+        Value::from(status)
+    };
+    let mut out = php_rt::Array::new();
+    if full {
+        for level in 0..buffers.len() {
+            out.push(entry(level));
+        }
+    } else if let Some(top) = buffers.len().checked_sub(1) {
+        if let Value::Array(fields) = entry(top) {
+            out = (*fields).clone();
+        }
+    }
+    out
+}
+
+fn output_buffering_in(buffers: &mut Vec<String>, name: &str, full: bool) -> Option<Value> {
     Some(match name {
         "ob_start" => {
             buffers.push(String::new());
@@ -43,6 +68,16 @@ fn output_buffering_in(buffers: &mut Vec<String>, name: &str) -> Option<Value> {
         "ob_get_contents" => buffers.last().cloned().map_or(Value::Bool(false), Value::Str),
         "ob_end_clean" => Value::Bool(buffers.pop().is_some()),
         "ob_get_level" => Value::Int(buffers.len() as i64),
+        "ob_flush" => {
+            let Some(top) = buffers.pop() else { return Some(Value::Bool(false)) };
+            match buffers.last_mut() {
+                Some(outer) => outer.push_str(&top),
+                None => php_rt::sapi::write(&top),
+            }
+            buffers.push(String::new());
+            Value::Bool(true)
+        }
+        "ob_get_status" => Value::from(buffer_status(buffers, full)),
         "ob_end_flush" | "ob_get_flush" => {
             let Some(top) = buffers.pop() else { return Some(Value::Bool(false)) };
             match buffers.last_mut() {
@@ -75,7 +110,7 @@ pub async fn function(name: &str, args: Vec<Value>) -> Result<Value> {
     if php_rt::builtins::is_known_function(name) {
         return php_rt::builtins::dispatch(name, args).await;
     }
-    if let Some(result) = output_buffering(name) {
+    if let Some(result) = output_buffering(name, args.first().is_some_and(Value::truthy)) {
         return Ok(result);
     }
     match name {
