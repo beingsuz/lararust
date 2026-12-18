@@ -224,6 +224,17 @@ fn production_file(php_app: &Path, dev: &[PathBuf], path: &Path) -> bool {
         && !relative.split('/').any(|part| matches!(part, "Testing" | "tests" | "Tests" | "test" | "Test"))
 }
 
+fn package_root(php_app: &Path, file: &Path) -> PathBuf {
+    let vendor = php_app.join("vendor");
+    match file.strip_prefix(&vendor) {
+        Ok(rest) => {
+            let parts: Vec<_> = rest.components().take(2).collect();
+            if parts.len() == 2 { vendor.join(parts[0].as_os_str()).join(parts[1].as_os_str()) } else { vendor }
+        }
+        Err(_) => php_app.to_path_buf(),
+    }
+}
+
 fn close_over_references(php_app: &Path, files: &mut BTreeSet<PathBuf>) -> Result<Vec<String>> {
     let autoload = Autoload::load(php_app)?;
     let dev = dev_packages(php_app);
@@ -251,19 +262,20 @@ fn close_over_references(php_app: &Path, files: &mut BTreeSet<PathBuf>) -> Resul
         let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
         for prefix in phpx::required_prefixes(&source) {
             let relative = prefix.trim_start_matches("__DIR__").trim_start_matches('/');
-            if relative.split('/').any(|part| part == "..") || relative.is_empty() {
+            if relative.is_empty() {
                 continue;
             }
+            let boundary = package_root(php_app, &file);
             let target = dir.join(relative);
             let candidates: Vec<PathBuf> = if relative.ends_with(".php") {
                 vec![target]
             } else {
-                let folder = if relative.is_empty() || relative.ends_with('/') { target } else { target.parent().map(Path::to_path_buf).unwrap_or_default() };
+                let folder = if relative.ends_with('/') || target.is_dir() { target } else { target.parent().map(Path::to_path_buf).unwrap_or_default() };
                 walk_shallow(&folder)
             };
             for path in candidates {
                 let Ok(path) = path.canonicalize() else { continue };
-                if path.starts_with(php_app) && path.is_file() && production_file(php_app, &dev, &path) && files.insert(path.clone()) {
+                if path.starts_with(&boundary) && path.is_file() && production_file(php_app, &dev, &path) && files.insert(path.clone()) {
                     queue.push(path);
                 }
             }
