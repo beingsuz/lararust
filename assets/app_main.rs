@@ -60,10 +60,53 @@ fn cookies(request: &tiny_http::Request) -> Value {
     Value::from(out)
 }
 
+fn mime_type(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase().as_str() {
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" | "map" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "txt" => "text/plain; charset=utf-8",
+        "html" | "htm" => "text/html; charset=utf-8",
+        "xml" => "application/xml",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+fn static_file(root: &str, path: &str) -> Option<std::path::PathBuf> {
+    let decoded = php_rt::builtins::rawurldecode(&[Value::from(path)]).ok()?.to_php_string();
+    if decoded.split('/').any(|part| part == "..") || decoded.ends_with(".php") {
+        return None;
+    }
+    let public = std::path::Path::new(root).join("public");
+    let candidate = public.join(decoded.trim_start_matches('/'));
+    let resolved = candidate.canonicalize().ok()?;
+    (resolved.starts_with(public.canonicalize().ok()?) && resolved.is_file()).then_some(resolved)
+}
+
 async fn handle(mut request: tiny_http::Request, root: Arc<String>) {
     php_rt::class::reset_request_state();
     let url = request.url().to_owned();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    if let Some(file) = static_file(&root, path)
+        && let Ok(bytes) = std::fs::read(&file)
+    {
+        let mut response = tiny_http::Response::from_data(bytes);
+        if let Ok(header) = tiny_http::Header::from_bytes(&b"Content-Type"[..], mime_type(&file).as_bytes()) {
+            response.add_header(header);
+        }
+        let _ = request.respond(response);
+        return;
+    }
     let mut body = String::new();
     let _ = request.as_reader().read_to_string(&mut body);
     let is_form = request

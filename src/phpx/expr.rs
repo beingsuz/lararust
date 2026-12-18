@@ -54,7 +54,7 @@ pub fn expr(scope: &Scope, node: Node) -> String {
         "object_creation_expression" => object_creation(scope, node),
         "anonymous_function" | "arrow_function" => closure(scope, node),
         "throw_expression" => {
-            let value = node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
+            let value = inner(node).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
             format!("php_rt::throw_value(&{value})?")
         }
         "match_expression" => match_expression(scope, node),
@@ -66,10 +66,10 @@ pub fn expr(scope: &Scope, node: Node) -> String {
             let text = file.text(node);
             let generator = "__gen";
             if text.trim_start_matches("yield").trim_start().starts_with("from") {
-                let source = node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
+                let source = inner(node).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
                 return format!("{generator}.yield_from({source}).await?");
             }
-            match node.named_child(0) {
+            match inner(node) {
                 Some(pair) if pair.kind() == "array_element_initializer" => {
                     let parts: Vec<Node> = pair.named_children(&mut pair.walk()).collect();
                     match parts.as_slice() {
@@ -83,7 +83,7 @@ pub fn expr(scope: &Scope, node: Node) -> String {
             }
         }
         "print_intrinsic" => {
-            let value = node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
+            let value = inner(node).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
             format!("{{ {}::echo(&{value}.try_to_string()?); php_rt::Value::Int(1) }}", file.host)
         }
         "sequence_expression" => {
@@ -94,13 +94,13 @@ pub fn expr(scope: &Scope, node: Node) -> String {
             }
         }
         "reference_assignment_expression" => reference_assignment(scope, node),
-        "by_ref" => node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into()),
+        "by_ref" => inner(node).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into()),
         "clone_expression" => {
-            let value = node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
+            let value = inner(node).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
             format!("{value}.clone_value().await?")
         }
         "error_suppression_expression" => {
-            let operand = node.named_child(0);
+            let operand = inner(node);
             let inner = operand.map(|n| expr(&scope.quietly(), n)).unwrap_or_else(|| NULL.into());
             let failed = if operand.is_some_and(|n| n.kind() == "function_call_expression") { "php_rt::Value::Bool(false)" } else { NULL };
             let tmp = scope.tmp("quiet");
@@ -299,7 +299,7 @@ fn literal_json(scope: &Scope, node: Node, count: &mut usize) -> Option<serde_js
             let dir = std::path::Path::new(&file.file_id).parent().map(|p| p.display().to_string()).unwrap_or_default();
             json!({"d": dir})
         }
-        "unary_op_expression" if file.text(node).starts_with('-') => match literal_json(scope, node.named_child(0)?, count)? {
+        "unary_op_expression" if file.text(node).starts_with('-') => match literal_json(scope, inner(node)?, count)? {
             Json::Number(n) => Json::from(-n.as_i64()?),
             Json::Object(map) if map.contains_key("f") => json!({"f": -map.get("f")?.as_f64()?}),
             _ => return None,
@@ -436,7 +436,7 @@ fn binary(scope: &Scope, node: Node) -> String {
 fn unary(scope: &Scope, node: Node) -> String {
     let file = scope.file;
     let operator = node.child_by_field_name("operator").map(|o| file.text(o)).unwrap_or_default();
-    let Some(argument) = node.child_by_field_name("argument").or_else(|| node.named_child(0)) else {
+    let Some(argument) = node.child_by_field_name("argument").or_else(|| inner(node)) else {
         return file.unsupported(node, "unary expression");
     };
     let value = expr(scope, argument);
@@ -1503,8 +1503,8 @@ fn normalize_path(path: &str) -> String {
 
 fn require(scope: &Scope, node: Node) -> String {
     let file = scope.file;
-    let Some(target) = node.named_child(0).and_then(|t| static_path(scope, t)) else {
-        let path = node.named_child(0).map(|t| expr(scope, t)).unwrap_or_else(|| NULL.into());
+    let Some(target) = inner(node).and_then(|t| static_path(scope, t)) else {
+        let path = inner(node).map(|t| expr(scope, t)).unwrap_or_else(|| NULL.into());
         let once = matches!(node.kind(), "require_once_expression" | "include_once_expression");
         let function = if once { "require_once_in" } else { "require_file_in" };
         let vars = if scope.dynamic { "&__vars" } else { "&php_rt::VarTable::new()" };
@@ -1613,7 +1613,7 @@ fn first_class(scope: &Scope, node: Node) -> String {
 }
 
 pub fn dynamic_name(scope: &Scope, node: Node) -> String {
-    match node.named_child(0) {
+    match inner(node) {
         Some(inner) => format!("{}.to_php_string()", expr(scope, inner)),
         None => "String::new()".into(),
     }

@@ -15,7 +15,7 @@ pub fn block_inner(scope: &Scope, node: Node, indent: &str) -> String {
 }
 
 fn label_name(scope: &Scope, node: Node) -> Option<String> {
-    node.named_child(0).map(|n| scope.file.text(n).to_owned())
+    super::expr::inner(node).map(|n| scope.file.text(n).to_owned())
 }
 
 fn has_goto(scope: &Scope, node: Node, name: &str) -> bool {
@@ -126,12 +126,11 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
         "goto_statement" => goto(scope, node, indent),
         "compound_statement" => format!("{indent}{{\n{}{indent}}}\n", block_inner(scope, node, &deeper(indent))),
         "expression_statement" => {
-            let Some(inner) = node.named_child(0) else { return String::new() };
+            let Some(inner) = super::expr::inner(node) else { return String::new() };
             expression_statement(scope, inner, indent)
         }
         "return_statement" => {
-            let value = node
-                .named_child(0)
+            let value = super::expr::inner(node)
                 .map(|e| expr(scope, e))
                 .unwrap_or_else(|| "php_rt::Value::Null".into());
             format!("{indent}{};\n", scope.ret(&value))
@@ -216,7 +215,7 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
             out
         }
         "exit_statement" => {
-            let code = node.named_child(0).map(|e| expr(scope, e)).unwrap_or_else(|| "php_rt::Value::Int(0)".into());
+            let code = super::expr::inner(node).map(|e| expr(scope, e)).unwrap_or_else(|| "php_rt::Value::Int(0)".into());
             format!("{indent}return Err(php_rt::Error::of(\"LararustExit\", {code}.to_php_string()));\n")
         }
         other => format!("{indent}{};\n", file.unsupported(node, &format!("statement {other}"))),
@@ -528,8 +527,7 @@ fn try_statement(scope: &Scope, node: Node, indent: &str) -> String {
 
 fn jump(scope: &Scope, node: Node, indent: &str) -> String {
     let file = scope.file;
-    let levels = node
-        .named_child(0)
+    let levels = super::expr::inner(node)
         .and_then(|n| file.text(n).parse::<usize>().ok())
         .unwrap_or(1);
     let is_continue = node.kind() == "continue_statement";
