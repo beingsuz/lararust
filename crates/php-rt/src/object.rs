@@ -19,6 +19,10 @@ pub trait Object: Send + Sync {
         Box::pin(async move { Ok(self.get(name)) })
     }
 
+    fn fetch_quiet<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Value>> {
+        self.fetch(name)
+    }
+
     fn set(&self, name: &str, value: Value) -> Result<()> {
         let _ = value;
         Err(Error::exception(format!("cannot set {}::${name}", self.class())))
@@ -54,6 +58,10 @@ pub trait Object: Send + Sync {
         None
     }
 
+    fn as_instance(&self) -> Option<&crate::Instance> {
+        None
+    }
+
     fn unset(&self, name: &str) -> Result<()> {
         self.set(name, Value::Null)
     }
@@ -86,6 +94,11 @@ impl ObjectRef {
     pub async fn fetch(&self, name: &str) -> Result<Value> {
         let object = self.0.clone();
         object.fetch(name).await
+    }
+
+    pub async fn fetch_quiet(&self, name: &str) -> Result<Value> {
+        let object = self.0.clone();
+        object.fetch_quiet(name).await
     }
 
     pub async fn call(&self, method: &str, args: Vec<Value>) -> Result<Value> {

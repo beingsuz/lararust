@@ -1,5 +1,7 @@
 mod array;
 mod builder;
+mod builtin_classes;
+pub mod class;
 mod coerce;
 mod consts;
 mod exception;
@@ -16,6 +18,7 @@ mod value;
 pub mod builtins;
 
 pub use array::{Array, Key};
+pub use class::{ClassDef, Ctx, Instance, MethodFn, MethodInfo, Visibility};
 pub use builder::{ArrayBuilder, spread_args};
 pub use coerce::coerce_return;
 pub use consts::constant;

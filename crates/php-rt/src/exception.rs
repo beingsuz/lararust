@@ -60,6 +60,13 @@ impl Value {
 
     pub fn try_new_exception(class: &str, args: Vec<Value>) -> Result<Value> {
         let base = if class.trim_start_matches('\\').ends_with("Error") && !class.ends_with("ErrorException") { "Error" } else { "Exception" };
+        validate_exception_args(base, &args)?;
+        Ok(Self::new_exception(class, args))
+    }
+}
+
+pub fn validate_exception_args(base: &str, args: &[Value]) -> Result<()> {
+    {
         if let Some(message) = args.first()
             && matches!(message, Value::Array(_))
         {
@@ -84,10 +91,28 @@ impl Value {
                 )));
             }
         }
-        Ok(Self::new_exception(class, args))
+        Ok(())
     }
+}
 
+impl Value {
     pub fn from_error(error: &Error) -> Value {
+        if let Some(thrown) = error.thrown() {
+            return thrown.clone();
+        }
+        if crate::class::class(error.class()).is_some() {
+            let code = match error {
+                Error::Exception { code, .. } => *code,
+                Error::Abort { status, .. } => i64::from(*status),
+            };
+            let args = vec![Value::Str(error.message().to_owned()), Value::Int(code)];
+            if let Ok(object) = crate::class::block_on(crate::class::instantiate(error.class(), args)) {
+                if let Some(response) = error.response() {
+                    crate::class::put(&object, "response", response.clone());
+                }
+                return object;
+            }
+        }
         let code = match error {
             Error::Exception { code, .. } => *code,
             Error::Abort { status, .. } => i64::from(*status),
@@ -110,6 +135,7 @@ impl Error {
                 message: o.get("message").to_php_string(),
                 code: o.get("code").to_int(),
                 response: Some(o.get("response")).filter(|r| !r.is_null()).map(Box::new),
+                thrown: o.0.as_instance().map(|_| Box::new(value.clone())),
             },
             other => Error::of("Error", format!("Can only throw objects, {} given", other.type_name())),
         }

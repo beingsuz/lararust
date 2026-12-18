@@ -40,8 +40,8 @@ pub fn count(args: &[Value]) -> Result<Value> {
 
 pub fn sizeof(args: &[Value]) -> Result<Value> {
     count(args).map_err(|e| match e {
-        Error::Exception { class, message, code, response } => {
-            Error::Exception { class, message: message.replacen("count()", "sizeof()", 1), code, response }
+        Error::Exception { class, message, code, response, thrown } => {
+            Error::Exception { class, message: message.replacen("count()", "sizeof()", 1), code, response, thrown }
         }
         other => other,
     })

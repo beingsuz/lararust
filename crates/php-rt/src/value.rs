@@ -268,7 +268,7 @@ impl Value {
 
     pub async fn fetch(&self, name: &str) -> Result<Value> {
         match self {
-            Value::Object(o) => o.fetch(name).await,
+            Value::Object(o) => o.fetch_quiet(name).await,
             other => Ok(other.prop(name)),
         }
     }

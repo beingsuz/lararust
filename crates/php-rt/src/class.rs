@@ -1,0 +1,443 @@
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock, Weak};
+
+use crate::object::{BoxFuture, same_class};
+use crate::{Array, Error, Key, Object, ObjectRef, Result, Value};
+
+#[derive(Clone)]
+pub struct Ctx {
+    pub this: Value,
+    pub class: &'static str,
+    pub static_class: Arc<str>,
+}
+
+impl Ctx {
+    pub fn for_static(class: &'static str, static_class: &str) -> Self {
+        Self { this: Value::Null, class, static_class: Arc::from(static_class) }
+    }
+
+    pub fn rebased(&self, class: &'static str) -> Self {
+        Self { this: self.this.clone(), class, static_class: self.static_class.clone() }
+    }
+}
+
+pub type MethodFn = fn(Ctx, Vec<Value>) -> BoxFuture<'static, Result<Value>>;
+pub type Lookup = fn(String) -> BoxFuture<'static, Result<Option<Value>>>;
+pub type InitProps = fn(Value) -> BoxFuture<'static, Result<()>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    Public,
+    Protected,
+    Private,
+}
+
+#[derive(Clone, Copy)]
+pub struct MethodInfo {
+    pub func: MethodFn,
+    pub is_static: bool,
+    pub visibility: Visibility,
+    pub class: &'static str,
+}
+
+pub struct ClassDef {
+    pub name: &'static str,
+    pub parent: Option<&'static str>,
+    pub interfaces: &'static [&'static str],
+    pub is_abstract: bool,
+    pub is_interface: bool,
+    pub methods: fn(&str) -> Option<MethodInfo>,
+    pub init_props: Option<InitProps>,
+    pub constants: Lookup,
+    pub statics: Lookup,
+}
+
+fn no_lookup(_: String) -> BoxFuture<'static, Result<Option<Value>>> {
+    Box::pin(async { Ok(None) })
+}
+
+fn no_methods(_: &str) -> Option<MethodInfo> {
+    None
+}
+
+impl ClassDef {
+    pub const fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            parent: None,
+            interfaces: &[],
+            is_abstract: false,
+            is_interface: false,
+            methods: no_methods,
+            init_props: None,
+            constants: no_lookup,
+            statics: no_lookup,
+        }
+    }
+}
+
+static CLASSES: RwLock<Option<HashMap<String, &'static ClassDef>>> = RwLock::new(None);
+
+fn key(name: &str) -> String {
+    name.trim_start_matches('\\').to_ascii_lowercase()
+}
+
+pub fn register_class(def: &'static ClassDef) {
+    crate::builtin_classes::ensure();
+    insert_class(def);
+}
+
+pub(crate) fn insert_class(def: &'static ClassDef) {
+    CLASSES.write().expect("classes").get_or_insert_with(HashMap::new).insert(key(def.name), def);
+}
+
+pub fn class(name: &str) -> Option<&'static ClassDef> {
+    crate::builtin_classes::ensure();
+    CLASSES.read().expect("classes").as_ref().and_then(|m| m.get(&key(name)).copied())
+}
+
+pub fn ancestry(name: &str) -> Vec<&'static ClassDef> {
+    let mut out = Vec::new();
+    let mut current = class(name);
+    while let Some(def) = current {
+        if out.len() > 64 {
+            break;
+        }
+        out.push(def);
+        current = def.parent.and_then(class);
+    }
+    out
+}
+
+pub fn find_method(class_name: &str, method: &str) -> Option<MethodInfo> {
+    let lower = method.to_ascii_lowercase();
+    ancestry(class_name).into_iter().find_map(|def| (def.methods)(&lower))
+}
+
+pub fn is_a(class_name: &str, ancestor: &str) -> bool {
+    if same_class(class_name, ancestor) {
+        return true;
+    }
+    let mut pending: Vec<String> = vec![class_name.to_owned()];
+    let mut seen = 0;
+    while let Some(current) = pending.pop() {
+        seen += 1;
+        if seen > 256 {
+            return false;
+        }
+        let Some(def) = class(&current) else { continue };
+        if same_class(def.name, ancestor) {
+            return true;
+        }
+        if let Some(parent) = def.parent {
+            pending.push(parent.to_owned());
+        }
+        pending.extend(def.interfaces.iter().map(|i| (*i).to_owned()));
+    }
+    false
+}
+
+pub struct Instance {
+    def: &'static ClassDef,
+    me: Weak<Instance>,
+    props: RwLock<Array>,
+}
+
+impl Instance {
+    pub fn value(&self) -> Value {
+        Value::Object(ObjectRef(self.me.upgrade().expect("instance alive")))
+    }
+
+    fn ctx(&self, method: &MethodInfo) -> Ctx {
+        Ctx { this: self.value(), class: method.class, static_class: Arc::from(self.def.name) }
+    }
+
+    fn raw(&self, name: &str) -> Option<Value> {
+        self.props.read().expect("props").get_key(&Key::from_str(name)).cloned()
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.props.read().expect("props").get_key(&Key::from_str(name)).is_some()
+    }
+
+    pub fn def(&self) -> &'static ClassDef {
+        self.def
+    }
+}
+
+pub async fn instantiate(name: &str, args: Vec<Value>) -> Result<Value> {
+    let def = class(name).ok_or_else(|| Error::of("Error", format!("Class \"{name}\" not found")))?;
+    if def.is_abstract || def.is_interface {
+        let kind = if def.is_interface { "interface" } else { "abstract class" };
+        return Err(Error::of("Error", format!("Cannot instantiate {kind} {}", def.name)));
+    }
+    let object = bare(def).await?;
+    if let Some(constructor) = find_method(def.name, "__construct") {
+        let Value::Object(o) = &object else { unreachable!() };
+        let ctx = Ctx { this: object.clone(), class: constructor.class, static_class: Arc::from(o.class()) };
+        (constructor.func)(ctx, args).await?;
+    } else if let Some(result) = call_foreign(&object, def.name, "__construct", args).await {
+        result?;
+    }
+    Ok(object)
+}
+
+pub async fn bare(def: &'static ClassDef) -> Result<Value> {
+    let instance = Arc::new_cyclic(|me| Instance { def, me: me.clone(), props: RwLock::new(Array::new()) });
+    let value = instance.value();
+    for level in ancestry(def.name).into_iter().rev() {
+        if let Some(init) = level.init_props {
+            init(value.clone()).await?;
+        }
+    }
+    Ok(value)
+}
+
+pub async fn call_static(class_name: &str, method: &str, args: Vec<Value>) -> Result<Value> {
+    let def = class(class_name).ok_or_else(|| Error::of("Error", format!("Class \"{class_name}\" not found")))?;
+    if let Some(info) = find_method(def.name, method) {
+        return (info.func)(Ctx::for_static(info.class, def.name), args).await;
+    }
+    if let Some(magic) = find_method(def.name, "__callstatic") {
+        let ctx = Ctx::for_static(magic.class, def.name);
+        return (magic.func)(ctx, vec![Value::from(method), Value::from(args)]).await;
+    }
+    Err(Error::of("Error", format!("Call to undefined method {}::{method}()", def.name)))
+}
+
+pub async fn call_in(ctx: &Ctx, from_class: &str, method: &str, args: Vec<Value>) -> Result<Value> {
+    let Some(info) = find_method(from_class, method) else {
+        if let Some(result) = call_foreign(&ctx.this, from_class, method, args).await {
+            return result;
+        }
+        return Err(Error::of("Error", format!("Call to undefined method {from_class}::{method}()")));
+    };
+    let ctx = Ctx { this: if info.is_static { Value::Null } else { ctx.this.clone() }, class: info.class, static_class: ctx.static_class.clone() };
+    (info.func)(ctx, args).await
+}
+
+pub async fn class_constant(class_name: &str, name: &str) -> Result<Option<Value>> {
+    for def in ancestry(class_name) {
+        if let Some(value) = (def.constants)(name.to_owned()).await? {
+            return Ok(Some(value));
+        }
+    }
+    let interfaces: Vec<&'static str> = ancestry(class_name).iter().flat_map(|d| d.interfaces.iter().copied()).collect();
+    for interface in interfaces {
+        if let Some(value) = Box::pin(class_constant(interface, name)).await? {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
+}
+
+pub fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+    fn noop(_: *const ()) {}
+    fn clone(_: *const ()) -> RawWaker {
+        RawWaker::new(std::ptr::null(), &VTABLE)
+    }
+    static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, noop, noop, noop);
+    // SAFETY: every vtable function is a no-op that never reads the null data pointer.
+    let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
+    let mut context = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+        std::thread::yield_now();
+    }
+}
+
+impl Object for Instance {
+    fn class(&self) -> &str {
+        self.def.name
+    }
+
+    fn get(&self, name: &str) -> Value {
+        if let Some(value) = self.raw(name) {
+            return value;
+        }
+        match find_method(self.def.name, "__get") {
+            Some(magic) => block_on((magic.func)(self.ctx(&magic), vec![Value::from(name)])).unwrap_or_default(),
+            None => Value::Null,
+        }
+    }
+
+    fn fetch<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move {
+            if let Some(value) = self.raw(name) {
+                return Ok(value);
+            }
+            match find_method(self.def.name, "__get") {
+                Some(magic) => (magic.func)(self.ctx(&magic), vec![Value::from(name)]).await,
+                None => Err(Error::of("ErrorException", format!("Undefined property: {}::${name}", self.def.name))),
+            }
+        })
+    }
+
+    fn fetch_quiet<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move {
+            if let Some(value) = self.raw(name) {
+                return Ok(value);
+            }
+            if let Some(isset) = find_method(self.def.name, "__isset")
+                && !(isset.func)(self.ctx(&isset), vec![Value::from(name)]).await?.truthy()
+            {
+                return Ok(Value::Null);
+            }
+            match find_method(self.def.name, "__get") {
+                Some(magic) => (magic.func)(self.ctx(&magic), vec![Value::from(name)]).await,
+                None => Ok(Value::Null),
+            }
+        })
+    }
+
+    fn set(&self, name: &str, value: Value) -> Result<()> {
+        if !self.has(name)
+            && let Some(magic) = find_method(self.def.name, "__set")
+        {
+            return block_on((magic.func)(self.ctx(&magic), vec![Value::from(name), value])).map(|_| ());
+        }
+        self.props.write().expect("props").insert_key(Key::from_str(name), value);
+        Ok(())
+    }
+
+    fn unset(&self, name: &str) -> Result<()> {
+        if self.props.write().expect("props").remove(&Value::from(name)).is_none()
+            && let Some(magic) = find_method(self.def.name, "__unset")
+        {
+            return block_on((magic.func)(self.ctx(&magic), vec![Value::from(name)])).map(|_| ());
+        }
+        Ok(())
+    }
+
+    fn call<'a>(&'a self, method: &'a str, args: Vec<Value>) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move {
+            if let Some(info) = find_method(self.def.name, method) {
+                let ctx = if info.is_static { Ctx::for_static(info.class, self.def.name) } else { self.ctx(&info) };
+                return (info.func)(ctx, args).await;
+            }
+            if let Some(result) = call_foreign(&self.value(), self.def.name, method, args.clone()).await {
+                return result;
+            }
+            if let Some(magic) = find_method(self.def.name, "__call") {
+                return (magic.func)(self.ctx(&magic), vec![Value::from(method), Value::from(args)]).await;
+            }
+            Err(Error::of("Error", format!("Call to undefined method {}::{method}()", self.def.name)))
+        })
+    }
+
+    fn to_array(&self) -> Option<Value> {
+        Some(Value::from(self.props.read().expect("props").clone()))
+    }
+
+    fn to_string(&self) -> Option<String> {
+        let magic = find_method(self.def.name, "__tostring")?;
+        block_on((magic.func)(self.ctx(&magic), vec![])).ok().map(|v| v.to_php_string())
+    }
+
+    fn instance_of(&self, class: &str) -> bool {
+        is_a(self.def.name, class)
+    }
+
+    fn clone_object(&self) -> Option<Value> {
+        let props = self.props.read().expect("props").clone();
+        let copy = Arc::new_cyclic(|me| Instance { def: self.def, me: me.clone(), props: RwLock::new(props) });
+        let value = copy.value();
+        if let Some(magic) = find_method(self.def.name, "__clone") {
+            let ctx = Ctx { this: value.clone(), class: magic.class, static_class: Arc::from(self.def.name) };
+            let _ = block_on((magic.func)(ctx, vec![]));
+        }
+        Some(value)
+    }
+
+    fn as_instance(&self) -> Option<&Instance> {
+        Some(self)
+    }
+}
+
+pub fn put(target: &Value, name: &str, value: Value) {
+    if let Value::Object(o) = target
+        && let Some(instance) = o.0.as_instance()
+    {
+        instance.props.write().expect("props").insert_key(Key::from_str(name), value);
+    }
+}
+
+pub type Cell = Arc<std::sync::Mutex<Value>>;
+
+static STATICS: std::sync::Mutex<Option<HashMap<String, Cell>>> = std::sync::Mutex::new(None);
+
+fn existing_static(key: &str) -> Option<Cell> {
+    STATICS.lock().expect("statics").get_or_insert_with(HashMap::new).get(key).cloned()
+}
+
+fn store_static(key: String, value: Value) -> Cell {
+    let mut guard = STATICS.lock().expect("statics");
+    guard
+        .get_or_insert_with(HashMap::new)
+        .entry(key)
+        .or_insert_with(|| Arc::new(std::sync::Mutex::new(value)))
+        .clone()
+}
+
+pub async fn static_prop_cell(class_name: &str, name: &str) -> Result<Cell> {
+    for def in ancestry(class_name) {
+        let slot = format!("{}::${name}", key(def.name));
+        if let Some(cell) = existing_static(&slot) {
+            return Ok(cell);
+        }
+        if let Some(default) = (def.statics)(name.to_owned()).await? {
+            return Ok(store_static(slot, default));
+        }
+    }
+    Err(Error::of(
+        "Error",
+        format!("Access to undeclared static property {}::${name}", class_name.trim_start_matches('\\')),
+    ))
+}
+
+pub async fn static_prop(class_name: &str, name: &str) -> Result<Value> {
+    let cell = static_prop_cell(class_name, name).await?;
+    let value = cell.lock().expect("static").clone();
+    Ok(value)
+}
+
+pub async fn set_static_prop(class_name: &str, name: &str, value: Value) -> Result<()> {
+    let cell = static_prop_cell(class_name, name).await?;
+    *cell.lock().expect("static") = value;
+    Ok(())
+}
+
+pub async fn static_var<F, Fut>(site: &str, init: F) -> Result<Cell>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+{
+    let slot = format!("fn:{site}");
+    if let Some(cell) = existing_static(&slot) {
+        return Ok(cell);
+    }
+    let value = init().await?;
+    Ok(store_static(slot, value))
+}
+
+pub type ForeignHook = fn(Value, String, String, Vec<Value>) -> BoxFuture<'static, Option<Result<Value>>>;
+
+static FOREIGN: RwLock<Option<ForeignHook>> = RwLock::new(None);
+
+pub fn set_foreign_hook(hook: ForeignHook) {
+    *FOREIGN.write().expect("foreign") = Some(hook);
+}
+
+fn foreign_parent(class_name: &str) -> Option<&'static str> {
+    ancestry(class_name).last().and_then(|def| def.parent).filter(|parent| class(parent).is_none())
+}
+
+pub async fn call_foreign(this: &Value, class_name: &str, method: &str, args: Vec<Value>) -> Option<Result<Value>> {
+    let parent = foreign_parent(class_name)?;
+    let hook = (*FOREIGN.read().expect("foreign"))?;
+    hook(this.clone(), parent.to_owned(), method.to_owned(), args).await
+}
