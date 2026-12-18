@@ -27,6 +27,7 @@ mod sort;
 mod string;
 mod types;
 mod util;
+mod array2;
 mod scan;
 mod string2;
 mod support;
@@ -168,6 +169,10 @@ pub fn is_known_function(name: &str) -> bool {
 builtins! {
     plain {
         "count" => array::count,
+        "array_change_key_case" => array2::array_change_key_case,
+        "array_diff_assoc" => array2::array_diff_assoc,
+        "array_intersect_assoc" => array2::array_intersect_assoc,
+        "array_replace_recursive" => array2::array_replace_recursive,
         "sscanf" => scan::sscanf,
         "addcslashes" => string2::addcslashes,
         "count_chars" => string2::count_chars,
@@ -531,6 +536,11 @@ builtins! {
         "preg_replace_callback" => preg::preg_replace_callback,
         "call_user_func" => callback::call_user_func,
         "call_user_func_array" => callback::call_user_func_array,
+        "array_udiff" => array2::array_udiff,
+        "array_uintersect" => array2::array_uintersect,
+        "array_diff_ukey" => array2::array_diff_ukey,
+        "array_diff_uassoc" => array2::array_diff_uassoc,
+        "array_intersect_uassoc" => array2::array_intersect_uassoc,
     }
     ref_first {
         "sort" => array_ref::sort,
@@ -553,6 +563,7 @@ builtins! {
         "uasort" => callback::uasort,
         "uksort" => callback::uksort,
         "array_walk" => callback::array_walk,
+        "array_walk_recursive" => array2::array_walk_recursive,
     }
     out_second {
         "parse_str" => encoding::parse_str,
@@ -571,6 +582,7 @@ builtins! {
 pub use math2::{sin, cos, sqrt, deg2rad, rad2deg, atan2, fmod, pow, is_finite, is_infinite, is_nan, dechex, hexdec, chr, ord, is_countable, is_iterable};
 pub use string2::{addcslashes, count_chars, htmlentities, ip2long, long2ip, levenshtein, mb_strcut, mb_strimwidth, str_word_count, strcoll, strcspn, strspn, strnatcmp, strnatcasecmp, strncmp, strncasecmp, strpbrk, strrchr, strstr, strtok, strtr, substr_compare, substr_count, substr_replace};
 pub use scan::{settype, sscanf};
+pub use array2::{array_change_key_case, array_diff_assoc, array_intersect_assoc, array_replace_recursive, array_udiff, array_uintersect, array_diff_ukey, array_diff_uassoc, array_intersect_uassoc, array_walk_recursive};
 pub use array::array_chunk;
 pub use array::array_column;
 pub use array::array_combine;
