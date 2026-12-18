@@ -628,7 +628,7 @@ fn unset(scope: &Scope, node: Node, indent: &str) -> String {
                     let unset_code = format!(
                         "{{ let {key_tmp} = {}; {} php_rt::unset_index({target}, {key_tmp})?; {} }}",
                         expr(scope, *key),
-                        pre.join(" "),
+                        super::expr::joined_pre(&pre, false),
                         post.join(" ")
                     );
                     if base.kind() == "subscript_expression" {
@@ -680,7 +680,7 @@ fn foreach_by_ref(
     let written = scope.tmp("w");
     let writeback = format!(
         "{{ let {written} = {cell}.get(); {} *{target}.index_mut({key}.clone())? = {written}; {} }}",
-        pre.join(" "),
+        super::expr::joined_pre(&pre, false),
         post.join(" ")
     );
     let mut body_scope = scope.in_breakable_with(&label, &format!("break '{body_label}"), &writeback);

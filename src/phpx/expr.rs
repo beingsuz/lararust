@@ -773,8 +773,8 @@ pub fn assign_to(scope: &Scope, left: Node, value: &str) -> String {
             let target = place(scope, *base, &mut pre, &mut post);
             post.reverse();
             format!(
-                "{{ let {tmp} = {value}; let {key_tmp} = {key}; {} php_rt::set_index({target}, {key_tmp}, {tmp})?; {} }}",
-                pre.join(" "),
+                "{{ let {tmp} = {value}; let {key_tmp} = {key}; {} let __written = php_rt::set_index({target}, {key_tmp}, {tmp}); {} __written?; }}",
+                joined_pre(&pre, true),
                 post.join(" ")
             )
         }
@@ -869,6 +869,7 @@ pub fn place(scope: &Scope, node: Node, pre: &mut Vec<String>, post: &mut Vec<St
                 node.child_by_field_name("object").map(|o| expr(scope, o)).unwrap_or_else(|| NULL.into()),
                 property_name(scope, node)
             ));
+            pre.push(format!("{RELEASE}{object}.release_prop(&{name});"));
             post.push(format!("{object}.set_prop(&{name}, {prop})?;"));
             format!("(&mut {prop})")
         }
@@ -1085,6 +1086,15 @@ fn named_arguments(scope: &Scope, node: Option<Node>) -> Option<String> {
 }
 
 const SPREAD: &str = "\u{0}spread:";
+const RELEASE: &str = "\u{0}release:";
+
+pub fn joined_pre(pre: &[String], release: bool) -> String {
+    let mut kept: Vec<&str> = pre.iter().filter(|p| !p.starts_with(RELEASE)).map(String::as_str).collect();
+    if release {
+        kept.extend(pre.iter().filter_map(|p| p.strip_prefix(RELEASE)));
+    }
+    kept.join(" ")
+}
 
 fn vec_args(values: &[String]) -> String {
     if !values.iter().any(|v| v.starts_with(SPREAD)) {
@@ -1269,13 +1279,13 @@ fn function_call(scope: &Scope, node: Node) -> String {
                 let held = scope.tmp("held");
                 format!(
                     "{{ let {rest} = {rest_value}; {} let mut {held} = std::mem::take({target}); let {tmp} = {path}(&mut {held}, &{rest}).await; *{target} = {held}; let {tmp} = {tmp}?; {} {tmp} }}",
-                    pre.join(" "),
+                    joined_pre(&pre, false),
                     post.join(" ")
                 )
             } else {
                 format!(
                     "{{ let {rest} = {rest_value}; {} let {tmp} = {path}({target}, &{rest})?; {} {tmp} }}",
-                    pre.join(" "),
+                    joined_pre(&pre, false),
                     post.join(" ")
                 )
             }
@@ -1287,7 +1297,7 @@ fn function_call(scope: &Scope, node: Node) -> String {
                 let target = place(scope, *target_node, &mut pre, &mut post);
                 post.reverse();
                 let tmp = scope.tmp("r");
-                format!("{{ {} let {tmp} = {path}({}, {target})?; {} {tmp} }}", pre.join(" "), slice(&values[..1]), post.join(" "))
+                format!("{{ {} let {tmp} = {path}({}, {target})?; {} {tmp} }}", joined_pre(&pre, false), slice(&values[..1]), post.join(" "))
             }
             None => file.unsupported(node, "output builtin without target"),
         },
@@ -1309,7 +1319,7 @@ fn function_call(scope: &Scope, node: Node) -> String {
             let tmp = scope.tmp("r");
             format!(
                 "{{ {} let mut {slots} = vec![php_rt::Value::Null; {}]; {} let {tmp} = {path}({}, &mut {slots}); {} let {tmp} = {tmp}?; {} {tmp} }}",
-                pre.join(" "),
+                joined_pre(&pre, false),
                 positions.len(),
                 takes.join(" "),
                 slice(&args),
@@ -1326,7 +1336,7 @@ fn function_call(scope: &Scope, node: Node) -> String {
                 let tmp = scope.tmp("r");
                 let mut rest: Vec<String> = values[..2].to_vec();
                 rest.extend(values[3..].iter().cloned());
-                format!("{{ {} let {tmp} = {path}({}, Some({target}))?; {} {tmp} }}", pre.join(" "), slice(&rest), post.join(" "))
+                format!("{{ {} let {tmp} = {path}({}, Some({target}))?; {} {tmp} }}", joined_pre(&pre, false), slice(&rest), post.join(" "))
             }
             None => format!("{path}({}, None)?", slice(&values)),
         },
