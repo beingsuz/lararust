@@ -141,7 +141,10 @@ impl Value {
                 a.len() == b.len()
                     && a.iter().all(|(k, v)| b.get_key(k).is_some_and(|w| v.loose_eq(w)))
             }
-            (Value::Object(a), Value::Object(b)) => a.ptr_eq(b) || a.class() == b.class() && self.to_json() == other.to_json(),
+            (Value::Object(a), Value::Object(b)) => match crate::datetime::compare(self, other) {
+                Some(order) => order == Ordering::Equal,
+                None => a.ptr_eq(b) || a.class() == b.class() && self.to_json() == other.to_json(),
+            },
             _ => self.compare(other) == Some(Ordering::Equal),
         }
     }
@@ -188,7 +191,7 @@ impl Value {
             },
             (Array(_), _) => Some(Ordering::Greater),
             (_, Array(_)) => Some(Ordering::Less),
-            (Object(_), Object(_)) => self.loose_eq(other).then_some(Ordering::Equal),
+            (Object(_), Object(_)) => crate::datetime::compare(self, other).or_else(|| self.loose_eq(other).then_some(Ordering::Equal)),
             (Object(_), _) => Some(Ordering::Greater),
             (_, Object(_)) => Some(Ordering::Less),
         }

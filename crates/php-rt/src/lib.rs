@@ -4,6 +4,8 @@ mod builder;
 pub mod sapi;
 pub mod reflection;
 mod builtin_classes;
+pub mod clock;
+pub mod datetime;
 pub mod class;
 mod coerce;
 mod consts;
