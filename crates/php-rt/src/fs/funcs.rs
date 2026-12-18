@@ -287,7 +287,7 @@ pub fn fpassthru(args: &[Value]) -> Result<Value> {
     let a = A::new("fpassthru", args);
     let h = stream_arg(&a, 0, "stream")?;
     let data = on(&h, |s| s.read_all())?.map_err(|e| read_failed("fpassthru", 8192, &e))?;
-    crate::sapi::write(&text(data.clone()));
+    crate::sapi::write_bytes(&data);
     Ok(Value::Int(data.len() as i64))
 }
 
@@ -326,12 +326,12 @@ pub fn file_put_contents(args: &[Value]) -> Result<Value> {
     let path = a.path(0, "filename")?;
     let flags = a.int_or(2, "flags", 0)?;
     let data: Vec<u8> = match a.value(1) {
-        Value::Array(items) => items.values().flat_map(|v| v.to_php_string().into_bytes()).collect(),
+        Value::Array(items) => items.values().flat_map(|v| crate::bytes::into_bytes(v.to_php_string())).collect(),
         Value::Object(ref o) if stream::resource_kind(&a.value(1)).is_some() => {
             let handle = Value::Object(o.clone());
             on(&handle, |s| s.read_all())?.map_err(|e| read_failed("file_put_contents", 8192, &e))?
         }
-        other => other.try_to_string()?.into_bytes(),
+        other => crate::bytes::into_bytes(other.try_to_string()?),
     };
     let mode = if flags & 8 != 0 { "ab" } else { "wb" };
     let mut s = open_stream("file_put_contents", &path, mode)?;
@@ -346,7 +346,7 @@ pub fn readfile(args: &[Value]) -> Result<Value> {
     a.require(1)?;
     let path = a.path(0, "filename")?;
     let data = read_contents("readfile", &path)?;
-    crate::sapi::write(&text(data.clone()));
+    crate::sapi::write_bytes(&data);
     Ok(Value::Int(data.len() as i64))
 }
 
@@ -965,7 +965,7 @@ fn fprintf_impl(func: &'static str, args: &[Value], vector: bool) -> Result<Valu
     } else {
         crate::builtins::sprintf(&args[1..])?
     };
-    let data = formatted.to_php_string().into_bytes();
+    let data = crate::bytes::into_bytes(formatted.to_php_string());
     match on(&h, |s| s.write(&data))? {
         Ok(n) => Ok(Value::Int(n as i64)),
         Err(e) => Err(write_failed(func, data.len(), &e)),
@@ -1041,7 +1041,8 @@ pub fn fputcsv(args: &[Value]) -> Result<Value> {
     let d = dialect(&a, 2)?;
     let eol = a.string_or(5, "eol", "\n")?;
     let line = format_csv_record(&fields, &d, &eol);
-    match on(&h, |s| s.write(line.as_bytes()))? {
+    let line = crate::bytes::into_bytes(line);
+    match on(&h, |s| s.write(&line))? {
         Ok(n) => Ok(Value::Int(n as i64)),
         Err(e) => Err(write_failed("fputcsv", line.len(), &e)),
     }

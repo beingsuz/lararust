@@ -224,7 +224,7 @@ impl Stream {
                 Ok(data.len())
             }
             Backend::Output => {
-                crate::sapi::write(&String::from_utf8_lossy(data));
+                crate::sapi::write_bytes(data);
                 self.pos += data.len() as u64;
                 Ok(data.len())
             }
@@ -544,7 +544,7 @@ pub fn open_php(uri: &str, mode: &str) -> Result<Stream, String> {
     let mut stream = match name.as_str() {
         "memory" => Stream::memory(Vec::new(), mode, uri, "MEMORY"),
         "input" => {
-            let mut s = Stream::memory(crate::sapi::input().into_bytes(), "r", uri, "Input");
+            let mut s = Stream::memory(crate::bytes::into_bytes(crate::sapi::input()), "r", uri, "Input");
             s.backend = Backend::Input;
             s.mode = "rb".into();
             s

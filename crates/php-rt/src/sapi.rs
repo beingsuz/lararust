@@ -8,7 +8,7 @@ struct Request {
     globals: BTreeMap<String, Location>,
     headers: Vec<(String, String)>,
     status: u16,
-    output: Vec<String>,
+    output: Vec<u8>,
     input: String,
 }
 
@@ -100,18 +100,26 @@ pub fn name() -> &'static str {
 }
 
 pub fn write(text: &str) {
+    write_bytes(&crate::bytes::to_bytes(text));
+}
+
+pub fn write_bytes(data: &[u8]) {
     if is_cli() {
         use std::io::Write as _;
         let mut stdout = std::io::stdout().lock();
-        let _ = stdout.write_all(text.as_bytes());
+        let _ = stdout.write_all(data);
         let _ = stdout.flush();
         return;
     }
-    REQUEST.with(|r| r.borrow_mut().output.push(text.to_owned()));
+    REQUEST.with(|r| r.borrow_mut().output.extend_from_slice(data));
 }
 
 pub fn take_output() -> String {
-    REQUEST.with(|r| std::mem::take(&mut r.borrow_mut().output).concat())
+    crate::bytes::from_vec(take_output_bytes())
+}
+
+pub fn take_output_bytes() -> Vec<u8> {
+    REQUEST.with(|r| std::mem::take(&mut r.borrow_mut().output))
 }
 
 static ROOT: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());

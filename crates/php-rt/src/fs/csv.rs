@@ -7,7 +7,7 @@ pub struct Dialect {
 }
 
 pub fn parse(first: &str, dialect: &Dialect, mut more: impl FnMut() -> Option<String>) -> Vec<Value> {
-    let mut buffer: Vec<u8> = first.as_bytes().to_vec();
+    let mut buffer: Vec<u8> = crate::bytes::to_bytes(first).into_owned();
     let mut fields: Vec<Value> = Vec::new();
     let mut at = 0usize;
     let trimmed_len = |b: &[u8]| {
@@ -35,7 +35,7 @@ pub fn parse(first: &str, dialect: &Dialect, mut more: impl FnMut() -> Option<St
             loop {
                 if at >= buffer.len() {
                     match more() {
-                        Some(line) => buffer.extend_from_slice(line.as_bytes()),
+                        Some(line) => buffer.extend_from_slice(&crate::bytes::to_bytes(&line)),
                         None => break,
                     }
                     continue;
