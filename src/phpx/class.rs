@@ -95,6 +95,8 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
     let is_enum = node.kind() == "enum_declaration";
     let is_interface = node.kind() == "interface_declaration";
     let is_abstract = node.named_children(&mut node.walk()).any(|c| c.kind() == "abstract_modifier");
+    let is_final = node.named_children(&mut node.walk()).any(|c| c.kind() == "final_modifier");
+    let all_methods: Vec<Node> = members.iter().copied().filter(|m| m.kind() == "method_declaration").collect();
     let cases: Vec<(String, Option<String>)> = members
         .iter()
         .filter(|m| m.kind() == "enum_case")
@@ -120,9 +122,14 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
     let interface_list = interfaces.iter().map(|i| format!("{i:?}")).collect::<Vec<_>>().join(", ");
     let _ = writeln!(
         out,
-        "pub struct {ident};\n\npub static DEF_{ident}: php_rt::ClassDef = php_rt::ClassDef {{\n    name: {fqcn:?},\n    parent: {:?},\n    interfaces: &[{interface_list}],\n    is_abstract: {is_abstract},\n    is_interface: {is_interface},\n    methods: {ident}::lookup,\n    init_props: Some({ident}::init_props),\n    constants: {ident}::constants_fn,\n    statics: {ident}::statics_fn,\n}};\n",
-        parent.as_deref()
+        "pub struct {ident};\n\npub static DEF_{ident}: php_rt::ClassDef = php_rt::ClassDef {{\n    parent: {:?},\n    interfaces: &[{interface_list}],\n    traits: &[{}],\n    is_abstract: {is_abstract},\n    is_interface: {is_interface},\n    is_final: {is_final},\n    methods: {ident}::lookup,\n    method_meta: {ident}::meta,\n    method_names: &[{}],\n    property_names: &[{}],\n    constant_names: &[{}],\n    attributes: Some({ident}::attributes_fn),\n    init_props: Some({ident}::init_props),\n    constants: {ident}::constants_fn,\n    statics: {ident}::statics_fn,\n    ..php_rt::ClassDef::new({fqcn:?})\n}};\n",
+        parent.as_deref(),
+        quoted(&used_traits(file, &members)),
+        quoted(&all_methods.iter().filter_map(|m| m.child_by_field_name("name")).map(|n| file.text(n).to_owned()).collect::<Vec<_>>()),
+        quoted(&property_names(file, &members, &methods)),
+        quoted(&constant_names(file, &members)),
     );
+    out.push_str(&reflection_code(&scope, &ident, node, &all_methods));
     let _ = writeln!(out, "impl {ident} {{");
     let _ = writeln!(out, "    pub const CLASS: &'static str = {fqcn:?};");
     let _ = writeln!(out, "    pub const PARENT: Option<&'static str> = {:?};", parent.as_deref());
@@ -417,3 +424,185 @@ pub fn prologue_with(
     out
 }
 
+
+fn quoted(items: &[String]) -> String {
+    items.iter().map(|i| format!("{i:?}")).collect::<Vec<_>>().join(", ")
+}
+
+fn used_traits(file: &File, members: &[Node]) -> Vec<String> {
+    members
+        .iter()
+        .filter(|m| m.kind() == "use_declaration")
+        .flat_map(|m| {
+            m.named_children(&mut m.walk())
+                .filter(|n| matches!(n.kind(), "name" | "qualified_name"))
+                .map(|n| file.resolve(file.text(n)))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn property_names(file: &File, members: &[Node], methods: &[Node]) -> Vec<String> {
+    let mut names: Vec<String> = members
+        .iter()
+        .filter(|m| m.kind() == "property_declaration")
+        .flat_map(|m| {
+            m.named_children(&mut m.walk())
+                .filter(|e| e.kind() == "property_element")
+                .filter_map(|e| e.child_by_field_name("name"))
+                .map(|n| file.text(n).trim_start_matches('$').to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    for method in methods {
+        if method.child_by_field_name("name").is_some_and(|n| file.text(n).eq_ignore_ascii_case("__construct"))
+            && let Some(params) = method.child_by_field_name("parameters")
+        {
+            for param in params.named_children(&mut params.walk()).filter(|p| p.kind() == "property_promotion_parameter") {
+                if let Some(name) = param.child_by_field_name("name") {
+                    names.push(file.text(name).trim_start_matches('$').to_owned());
+                }
+            }
+        }
+    }
+    names
+}
+
+fn constant_names(file: &File, members: &[Node]) -> Vec<String> {
+    members
+        .iter()
+        .filter(|m| matches!(m.kind(), "const_declaration" | "enum_case"))
+        .flat_map(|m| {
+            if m.kind() == "enum_case" {
+                return m.child_by_field_name("name").map(|n| file.text(n).to_owned()).into_iter().collect::<Vec<_>>();
+            }
+            m.named_children(&mut m.walk())
+                .filter(|e| e.kind() == "const_element")
+                .filter_map(|e| e.named_child(0))
+                .map(|n| file.text(n).to_owned())
+                .collect()
+        })
+        .collect()
+}
+
+const BUILTIN_TYPES: &[&str] = &[
+    "int", "float", "string", "bool", "array", "callable", "iterable", "object", "mixed", "void", "null", "never",
+    "false", "true", "static", "self", "parent",
+];
+
+fn resolve_type(scope: &Scope, text: &str) -> String {
+    let mut out = String::new();
+    let mut token = String::new();
+    let flush = |token: &mut String, out: &mut String| {
+        if token.is_empty() {
+            return;
+        }
+        let lower = token.to_ascii_lowercase();
+        if BUILTIN_TYPES.contains(&lower.as_str()) {
+            out.push_str(if lower == "self" { &scope.class } else { &lower });
+        } else {
+            out.push_str(&scope.file.resolve(token));
+        }
+        token.clear();
+    };
+    for c in text.chars() {
+        if c.is_alphanumeric() || c == '_' || c == '\\' {
+            token.push(c);
+        } else {
+            flush(&mut token, &mut out);
+            if !c.is_whitespace() {
+                out.push(c);
+            }
+        }
+    }
+    flush(&mut token, &mut out);
+    out
+}
+
+fn reflection_code(scope: &Scope, ident: &str, class: Node, methods: &[Node]) -> String {
+    let file = scope.file;
+    let mut arms = String::new();
+    let mut defaults = String::new();
+    for method in methods {
+        let Some(name) = method.child_by_field_name("name").map(|n| file.text(n).to_owned()) else { continue };
+        let mut params = Vec::new();
+        let mut default_arms = String::new();
+        if let Some(formal) = method.child_by_field_name("parameters") {
+            for (index, param) in formal.named_children(&mut formal.walk()).filter(|p| p.child_by_field_name("name").is_some()).enumerate() {
+                let pname = param.child_by_field_name("name").map(|n| file.text(n).trim_start_matches('$').to_owned()).unwrap_or_default();
+                let type_name = param
+                    .child_by_field_name("type")
+                    .map(|t| format!("Some({:?})", resolve_type(scope, file.text(t))))
+                    .unwrap_or_else(|| "None".into());
+                let default = param.child_by_field_name("default_value");
+                if let Some(default) = default {
+                    let _ = writeln!(default_arms, "                {index} => {},", super::expr::expr(scope, default));
+                }
+                params.push(format!(
+                    "php_rt::class::ParamMeta {{ name: {pname:?}, type_name: {type_name}, by_ref: {}, variadic: {}, has_default: {}, promoted: {} }}",
+                    param.child_by_field_name("reference_modifier").is_some(),
+                    param.kind() == "variadic_parameter",
+                    default.is_some(),
+                    param.kind() == "property_promotion_parameter"
+                ));
+            }
+        }
+        let function = format!("defaults_{}", rust_ident(&name.to_ascii_lowercase()));
+        let _ = writeln!(
+            defaults,
+            "    fn {function}(index: usize) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{\n            let ctx = php_rt::Ctx::for_static(Self::CLASS, Self::CLASS);\n            let _ = &ctx;\n            Ok(match index {{\n{default_arms}                _ => php_rt::Value::Null,\n            }})\n        }})\n    }}\n"
+        );
+        let return_type = method
+            .child_by_field_name("return_type")
+            .map(|t| format!("Some({:?})", resolve_type(scope, file.text(t))))
+            .unwrap_or_else(|| "None".into());
+        let _ = writeln!(
+            arms,
+            "            {:?} => Some(php_rt::class::MethodMeta {{ name: {name:?}, params: &[{}], return_type: {return_type}, defaults: Some(Self::{function}), is_abstract: {} }}),",
+            name.to_ascii_lowercase(),
+            params.join(", "),
+            method.child_by_field_name("body").is_none()
+        );
+    }
+    let attributes = class_attributes(scope, class);
+    format!(
+        "impl {ident} {{\n    pub fn meta(name: &str) -> Option<php_rt::class::MethodMeta> {{\n        match name {{\n{arms}            _ => None,\n        }}\n    }}\n\n{defaults}    fn attributes_fn() -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{\n            let ctx = php_rt::Ctx::for_static({ident}::CLASS, {ident}::CLASS);\n            let _ = &ctx;\n            Ok(php_rt::Value::array([{attributes}]))\n        }})\n    }}\n}}\n\n"
+    )
+}
+
+fn class_attributes(scope: &Scope, class: Node) -> String {
+    let file = scope.file;
+    let Some(list) = class.child_by_field_name("attributes") else { return String::new() };
+    let mut items = Vec::new();
+    let mut stack = vec![list];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "attribute" {
+            let name = node
+                .named_children(&mut node.walk())
+                .find(|c| matches!(c.kind(), "name" | "qualified_name"))
+                .map(|n| file.resolve(file.text(n)))
+                .unwrap_or_default();
+            let mut args = Vec::new();
+            if let Some(arguments) = node.named_children(&mut node.walk()).find(|c| c.kind() == "arguments") {
+                for argument in arguments.named_children(&mut arguments.walk()).filter(|a| a.kind() == "argument") {
+                    let key = argument.child_by_field_name("name").map(|n| format!("Some(php_rt::Value::from({:?}))", file.text(n)));
+                    let value = argument
+                        .named_children(&mut argument.walk())
+                        .filter(|c| Some(*c) != argument.child_by_field_name("name"))
+                        .last()
+                        .map(|v| super::expr::expr(scope, v))
+                        .unwrap_or_else(|| "php_rt::Value::Null".into());
+                    args.push(format!("({}, {value})", key.unwrap_or_else(|| "None".into())));
+                }
+            }
+            items.push(format!(
+                "(None, php_rt::Value::array([(None, php_rt::Value::from({name:?})), (None, php_rt::Value::array([{}]))]))",
+                args.join(", ")
+            ));
+            continue;
+        }
+        stack.extend(node.named_children(&mut node.walk()));
+    }
+    items.reverse();
+    items.join(", ")
+}
