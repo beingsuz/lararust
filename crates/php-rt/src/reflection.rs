@@ -1668,6 +1668,25 @@ static REFLECTION_ENUM_UNIT_CASE: ClassDef =
     ClassDef { parent: Some("ReflectionClassConstant"), ..ClassDef::new("ReflectionEnumUnitCase") };
 static REFLECTION_ENUM_BACKED_CASE: ClassDef =
     ClassDef { parent: Some("ReflectionEnumUnitCase"), ..ClassDef::new("ReflectionEnumBackedCase") };
+fn reference_methods(name: &str) -> Option<MethodInfo> {
+    let func: Method = match name {
+        "fromarrayelement" => |_, args| Box::pin(async move {
+            let array = arg(&args, 0);
+            let key = arg(&args, 1);
+            if !matches!(array, Value::Array(_)) {
+                return Err(crate::Error::type_error("ReflectionReference::fromArrayElement(): Argument #1 ($array) must be of type array"));
+            }
+            if array.as_array().is_some_and(|items| items.get(&key).is_none()) {
+                return Err(crate::Error::of("ReflectionException", "Array key not found"));
+            }
+            Ok(Value::Null)
+        }),
+        _ => return None,
+    };
+    Some(MethodInfo { func, is_static: true, visibility: Visibility::Public, class: "ReflectionReference" })
+}
+
+static REFLECTION_REFERENCE: ClassDef = ClassDef { is_final: true, methods: reference_methods, ..ClassDef::new("ReflectionReference") };
 static REFLECTOR: ClassDef = ClassDef { is_interface: true, interfaces: &["Stringable"], ..ClassDef::new("Reflector") };
 static REFLECTION_EXCEPTION: ClassDef = ClassDef { parent: Some("Exception"), ..ClassDef::new("ReflectionException") };
 static ATTRIBUTE: ClassDef = ClassDef {
@@ -1701,6 +1720,7 @@ pub fn register() {
         &REFLECTION_ENUM_UNIT_CASE,
         &REFLECTION_ENUM_BACKED_CASE,
         &REFLECTION_EXCEPTION,
+        &REFLECTION_REFERENCE,
         &ATTRIBUTE,
         &OVERRIDE,
         &RETURN_TYPE_WILL_CHANGE,
