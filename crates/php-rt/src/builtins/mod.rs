@@ -2,6 +2,7 @@ mod args;
 mod array;
 mod array_ref;
 mod objects;
+pub mod runtime;
 mod callback;
 mod encoding;
 mod format;
@@ -242,6 +243,34 @@ builtins! {
         "key_exists" => array::key_exists,
         "array_key_first" => array::array_key_first,
         "key" => array_ref::key,
+        "ini_get" => runtime::ini_get,
+        "ini_set" => runtime::ini_set,
+        "getenv" => runtime::getenv,
+        "putenv" => runtime::putenv,
+        "set_error_handler" => runtime::set_error_handler,
+        "set_exception_handler" => runtime::set_exception_handler,
+        "restore_error_handler" => runtime::restore_error_handler,
+        "restore_exception_handler" => runtime::restore_exception_handler,
+        "register_shutdown_function" => runtime::register_shutdown_function,
+        "error_reporting" => runtime::error_reporting,
+        "define" => runtime::define,
+        "defined" => runtime::defined,
+        "header" => runtime::header,
+        "header_remove" => runtime::header_remove,
+        "headers_sent" => runtime::headers_sent,
+        "headers_list" => runtime::headers_list,
+        "http_response_code" => runtime::http_response_code,
+        "php_sapi_name" => runtime::php_sapi_name,
+        "phpversion" => runtime::phpversion,
+        "extension_loaded" => runtime::extension_loaded,
+        "function_exists" => runtime::function_exists,
+        "spl_autoload_register" => runtime::spl_autoload_register,
+        "memory_get_usage" => runtime::memory_get_usage,
+        "gc_collect_cycles" => runtime::gc_collect_cycles,
+        "set_time_limit" => runtime::set_time_limit,
+        "version_compare" => runtime::version_compare,
+        "constant" => runtime::constant_fn,
+        "memory_get_peak_usage" => runtime::memory_get_usage,
         "get_class" => objects::get_class,
         "get_parent_class" => objects::get_parent_class,
         "method_exists" => objects::method_exists,

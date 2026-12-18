@@ -430,6 +430,7 @@ fn store_static(key: String, value: Value) -> Cell {
 pub fn reset_request_state() {
     STATICS.with(|statics| statics.borrow_mut().clear());
     crate::sapi::reset();
+    crate::builtins::runtime::reset();
 }
 
 pub async fn static_prop_cell(class_name: &str, name: &str) -> Result<Cell> {
