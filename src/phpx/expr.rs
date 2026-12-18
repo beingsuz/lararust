@@ -918,12 +918,16 @@ fn named_arguments(scope: &Scope, node: Option<Node>) -> Option<String> {
         match argument.child_by_field_name("name") {
             Some(name) => {
                 any = true;
-                pairs.push(format!("(Some(php_rt::Value::from({:?})), {})", file.text(name), expr(scope, value)));
+                pairs.push(format!("__a.entry(Some(php_rt::Value::from({:?})), {}); ", file.text(name), expr(scope, value)));
             }
-            None => pairs.push(format!("(None, {})", expr(scope, value))),
+            None if value.kind() == "variadic_unpacking" => {
+                let inner = inner(value).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
+                pairs.push(format!("__a.spread({inner}).await?; "));
+            }
+            None => pairs.push(format!("__a.entry(None, {}); ", expr(scope, value))),
         }
     }
-    any.then(|| format!("php_rt::Value::array([{}])", pairs.join(", ")))
+    any.then(|| format!("{{ let mut __a = php_rt::ArrayBuilder::default(); {}__a.build() }}", pairs.concat()))
 }
 
 const SPREAD: &str = "\u{0}spread:";
