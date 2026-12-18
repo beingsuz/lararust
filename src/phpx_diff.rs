@@ -112,7 +112,7 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
             let ident = phpx::rust_ident(&class.name);
             let _ = writeln!(
                 registrations,
-                "    paymenter_ext::classes::register({module}::{ident}::entry());"
+                "    {module}::{ident}::register();"
             );
             if class.fqcn.starts_with("Cases\\") && class.methods.iter().any(|m| m == "run") {
                 cases.push(class.fqcn.clone());

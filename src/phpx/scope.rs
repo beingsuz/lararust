@@ -19,6 +19,7 @@ pub struct Scope<'f, 's> {
     pub class: String,
     pub parent: Option<String>,
     pub methods: BTreeSet<String>,
+    pub privates: BTreeSet<String>,
     pub params: Rc<BTreeMap<String, Vec<(String, Option<String>)>>>,
     pub ref_params: Rc<BTreeMap<String, Vec<usize>>>,
     pub this: &'static str,
@@ -39,6 +40,7 @@ impl<'f, 's> Scope<'f, 's> {
             class,
             parent,
             methods,
+            privates: BTreeSet::new(),
             params: Rc::new(BTreeMap::new()),
             ref_params: Rc::new(BTreeMap::new()),
             this: "self",
@@ -110,11 +112,11 @@ impl<'f, 's> Scope<'f, 's> {
     }
 
     pub fn this_value(&self) -> String {
-        format!("{}.this()", self.this)
+        "ctx.this.clone()".into()
     }
 
     pub fn arc(&self) -> String {
-        if self.in_closure { "this.clone()".into() } else { "self.arc()".into() }
+        "ctx.clone()".into()
     }
 
     pub fn ret(&self, value: &str) -> String {

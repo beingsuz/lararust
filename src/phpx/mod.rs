@@ -214,7 +214,7 @@ impl<'s> File<'s> {
             scope::by_ref_captures(self, body, &mut scope.refs);
         }
         let mut code = format!(
-            "pub fn {ident}(args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n    Box::pin(async move {{\n"
+            "pub fn {ident}(args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n    Box::pin(async move {{\n        let ctx = php_rt::Ctx::for_static(\"\", \"\");\n        let _ = &ctx;\n"
         );
         code.push_str(&class::prologue_with(&scope, params, body, "        ", &Default::default()));
         if let Some(body) = body {
@@ -244,7 +244,7 @@ impl<'s> File<'s> {
             body.push_str(&stmt::statement(&scope, *statement, "        "));
         }
         format!(
-            "pub fn file_{}(args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n    Box::pin(async move {{\n        let _ = &args;\n{body}        #[allow(unreachable_code)]\n        Ok(php_rt::Value::Null)\n    }})\n}}\n",
+            "pub fn file_{}(args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n    Box::pin(async move {{\n        let _ = &args;\n        let ctx = php_rt::Ctx::for_static(\"\", \"\");\n        let _ = &ctx;\n{body}        #[allow(unreachable_code)]\n        Ok(php_rt::Value::Null)\n    }})\n}}\n",
             rust_ident(&self.file_id)
         )
     }
@@ -298,14 +298,14 @@ impl<'s> File<'s> {
                     }
                 }
                 "namespace_use_declaration" => self.collect_uses(child),
-                "class_declaration" | "enum_declaration" => {
+                "class_declaration" | "enum_declaration" | "interface_declaration" => {
                     let extra = self.pending_uses.borrow().clone();
                     for (alias, full) in extra {
                         self.uses.borrow_mut().entry(alias).or_insert(full);
                     }
                     classes.push(class::translate(self, child))
                 }
-                "trait_declaration" | "interface_declaration" => {}
+                "trait_declaration" => {}
                 "php_tag" | "comment" | "text_interpolation" | "declare_statement" => {}
                 "function_definition" => {
                     self.function(child);

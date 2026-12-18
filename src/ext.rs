@@ -143,7 +143,7 @@ fn lib_rs(
         let ident = phpx::rust_ident(&class.name);
         let _ = writeln!(
             out,
-            "    paymenter_ext::classes::register({ident}::entry());"
+            "    {ident}::register();"
         );
     }
     out.push_str("}\n");

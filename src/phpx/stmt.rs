@@ -58,7 +58,7 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
             if text.is_empty() { String::new() } else { format!("{indent}{}::echo({text:?});\n", file.host) }
         }
         "class_declaration" | "interface_declaration" | "trait_declaration" | "enum_declaration" => {
-            if matches!(node.kind(), "class_declaration" | "enum_declaration") {
+            if matches!(node.kind(), "class_declaration" | "enum_declaration" | "interface_declaration") {
                 let class = super::class::translate(file, node);
                 file.anonymous.borrow_mut().push(class);
             }

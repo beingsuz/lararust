@@ -566,6 +566,7 @@ fn static_target(scope: &Scope, node: Node) -> (String, String) {
     let class = node
         .child_by_field_name("scope")
         .map(|c| match c.kind() {
+            _ if file.text(c).eq_ignore_ascii_case("static") => "&ctx.static_class.clone()".to_owned(),
             "name" | "qualified_name" | "relative_scope" => format!("{:?}", resolve_class(scope, file.text(c))),
             _ => format!("&{}.to_php_string()", expr(scope, c)),
         })
@@ -653,12 +654,26 @@ fn own_method_args(scope: &Scope, method: &str, args_node: Option<Node>, values:
     vec_args(&filled)
 }
 
-fn own_call(scope: &Scope, method: &str, args_node: Option<Node>, values: &[String], nodes: &[Node]) -> String {
+#[derive(Clone, Copy, PartialEq)]
+enum Dispatch {
+    This,
+    SelfScope,
+    StaticScope,
+}
+
+fn own_call(scope: &Scope, method: &str, args_node: Option<Node>, values: &[String], nodes: &[Node], dispatch: Dispatch) -> String {
     let args = own_method_args(scope, method, args_node, values);
     let named = argument_names(scope, args_node).iter().any(Option::is_some);
-    let positions = scope.ref_params.get(&method.to_ascii_lowercase()).cloned().unwrap_or_default();
+    let lower = method.to_ascii_lowercase();
+    let positions = scope.ref_params.get(&lower).cloned().unwrap_or_default();
     if positions.is_empty() || named {
-        return format!("{}.{}({args}).await?", scope.this, method_fn(method));
+        let function = method_fn(method);
+        return match dispatch {
+            _ if scope.privates.contains(&lower) => format!("Self::{function}(ctx.clone(), {args}).await?"),
+            Dispatch::This => format!("ctx.this.call({method:?}, {args}).await?"),
+            Dispatch::SelfScope => format!("php_rt::class::call_in(&ctx, Self::CLASS, {method:?}, {args}).await?"),
+            Dispatch::StaticScope => format!("php_rt::class::call_in(&ctx, &ctx.static_class.clone(), {method:?}, {args}).await?"),
+        };
     }
     let tmp_args = scope.tmp("args");
     let tmp_result = scope.tmp("result");
@@ -672,8 +687,7 @@ fn own_call(scope: &Scope, method: &str, args_node: Option<Node>, values: &[Stri
         }
     }
     format!(
-        "{{ let mut {tmp_args} = {args}; let {tmp_result} = {}.{}_ref(&mut {tmp_args}).await?; {writebacks}{tmp_result} }}",
-        scope.this,
+        "{{ let mut {tmp_args} = {args}; let {tmp_result} = Self::{}_ref(ctx.clone(), &mut {tmp_args}).await?; {writebacks}{tmp_result} }}",
         method_fn(method)
     )
 }
@@ -842,7 +856,7 @@ fn member_call(scope: &Scope, node: Node, nullsafe: bool) -> String {
         && let Some(name) = &static_name
         && scope.methods.contains(&name.to_ascii_lowercase())
     {
-        return own_call(scope, name, args_node, &values, &nodes);
+        return own_call(scope, name, args_node, &values, &nodes, Dispatch::This);
     }
     let method = match (&static_name, name_node) {
         (Some(name), _) => format!("{name:?}"),
@@ -895,12 +909,16 @@ fn scoped_call(scope: &Scope, node: Node) -> String {
     let class_text = file.text(class);
     let method = file.text(name);
     match class_text.to_ascii_lowercase().as_str() {
-        "self" | "static" if scope.methods.contains(&method.to_ascii_lowercase()) => {
-            own_call(scope, method, args_node, &values, &nodes)
+        "self" if scope.methods.contains(&method.to_ascii_lowercase()) => {
+            own_call(scope, method, args_node, &values, &nodes, Dispatch::SelfScope)
         }
+        "static" if scope.methods.contains(&method.to_ascii_lowercase()) => {
+            own_call(scope, method, args_node, &values, &nodes, Dispatch::StaticScope)
+        }
+        "self" => format!("{host}::scoped_call(&ctx, Self::CLASS, {method:?}, {}).await?", vec_args(&values)),
+        "static" => format!("{host}::scoped_call(&ctx, &ctx.static_class.clone(), {method:?}, {}).await?", vec_args(&values)),
         "parent" => format!(
-            "{host}::parent_call(&{}, {:?}, {method:?}, {}).await?",
-            scope.this_value(),
+            "{host}::call_parent(&ctx, {:?}, {method:?}, {}).await?",
             scope.parent.clone().unwrap_or_default(),
             vec_args(&values)
         ),
@@ -916,7 +934,7 @@ fn scoped_call(scope: &Scope, node: Node) -> String {
                 }
                 _ => values.clone(),
             };
-            format!("{host}::static_call({class}, {method:?}, {}).await?", vec_args(&ordered))
+            format!("{host}::scoped_call(&ctx, {class}, {method:?}, {}).await?", vec_args(&ordered))
         }
     }
 }
@@ -989,11 +1007,18 @@ fn class_constant(scope: &Scope, node: Node) -> String {
     };
     let constant = file.text(*name);
     let class_text = file.text(*class);
+    let lower = class_text.to_ascii_lowercase();
     if constant.eq_ignore_ascii_case("class") {
+        if lower == "static" {
+            return "php_rt::Value::from(&*ctx.static_class)".into();
+        }
         return format!("php_rt::Value::from({:?})", resolve_class(scope, class_text));
     }
-    if matches!(class_text.to_ascii_lowercase().as_str(), "self" | "static") {
-        return format!("Self::constant({constant:?}).await?");
+    if lower == "self" && !scope.class.is_empty() {
+        return format!("php_rt::class::class_constant(Self::CLASS, {constant:?}).await?.unwrap_or_default()");
+    }
+    if lower == "static" {
+        return format!("php_rt::class::class_constant(&ctx.static_class.clone(), {constant:?}).await?.unwrap_or_default()");
     }
     format!("{}::class_const({:?}, {constant:?}).await?", file.host, resolve_class(scope, class_text))
 }
@@ -1009,13 +1034,15 @@ fn object_creation(scope: &Scope, node: Node) -> String {
     match class.kind() {
         "name" | "qualified_name" => {
             let text = file.text(*class);
-            if matches!(text.to_ascii_lowercase().as_str(), "self" | "static") {
-                return format!("Self::create({}).await?", vec_args(&values));
+            match text.to_ascii_lowercase().as_str() {
+                "self" => return format!("php_rt::class::instantiate(Self::CLASS, {}).await?", vec_args(&values)),
+                "static" => return format!("php_rt::class::instantiate(&ctx.static_class.clone(), {}).await?", vec_args(&values)),
+                _ => {}
             }
             let fqcn = resolve_class(scope, text);
             let short = fqcn.rsplit('\\').next().unwrap_or(&fqcn);
             if short.ends_with("Exception") || short.ends_with("Error") || short == "Throwable" {
-                format!("php_rt::Value::try_new_exception({fqcn:?}, {})?", vec_args(&values))
+                format!("{}::new_object({fqcn:?}, {}).await?", file.host, vec_args(&values))
             } else {
                 format!("{}::new_object({fqcn:?}, {}).await?", file.host, vec_args(&values))
             }
@@ -1128,7 +1155,7 @@ fn closure(scope: &Scope, node: Node) -> String {
     };
     let constructor = if has_ref_params && node.kind() != "arrow_function" { "closure_ref" } else { "closure" };
     format!(
-        "{{ {outer_captures}let this = {}; php_rt::Value::{constructor}(move |args: Vec<php_rt::Value>| {{ {inner_captures}let this = this.clone(); async move {{\nlet _ = &this;\n{rebind}{prologue}{body_code}}} }}) }}",
+        "{{ {outer_captures}let ctx = {}; php_rt::Value::{constructor}(move |args: Vec<php_rt::Value>| {{ {inner_captures}let ctx = ctx.clone(); async move {{\nlet _ = &ctx;\n{rebind}{prologue}{body_code}}} }}) }}",
         scope.arc()
     )
 }
