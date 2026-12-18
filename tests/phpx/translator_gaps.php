@@ -60,6 +60,10 @@ class TranslatorGaps
             [@file_get_contents('/nonexistent/lararust'), @file('/nonexistent/lararust')],
             $this->testRefBuiltins(),
             $this->variadicInfo(1, 'two', 3),
+            $this->gotoIntoBranch(5),
+            $this->gotoIntoBranch(0),
+            $this->gotoIntoEarlierBranch(['https' => true]),
+            $this->gotoIntoEarlierBranch([]),
         ];
     }
 
@@ -190,5 +194,49 @@ class TranslatorGaps
     public function variadicInfo()
     {
         return [func_num_args(), func_get_arg(1), func_get_args()];
+    }
+
+    public function gotoIntoBranch($time)
+    {
+        $log = [];
+        $rounds = 0;
+        if ($time > 3) {
+            randomize:
+            $log[] = "rand $time";
+            $rounds++;
+        } elseif ($time === 0) {
+            $time = 9;
+            goto randomize;
+        } else {
+            $log[] = 'else';
+        }
+        $log[] = $rounds;
+        return $log;
+    }
+
+    public function gotoIntoEarlierBranch($schemes)
+    {
+        $log = [];
+        $fallback = ['http' => true];
+        if (false) {
+            $log[] = 'never';
+        } elseif ($schemes) {
+            redirect:
+            $log[] = 'redirect ' . key($schemes);
+            try {
+                $log[] = 'try';
+            } finally {
+                $log[] = 'finally';
+            }
+        } elseif (true) {
+            try {
+                if ($schemes = $fallback) {
+                    goto redirect;
+                }
+            } finally {
+                $log[] = 'inner finally';
+            }
+        }
+        return $log;
     }
 }

@@ -193,6 +193,26 @@ impl<'f, 's> Scope<'f, 's> {
         s
     }
 
+    pub fn in_goto_flag(&self, name: &str) -> Self {
+        let mut s = self.clone();
+        let label = format!("goto_{}", super::rust_ident(name));
+        s.breakables.push(Breakable {
+            label: label.clone(),
+            continue_to: format!("{{ __jump_{} = true; continue '{label}; }}", super::rust_ident(name)),
+            before_break: String::new(),
+            goto: Some((name.to_owned(), true)),
+        });
+        s
+    }
+
+    pub fn jump_flag(&self, name: &str) -> Option<String> {
+        self.breakables
+            .iter()
+            .rev()
+            .find(|b| b.goto.as_ref().is_some_and(|(n, _)| n == name) && b.continue_to.contains("__jump_"))
+            .map(|_| format!("__jump_{}", super::rust_ident(name)))
+    }
+
     pub fn goto_target(&self, name: &str) -> Option<(usize, bool, bool)> {
         let index = self.breakables.iter().rposition(|b| b.goto.as_ref().is_some_and(|(n, _)| n == name))?;
         let backward = self.breakables[index].goto.as_ref().is_some_and(|(_, b)| *b);

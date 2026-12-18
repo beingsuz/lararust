@@ -47,6 +47,21 @@ fn statements(scope: &Scope, children: &[Node], indent: &str) -> String {
 {indent}}}");
             return out;
         }
+        if child.kind() == "if_statement"
+            && let Some(name) = branch_labels(scope, child).into_iter().find(|name| has_goto(scope, child, name))
+            && scope.goto_target(&name).is_none()
+        {
+            let inner = scope.in_goto_flag(&name);
+            let label = &inner.breakables.last().expect("goto label").label;
+            let flag = format!("__jump_{}", super::rust_ident(&name));
+            let body = statement(&inner, child, &deeper(indent));
+            let _ = writeln!(
+                out,
+                "{indent}let mut {flag} = false;\n{indent}'{label}: loop {{\n{body}{indent}    #[allow(unreachable_code)]\n{indent}    break '{label};\n{indent}}}"
+            );
+            index += 1;
+            continue;
+        }
         let forward = children[index + 1..].iter().position(|later| {
             later.kind() == "named_label_statement"
                 && label_name(scope, *later).is_some_and(|name| has_goto(scope, child, &name))
@@ -67,6 +82,26 @@ fn statements(scope: &Scope, children: &[Node], indent: &str) -> String {
         index += 1;
     }
     out
+}
+
+fn leading_label(scope: &Scope, body: Option<Node>) -> Option<String> {
+    let body = body?;
+    let mut cursor = body.walk();
+    let first = body.named_children(&mut cursor).find(|c| c.kind() != "comment")?;
+    (first.kind() == "named_label_statement").then(|| label_name(scope, first)).flatten()
+}
+
+fn branches(node: Node) -> Vec<(Option<Node>, Option<Node>)> {
+    let mut out = vec![(node.child_by_field_name("condition"), node.child_by_field_name("body"))];
+    let mut cursor = node.walk();
+    for alt in node.children_by_field_name("alternative", &mut cursor) {
+        out.push((alt.child_by_field_name("condition"), alt.child_by_field_name("body")));
+    }
+    out
+}
+
+fn branch_labels(scope: &Scope, node: Node) -> Vec<String> {
+    branches(node).into_iter().filter_map(|(_, body)| leading_label(scope, body)).collect()
 }
 
 fn goto(scope: &Scope, node: Node, indent: &str) -> String {
@@ -203,6 +238,29 @@ fn expression_statement(scope: &Scope, node: Node, indent: &str) -> String {
 
 fn if_statement(scope: &Scope, node: Node, indent: &str) -> String {
     let inner = deeper(indent);
+    let jump = branches(node).into_iter().enumerate().find_map(|(index, (_, body))| {
+        let name = leading_label(scope, body)?;
+        Some((index, scope.jump_flag(&name)?))
+    });
+    if let Some((target, flag)) = jump {
+        let mut out = String::new();
+        for (index, (condition, body)) in branches(node).into_iter().enumerate() {
+            let test = condition.map(|c| format!("{}.truthy()", expr(scope, c)));
+            let guard = match (index.cmp(&target), test) {
+                (std::cmp::Ordering::Less, Some(test)) => format!("!{flag} && {test}"),
+                (std::cmp::Ordering::Equal, Some(test)) => format!("{flag} || {test}"),
+                (std::cmp::Ordering::Equal, None) => "true".to_owned(),
+                (_, Some(test)) => test,
+                (_, None) => "true".to_owned(),
+            };
+            let reset = if index == target { format!("{inner}{flag} = false;\n") } else { String::new() };
+            let code = body.map(|b| block_inner(scope, b, &inner)).unwrap_or_default();
+            let keyword = if index == 0 { format!("{indent}if") } else { " else if".to_owned() };
+            let _ = write!(out, "{keyword} {guard} {{\n{reset}{code}{indent}}}");
+        }
+        out.push('\n');
+        return out;
+    }
     let condition = node
         .child_by_field_name("condition")
         .map(|c| expr(scope, c))
