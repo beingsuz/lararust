@@ -69,6 +69,32 @@ request ──► │ native route? ── yes ──► Rust handler           
 5. Pass: `cargo build --release`, swap binary, restart. Fail: extension keeps running in PHP
    through the front door; admin sees the gate report.
 
+## Shadow verification
+
+An upload that passes only the generated scenario is registered as `runs: "php-shadow"`: it keeps
+running in PHP while the recorder captures its real production calls.
+
+- `lararust ext-shadow-install --php-app <dir> --extension <Name>` copies `App\Lararust\ShadowRecorder`
+  into the app and changes one line of `ExtensionHelper::getExtension` to
+  `ShadowRecorder::instantiate(...)`. For watched extensions that returns a generated subclass whose
+  public methods record the call and then run the original (`instanceof`, `method_exists` and the
+  class basename are unchanged); any recorder error falls back to the plain instance.
+- Each outermost call stores class, method, config, arguments (models as class + key), the rows read
+  (argument models and their loaded relations, plus every model retrieved during the call), every
+  HTTP request with the real response, write statements with insert ids, auth id, start and end time,
+  and the result or exception, in `storage/app/lararust-shadow/recordings/<Name>/`. Config values whose
+  names look secret become `lararust-secret-<hmac>` everywhere in the record; auth, cookie, token and
+  signature headers become `[redacted]`. Records over 1 MiB keep only metadata; the folder rotates at
+  64 MiB or 2000 files (`settings.json`).
+- `lararust ext-shadow <crate> --php-app <dir> [--recordings <dir>] [--promote-after N]` rebuilds a
+  fixture from the recorded rows (SQLite ids aligned with production inserts), replays the recorded
+  responses, and runs the gate: Rust must equal the seeded PHP original exactly. The seeded PHP output
+  must also equal the production record, except values that change with the RNG seed (found by a
+  second PHP run with another seed) and timestamps inside the call's window; anything else makes the
+  call inconclusive.
+- Promotion to `native` needs N distinct passing calls (method, arguments, config and responses), at
+  least one passing call per recorded method and no failing call. Promotion stops the recording.
+
 ## UI
 
 - Client area: each Livewire component becomes an Inertia page/partial plus a Rust handler that
