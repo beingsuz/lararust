@@ -23,6 +23,7 @@ mod types;
 mod util;
 
 pub use json::StdClass;
+pub use crate::datetime::{checkdate, date, date_default_timezone_get, date_default_timezone_set, date_parse, date_parse_from_format, gmdate, gmmktime, mktime, strtotime, timezone_identifiers_list, timezone_name_from_abbr};
 
 use crate::{BoxFuture, Error, Result, Value};
 
@@ -328,7 +329,6 @@ builtins! {
         "str_shuffle" => misc::str_shuffle,
         "html_entity_decode" => html::html_entity_decode,
         "htmlspecialchars_decode" => html::htmlspecialchars_decode,
-    }
         "fopen" => crate::fs::funcs::fopen,
         "fclose" => crate::fs::funcs::fclose,
         "fread" => crate::fs::funcs::fread,
@@ -414,6 +414,7 @@ builtins! {
         "str_getcsv" => crate::fs::funcs::str_getcsv,
         "fputcsv" => crate::fs::funcs::fputcsv,
         "is_writeable" => crate::fs::funcs::is_writable,
+    }
     asynchronous {
         "iterator_to_array" => callback::iterator_to_array,
         "iterator_count" => callback::iterator_count,
