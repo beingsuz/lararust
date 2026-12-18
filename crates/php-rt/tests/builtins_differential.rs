@@ -26,6 +26,8 @@ mod extra_misc;
 mod extra_strings;
 #[path = "builtins_differential/extra_url.rs"]
 mod extra_url;
+#[path = "builtins_differential/mbstring.rs"]
+mod mbstring;
 
 #[test]
 fn extra_functions_are_registered_and_exported() {
@@ -74,6 +76,11 @@ fn extra_misc_builtins_match_php() {
 #[test]
 fn extra_filter_builtins_match_php() {
     harness::compare("extra_filter", extra_filter::cases());
+}
+
+#[test]
+fn mbstring_builtins_match_php() {
+    harness::compare("mbstring", mbstring::cases());
 }
 
 #[test]
