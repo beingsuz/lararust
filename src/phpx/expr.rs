@@ -976,8 +976,12 @@ fn function_call(scope: &Scope, node: Node) -> String {
     if !matches!(function.kind(), "name" | "qualified_name") {
         return format!("php_rt::invoke(&{}, {}).await?", expr(scope, function), vec_args(&values));
     }
-    let raw = file.text(function).trim_start_matches('\\');
-    let name = raw.rsplit('\\').next().unwrap_or(raw).to_ascii_lowercase();
+    let written = file.text(function);
+    let fully_qualified = written.starts_with('\\');
+    let raw = written.trim_start_matches('\\');
+    let namespaced = raw.contains('\\')
+        || (!fully_qualified && file.function_uses.borrow().get(&raw.to_ascii_lowercase()).is_some_and(|full| full.contains('\\')));
+    let name = if namespaced { String::new() } else { raw.to_ascii_lowercase() };
     match name.as_str() {
         "isset" => {
             let checks: Vec<String> = values.iter().map(|v| format!("!{v}.is_null()")).collect();
@@ -1038,10 +1042,10 @@ fn function_call(scope: &Scope, node: Node) -> String {
     }
     let Some((_, kind)) = REGISTRY.iter().find(|(n, _)| *n == name) else {
         let namespace = file.namespace.borrow().clone();
-        let imported = file.function_uses.borrow().get(&raw.to_ascii_lowercase()).cloned();
+        let imported = if fully_qualified { None } else { file.function_uses.borrow().get(&raw.to_ascii_lowercase()).cloned() };
         let qualified = match imported {
             Some(full) => full,
-            None if raw.contains('\\') || namespace.is_empty() => raw.to_owned(),
+            None if fully_qualified || namespace.is_empty() => raw.to_owned(),
             None => format!("{namespace}\\{raw}"),
         };
         let bare = qualified.rsplit('\\').next().unwrap_or(&qualified).to_owned();
