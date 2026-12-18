@@ -383,8 +383,8 @@ pub fn stream_resolve_include_path(args: &[Value]) -> Result<Value> {
     Ok(Value::Bool(false))
 }
 
-pub fn stream_context_set_option(_: &[Value]) -> Result<Value> {
-    Ok(Value::Bool(true))
+pub fn stream_context_set_option(args: &[Value]) -> Result<Value> {
+    crate::fs::http::stream_context_set_option(args)
 }
 
 pub fn opcache_invalidate(_: &[Value]) -> Result<Value> {

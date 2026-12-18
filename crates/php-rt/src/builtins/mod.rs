@@ -608,6 +608,13 @@ builtins! {
         "curl_share_close" => curl_multi::curl_share_close,
         "curl_share_errno" => curl_multi::curl_share_errno,
         "curl_share_strerror" => curl_multi::curl_share_strerror,
+        "stream_context_get_options" => crate::fs::http::stream_context_get_options,
+        "stream_context_get_params" => crate::fs::http::stream_context_get_params,
+        "stream_context_set_params" => crate::fs::http::stream_context_set_params,
+        "stream_context_get_default" => crate::fs::http::stream_context_get_default,
+        "stream_context_set_default" => crate::fs::http::stream_context_set_default,
+        "http_get_last_response_headers" => crate::fs::http::http_get_last_response_headers,
+        "http_clear_last_response_headers" => crate::fs::http::http_clear_last_response_headers,
         "class_alias" => classes_info::class_alias,
         "class_parents" => classes_info::class_parents,
         "class_uses" => classes_info::class_uses,
@@ -969,3 +976,4 @@ pub use process::{debug_backtrace, error_get_last, spl_autoload_unregister, gc_e
 pub use curl::{curl_init, curl_copy_handle, curl_setopt, curl_setopt_array, curl_exec, curl_getinfo, curl_error, curl_errno, curl_strerror, curl_close, curl_reset, curl_pause, curl_upkeep, curl_escape, curl_unescape};
 pub use curl_multi::{curl_multi_init, curl_multi_add_handle, curl_multi_remove_handle, curl_multi_exec, curl_multi_select, curl_multi_info_read, curl_multi_getcontent, curl_multi_close, curl_multi_setopt, curl_multi_errno, curl_multi_strerror, curl_share_init, curl_share_setopt, curl_share_close, curl_share_errno, curl_share_strerror};
 pub use curl_consts::curl_constant;
+pub use crate::fs::http::{stream_context_get_options, stream_context_get_params, stream_context_set_params, stream_context_get_default, stream_context_set_default, http_get_last_response_headers, http_clear_last_response_headers};

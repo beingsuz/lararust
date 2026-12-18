@@ -55,6 +55,10 @@ fn write_failed(func: &str, requested: usize, error: &std::io::Error) -> Error {
 }
 
 pub fn open_stream(func: &str, path: &str, mode: &str) -> Result<Stream> {
+    open_stream_in(func, path, mode, None)
+}
+
+pub fn open_stream_in(func: &str, path: &str, mode: &str, context: Option<&Value>) -> Result<Stream> {
     if path.is_empty() {
         return Err(Error::of("ValueError", "Path must not be empty"));
     }
@@ -69,6 +73,7 @@ pub fn open_stream(func: &str, path: &str, mode: &str) -> Result<Stream> {
         }
         Target::Php(uri) => stream::open_php(&uri, mode).map_err(|_| warning(format!("{func}(): Invalid php:// URL specified"))),
         Target::Data(uri) => stream::open_data(&uri).map_err(|reason| open_failed(func, path, &reason)),
+        Target::Remote(url) if url.to_ascii_lowercase().starts_with("http") => super::http::open(func, &url, mode, context),
         Target::Remote(url) => {
             let host = url.split("://").nth(1).and_then(|r| r.split(['/', ':', '?']).next()).unwrap_or("");
             Err(warning(format!(
@@ -95,7 +100,7 @@ fn fopen_impl(func: &'static str, args: &[Value]) -> Result<Value> {
     a.require(2)?;
     let path = a.path(0, "filename")?;
     let mode = a.string(1, "mode")?;
-    Ok(stream::create(open_stream(func, &path, &mode)?))
+    Ok(stream::create(open_stream_in(func, &path, &mode, args.get(3))?))
 }
 
 pub fn fopen(args: &[Value]) -> Result<Value> {
@@ -198,6 +203,9 @@ pub fn fseek(args: &[Value]) -> Result<Value> {
     let h = stream_arg(&a, 0, "stream")?;
     let offset = a.int(1, "offset")?;
     let whence = a.int_or(2, "whence", 0)?;
+    if on(&h, |s| matches!(s.backend, stream::Backend::Http))? {
+        return Err(warning("fseek(): Stream does not support seeking"));
+    }
     Ok(Value::Int(if on(&h, |s| s.seek(offset, whence))? { 0 } else { -1 }))
 }
 
@@ -305,7 +313,7 @@ pub fn file_get_contents(args: &[Value]) -> Result<Value> {
             "file_get_contents(): Argument #5 ($length) must be greater than or equal to 0",
         ));
     }
-    let mut s = open_stream("file_get_contents", &path, "rb")?;
+    let mut s = open_stream_in("file_get_contents", &path, "rb", args.get(2))?;
     if offset != 0 {
         let ok = if offset < 0 { s.seek(offset, 2) } else { s.seek(offset, 0) };
         if !ok {
@@ -948,8 +956,8 @@ pub fn get_resource_id(args: &[Value]) -> Result<Value> {
     }
 }
 
-pub fn stream_context_create(_: &[Value]) -> Result<Value> {
-    Ok(stream::context())
+pub fn stream_context_create(args: &[Value]) -> Result<Value> {
+    super::http::stream_context_create(args)
 }
 
 pub fn stream_get_wrappers(_: &[Value]) -> Result<Value> {

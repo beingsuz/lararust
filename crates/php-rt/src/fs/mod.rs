@@ -2,6 +2,7 @@ pub mod constants;
 pub mod args;
 pub mod csv;
 pub mod funcs;
+pub mod http;
 pub mod path;
 pub mod sys;
 pub mod stream;

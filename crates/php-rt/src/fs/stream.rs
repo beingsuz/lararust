@@ -17,6 +17,7 @@ pub enum Backend {
     Stderr,
     Stdin,
     Dir,
+    Http,
 }
 
 pub struct Stream {
@@ -71,6 +72,18 @@ impl Stream {
         stream
     }
 
+    pub fn remote(data: Vec<u8>, mode: &str, uri: &str, wrapper_data: Value) -> Self {
+        let mut stream = Self::blank(Backend::Http);
+        stream.data = data;
+        stream.writable = false;
+        stream.mode = mode.to_owned();
+        stream.uri = uri.to_owned();
+        stream.wrapper_type = "http";
+        stream.stream_type = "tcp_socket/ssl";
+        stream.extra.push(("wrapper_data", wrapper_data));
+        stream
+    }
+
     pub fn directory(entries: Vec<String>, path: &str) -> Self {
         let mut stream = Self::blank(Backend::Dir);
         stream.entries = entries;
@@ -92,7 +105,7 @@ impl Stream {
     fn fetch(&self, pos: u64, buffer: &mut [u8]) -> io::Result<usize> {
         match &self.backend {
             Backend::File(f) => f.read_at(buffer, pos),
-            Backend::Memory | Backend::Input => {
+            Backend::Memory | Backend::Input | Backend::Http => {
                 let start = (pos as usize).min(self.data.len());
                 let n = buffer.len().min(self.data.len() - start);
                 buffer[..n].copy_from_slice(&self.data[start..start + n]);
@@ -380,6 +393,10 @@ impl Object for Resource {
 
     fn to_string(&self) -> Option<String> {
         Some(format!("Resource id #{}", self.id))
+    }
+
+    fn int_value(&self) -> Option<i64> {
+        Some(self.id as i64)
     }
 
     fn call<'a>(&'a self, method: &'a str, _args: Vec<Value>) -> BoxFuture<'a, crate::Result<Value>> {
