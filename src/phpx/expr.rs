@@ -933,7 +933,12 @@ fn function_call(scope: &Scope, node: Node) -> String {
     }
     let Some((_, kind)) = REGISTRY.iter().find(|(n, _)| *n == name) else {
         let namespace = file.namespace.borrow().clone();
-        let qualified = if raw.contains('\\') || namespace.is_empty() { raw.to_owned() } else { format!("{namespace}\\{raw}") };
+        let imported = file.function_uses.borrow().get(&raw.to_ascii_lowercase()).cloned();
+        let qualified = match imported {
+            Some(full) => full,
+            None if raw.contains('\\') || namespace.is_empty() => raw.to_owned(),
+            None => format!("{namespace}\\{raw}"),
+        };
         return format!("{}::function({qualified:?}, {}).await?", file.host, vec_args(&values));
     };
     let path = format!("php_rt::builtins::{name}");

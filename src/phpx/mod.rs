@@ -45,6 +45,7 @@ fn scan<'s>(source: &'s str) -> File<'s> {
         host: String::new(),
         namespace: RefCell::new(String::new()),
         uses: RefCell::new(BTreeMap::new()),
+        function_uses: RefCell::new(BTreeMap::new()),
         unsupported: RefCell::new(Vec::new()),
         anonymous: RefCell::new(Vec::new()),
         functions: RefCell::new(Vec::new()),
@@ -295,6 +296,7 @@ pub fn translate(source: &str, options: &Options) -> FileOut {
         host: options.host.clone(),
         namespace: RefCell::new(String::new()),
         uses: RefCell::new(BTreeMap::new()),
+        function_uses: RefCell::new(BTreeMap::new()),
         unsupported: RefCell::new(Vec::new()),
         anonymous: RefCell::new(Vec::new()),
         functions: RefCell::new(Vec::new()),
@@ -332,6 +334,7 @@ pub(crate) struct File<'s> {
     pub host: String,
     pub namespace: RefCell<String>,
     pub uses: RefCell<BTreeMap<String, String>>,
+    pub function_uses: RefCell<BTreeMap<String, String>>,
     pub unsupported: RefCell<Vec<String>>,
     pub anonymous: RefCell<Vec<ClassOut>>,
     pub functions: RefCell<Vec<(String, String, String)>>,
@@ -475,6 +478,11 @@ impl<'s> File<'s> {
     }
 
     fn collect_uses(&self, node: Node) {
+        let kind = self.text(node).trim_start().get(3..).unwrap_or_default().trim_start().to_ascii_lowercase();
+        let is_function = kind.starts_with("function ") || kind.starts_with("function\t");
+        if kind.starts_with("const ") {
+            return;
+        }
         let mut cursor = node.walk();
         for clause in node.named_children(&mut cursor) {
             if clause.kind() != "namespace_use_clause" {
@@ -488,7 +496,11 @@ impl<'s> File<'s> {
                 Some(alias) => self.text(*alias).to_owned(),
                 None => full.rsplit('\\').next().unwrap_or(&full).to_owned(),
             };
-            self.uses.borrow_mut().insert(alias.to_ascii_lowercase(), full);
+            if is_function {
+                self.function_uses.borrow_mut().insert(alias.to_ascii_lowercase(), full);
+            } else {
+                self.uses.borrow_mut().insert(alias.to_ascii_lowercase(), full);
+            }
         }
     }
 }
