@@ -219,6 +219,11 @@ pub fn by_ref_captures(file: &File, node: Node, out: &mut BTreeSet<String>) {
                 }
             }
         }
+        if child.kind() == "global_declaration" {
+            for variable in child.named_children(&mut child.walk()).filter(|c| c.kind() == "variable_name") {
+                out.insert(file.text(variable).trim_start_matches('$').to_owned());
+            }
+        }
         if child.kind() == "static_variable_declaration"
             && let Some(name) = child.child_by_field_name("name")
         {

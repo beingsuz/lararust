@@ -8,6 +8,7 @@ mod db;
 mod ext;
 mod ext_gate;
 mod ext_install;
+mod ext_shadow;
 mod ext_scenario;
 mod gate;
 mod migrations;
@@ -149,6 +150,29 @@ enum Cmd {
         rust_app: PathBuf,
         #[arg(long, default_value = "crates")]
         runtime_crates: PathBuf,
+    },
+    #[command(about = "Replay recorded production calls of a PHP extension against its Rust conversion")]
+    ExtShadow {
+        crate_dir: PathBuf,
+        #[arg(long)]
+        php_app: PathBuf,
+        #[arg(long)]
+        recordings: Option<PathBuf>,
+        #[arg(long)]
+        promote_after: Option<usize>,
+        #[arg(long)]
+        rust_app: Option<PathBuf>,
+        #[arg(long, default_value = "crates")]
+        runtime_crates: PathBuf,
+    },
+    #[command(about = "Install the shadow recorder into a Paymenter app and choose the extensions it records")]
+    ExtShadowInstall {
+        #[arg(long)]
+        php_app: PathBuf,
+        #[arg(long)]
+        extension: Vec<String>,
+        #[arg(long)]
+        uninstall: bool,
     },
     #[command(about = "Run a converted extension against the PHP original on a scenario")]
     ExtGate {
@@ -333,16 +357,16 @@ fn run(cli: Cli) -> Result<()> {
                 .iter()
                 .flat_map(|dir| walkdir::WalkDir::new(root.join(dir)).into_iter().filter_map(|e| e.ok()))
                 .map(|e| e.into_path())
-                .filter(|p| p.extension().is_some_and(|e| e == "php") && !p.to_string_lossy().ends_with(".blade.php"))
+                .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "php") && !p.to_string_lossy().ends_with(".blade.php"))
                 .collect();
             let mut traits = phpx::Traits::new();
             for file in &files {
-                phpx::collect_traits(&std::fs::read_to_string(file).unwrap_or_default(), &mut traits);
+                phpx::collect_traits(&String::from_utf8_lossy(&std::fs::read(file).unwrap_or_default()), &mut traits);
             }
             let mut clean = 0;
             let mut constructs = std::collections::BTreeMap::<String, usize>::new();
             for file in &files {
-                let source = std::fs::read_to_string(file)?;
+                let source = String::from_utf8_lossy(&std::fs::read(file)?).into_owned();
                 let relative = file.strip_prefix(&root).unwrap_or(file).display().to_string();
                 let options = phpx::Options { host: "__host".into(), file_id: relative.clone(), traits: traits.clone() };
                 let translated = phpx::translate(&source, &options);
@@ -385,6 +409,37 @@ fn run(cli: Cli) -> Result<()> {
                 installed.status.runs,
                 installed.status.gate.unwrap_or_default()
             );
+        }
+        Cmd::ExtShadow { crate_dir, php_app, recordings, promote_after, rust_app, runtime_crates } => {
+            let php_app = existing(&php_app)?;
+            let recordings = recordings.unwrap_or_else(|| ext_shadow::recordings_dir(&php_app));
+            let report = ext_shadow::replay(&php_app, &crate_dir, &recordings, &runtime_crates)?;
+            if let Some(after) = promote_after {
+                let rust_app = match rust_app {
+                    Some(path) => existing(&path)?,
+                    None => crate_dir
+                        .ancestors()
+                        .nth(3)
+                        .filter(|p| p.join(".lararust").exists())
+                        .map(Path::to_path_buf)
+                        .context("pass --rust-app: the crate is not inside a Rust app's extensions folder")?,
+                };
+                ext_shadow::promote(&php_app, &rust_app, &runtime_crates, &report, after)?;
+            }
+            let failed = report.count(ext_shadow::Status::Fail);
+            if failed > 0 {
+                bail!("{failed} recorded calls differ");
+            }
+        }
+        Cmd::ExtShadowInstall { php_app, extension, uninstall } => {
+            let php_app = existing(&php_app)?;
+            if uninstall {
+                ext_shadow::uninstall(&php_app)?;
+                println!("Removed the shadow recorder from {}", php_app.display());
+            } else {
+                ext_shadow::install(&php_app, &extension)?;
+                println!("Shadow recorder installed in {}; recordings go to {}", php_app.display(), ext_shadow::recordings_dir(&php_app).display());
+            }
         }
         Cmd::ExtGate { crate_dir, php_app, scenario, runtime_crates } => {
             let outcome = ext_gate::run(&existing(&php_app)?, &crate_dir, &scenario, &runtime_crates)?;

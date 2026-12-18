@@ -55,6 +55,7 @@ fn norm<'a>(value: php_rt::Value) -> php_rt::BoxFuture<'a, serde_json::Value> {
 }
 
 fn main() {
+    paymenter_ext::install(std::sync::Arc::new(paymenter_ext::runtime::NullRuntime));
     register();
     let mut out = serde_json::Map::new();
     pollster::block_on(async {

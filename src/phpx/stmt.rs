@@ -48,6 +48,36 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
         "if_statement" => if_statement(scope, node, indent),
         "foreach_statement" => foreach_statement(scope, node, indent),
         "while_statement" => while_statement(scope, node, indent),
+        "do_statement" => do_statement(scope, node, indent),
+        "text_interpolation" | "text" => {
+            let text: String = if node.kind() == "text" {
+                file.text(node).to_owned()
+            } else {
+                node.named_children(&mut node.walk()).filter(|c| c.kind() == "text").map(|c| file.text(c).to_owned()).collect()
+            };
+            if text.is_empty() { String::new() } else { format!("{indent}{}::echo({text:?});\n", file.host) }
+        }
+        "class_declaration" | "interface_declaration" | "trait_declaration" | "enum_declaration" => {
+            if matches!(node.kind(), "class_declaration" | "enum_declaration") {
+                let class = super::class::translate(file, node);
+                file.anonymous.borrow_mut().push(class);
+            }
+            String::new()
+        }
+        "global_declaration" => {
+            let mut out = String::new();
+            for variable in node.named_children(&mut node.walk()).filter(|c| c.kind() == "variable_name") {
+                let name = file.text(variable).trim_start_matches('$').to_owned();
+                let _ = writeln!(
+                    out,
+                    "{indent}let __ref_{} = {}::static_var({:?}, || async {{ Ok(php_rt::Value::Null) }}).await?;",
+                    super::rust_ident(&name),
+                    file.host,
+                    format!("global:{name}")
+                );
+            }
+            out
+        }
         "for_statement" => for_statement(scope, node, indent),
         "switch_statement" => switch_statement(scope, node, indent),
         "try_statement" => try_statement(scope, node, indent),
@@ -194,6 +224,22 @@ fn while_statement(scope: &Scope, node: Node, indent: &str) -> String {
         .map(|b| block_inner(&inner_scope, b, &deeper(indent)))
         .unwrap_or_default();
     format!("{indent}'{label}: while {condition}.truthy() {{\n{body}{indent}}}\n")
+}
+
+fn do_statement(scope: &Scope, node: Node, indent: &str) -> String {
+    let label = scope.tmp("loop");
+    let body_label = scope.tmp("body");
+    let inner = deeper(indent);
+    let condition = node
+        .child_by_field_name("condition")
+        .map(|c| expr(scope, c))
+        .unwrap_or_else(|| "php_rt::Value::Bool(false)".into());
+    let body_scope = scope.in_breakable(&label, &format!("break '{body_label}"));
+    let body = node
+        .child_by_field_name("body")
+        .map(|b| block_inner(&body_scope, b, &deeper(&inner)))
+        .unwrap_or_default();
+    format!("{indent}'{label}: loop {{\n{inner}'{body_label}: {{\n{body}{inner}}}\n{inner}if !{condition}.truthy() {{ break '{label}; }}\n{indent}}}\n")
 }
 
 fn for_statement(scope: &Scope, node: Node, indent: &str) -> String {
@@ -386,6 +432,11 @@ fn unset(scope: &Scope, node: Node, indent: &str) -> String {
                         post.join(" ")
                     );
                 }
+            }
+            "member_access_expression" | "nullsafe_member_access_expression" => {
+                let object = target.child_by_field_name("object").map(|o| expr(scope, o)).unwrap_or_else(|| "php_rt::Value::Null".into());
+                let name = target.child_by_field_name("name").map(|n| file.text(n).to_owned()).unwrap_or_default();
+                let _ = writeln!(out, "{indent}{object}.unset_prop({name:?})?;");
             }
             _ => {
                 let _ = writeln!(out, "{indent}{};", file.unsupported(target, "unset target"));

@@ -26,7 +26,7 @@ fn php_files(dir: &Path) -> Vec<PathBuf> {
         .filter_entry(|e| !(e.file_type().is_dir() && SKIP_DIRS.contains(&e.file_name().to_string_lossy().as_ref())))
         .filter_map(Result::ok)
         .map(|e| e.into_path())
-        .filter(|p| p.extension().is_some_and(|e| e == "php") && !p.to_string_lossy().ends_with(".blade.php"))
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "php") && !p.to_string_lossy().ends_with(".blade.php"))
         .collect();
     files.sort();
     files
@@ -56,10 +56,10 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
     let mut unsupported = Vec::new();
     let mut traits = phpx::Traits::new();
     for file in &files {
-        phpx::collect_traits(&std::fs::read_to_string(file).unwrap_or_default(), &mut traits);
+        phpx::collect_traits(&String::from_utf8_lossy(&std::fs::read(file).unwrap_or_default()), &mut traits);
     }
     for file in &files {
-        let source = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+        let source = String::from_utf8_lossy(&std::fs::read(file).with_context(|| format!("reading {}", file.display()))?).into_owned();
         let relative = file.strip_prefix(dir).unwrap_or(file).display().to_string();
         let options = phpx::Options { host: "__host".into(), file_id: relative.clone(), traits: traits.clone() };
         let translated = phpx::translate(&source, &options);

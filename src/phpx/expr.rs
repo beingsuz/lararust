@@ -50,6 +50,17 @@ pub fn expr(scope: &Scope, node: Node) -> String {
             let (class, name) = static_target(scope, node);
             format!("{}::static_prop({class}, {name}).await?", file.host)
         }
+        "print_intrinsic" => {
+            let value = node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
+            format!("{{ {}::echo(&{value}.try_to_string()?); php_rt::Value::Int(1) }}", file.host)
+        }
+        "sequence_expression" => {
+            let parts: Vec<String> = node.named_children(&mut node.walk()).map(|n| expr(scope, n)).collect();
+            match parts.split_last() {
+                Some((last, rest)) => format!("{{ {} {last} }}", rest.iter().map(|p| format!("let _ = {p};")).collect::<String>()),
+                None => NULL.into(),
+            }
+        }
         "clone_expression" => {
             let value = node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
             format!("{value}.clone_value().await?")
@@ -381,6 +392,9 @@ fn augmented(scope: &Scope, node: Node) -> String {
         ".=" => format!("{current}.concat(&{rhs})?"),
         "|=" => format!("php_rt::Value::Int({current}.to_int() | {rhs}.to_int())"),
         "&=" => format!("php_rt::Value::Int({current}.to_int() & {rhs}.to_int())"),
+        "^=" => format!("php_rt::Value::Int({current}.to_int() ^ {rhs}.to_int())"),
+        "<<=" => format!("php_rt::Value::Int({current}.to_int().wrapping_shl({rhs}.to_int() as u32))"),
+        ">>=" => format!("php_rt::Value::Int({current}.to_int().wrapping_shr({rhs}.to_int() as u32))"),
         "??=" => {
             let current = expr(&scope.quietly(), left);
             let existing = scope.tmp("c");
@@ -447,16 +461,34 @@ fn destructure(scope: &Scope, left: Node, value: &str) -> String {
     let tmp = scope.tmp("list");
     let mut out = format!("{{ let {tmp} = {value}; ");
     let mut position = 0;
-    for element in left.named_children(&mut left.walk()) {
+    let children: Vec<Node> = left.children(&mut left.walk()).collect();
+    let mut i = 0;
+    while i < children.len() {
+        let element = children[i];
+        i += 1;
+        if !element.is_named() && scope.file.text(element) == "," {
+            position += 1;
+            continue;
+        }
+        if !element.is_named() || element.kind() == "comment" {
+            continue;
+        }
+        if children.get(i).is_some_and(|n| !n.is_named() && scope.file.text(*n) == "=>") {
+            if let Some(target) = children[i + 1..].iter().find(|n| n.is_named() && n.kind() != "comment") {
+                out.push_str(&assign_to(scope, *target, &format!("{tmp}.index({})", expr(scope, element))));
+                out.push(' ');
+                i = children.iter().position(|n| n.id() == target.id()).map_or(children.len(), |p| p + 1);
+            }
+            continue;
+        }
         let target = if element.kind() == "array_element_initializer" {
-            element.named_children(&mut element.walk()).collect::<Vec<_>>()
+            element.named_children(&mut element.walk()).filter(|n| n.kind() != "comment").collect::<Vec<_>>()
         } else {
             vec![element]
         };
         match target.as_slice() {
             [target] => {
                 out.push_str(&assign_to(scope, *target, &format!("{tmp}.index({position})")));
-                position += 1;
             }
             [key, target] => out.push_str(&assign_to(scope, *target, &format!("{tmp}.index({})", expr(scope, *key)))),
             _ => {}
