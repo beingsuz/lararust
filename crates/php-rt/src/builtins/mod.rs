@@ -27,6 +27,7 @@ mod sort;
 mod string;
 mod types;
 mod util;
+mod url;
 mod inspect;
 mod array2;
 mod scan;
@@ -170,6 +171,7 @@ pub fn is_known_function(name: &str) -> bool {
 builtins! {
     plain {
         "count" => array::count,
+        "parse_url" => url::parse_url,
         "print_r" => inspect::print_r,
         "var_export" => inspect::var_export,
         "array_change_key_case" => array2::array_change_key_case,
@@ -587,6 +589,7 @@ pub use string2::{addcslashes, count_chars, htmlentities, ip2long, long2ip, leve
 pub use scan::{settype, sscanf};
 pub use array2::{array_change_key_case, array_diff_assoc, array_intersect_assoc, array_replace_recursive, array_udiff, array_uintersect, array_diff_ukey, array_diff_uassoc, array_intersect_uassoc, array_walk_recursive};
 pub use inspect::{print_r, var_export};
+pub use url::parse_url;
 pub use array::array_chunk;
 pub use array::array_column;
 pub use array::array_combine;
