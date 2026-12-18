@@ -4,70 +4,224 @@ use crate::{Key, Result, Value};
 
 pub type Entry = (Key, Value);
 
-fn merge_runs<T: Clone>(
-    left: &[T],
-    right: &[T],
-    out: &mut Vec<T>,
-    mut compare: impl FnMut(&T, &T) -> Result<Ordering>,
-) -> Result<()> {
-    let (mut i, mut j) = (0, 0);
-    while i < left.len() && j < right.len() {
-        if compare(&right[j], &left[i])? == Ordering::Less {
-            out.push(right[j].clone());
-            j += 1;
-        } else {
-            out.push(left[i].clone());
-            i += 1;
-        }
-    }
-    out.extend_from_slice(&left[i..]);
-    out.extend_from_slice(&right[j..]);
-    Ok(())
+type Compare<'a, T> = dyn FnMut(&T, &T) -> crate::BoxFuture<'static, Result<Ordering>> + Send + 'a;
+
+struct ZendSorter<'a, T> {
+    items: Vec<(usize, T)>,
+    compare: Box<Compare<'a, T>>,
 }
 
-pub fn stable_sort<T: Clone>(
-    mut items: Vec<T>,
-    mut compare: impl FnMut(&T, &T) -> Result<Ordering>,
-) -> Result<Vec<T>> {
-    let mut width = 1;
-    while width < items.len() {
-        let mut merged = Vec::with_capacity(items.len());
-        for chunk in items.chunks(width * 2) {
-            let (left, right) = chunk.split_at(width.min(chunk.len()));
-            merge_runs(left, right, &mut merged, &mut compare)?;
-        }
-        items = merged;
-        width *= 2;
+impl<T: Clone + Send> ZendSorter<'_, T> {
+    async fn greater(&mut self, a: usize, b: usize) -> Result<bool> {
+        let order = (self.compare)(&self.items[a].1, &self.items[b].1).await?;
+        Ok(match order {
+            Ordering::Greater => true,
+            Ordering::Less => false,
+            Ordering::Equal => self.items[a].0 > self.items[b].0,
+        })
     }
-    Ok(items)
-}
 
-pub async fn stable_sort_async<T: Clone, F>(mut items: Vec<T>, compare: F) -> Result<Vec<T>>
-where
-    F: Fn(T, T) -> crate::BoxFuture<'static, Result<Ordering>>,
-{
-    let mut width = 1;
-    while width < items.len() {
-        let mut merged = Vec::with_capacity(items.len());
-        for chunk in items.chunks(width * 2) {
-            let (left, right) = chunk.split_at(width.min(chunk.len()));
-            let (mut i, mut j) = (0, 0);
-            while i < left.len() && j < right.len() {
-                if compare(right[j].clone(), left[i].clone()).await? == Ordering::Less {
-                    merged.push(right[j].clone());
-                    j += 1;
-                } else {
-                    merged.push(left[i].clone());
-                    i += 1;
+    async fn sort2(&mut self, a: usize, b: usize) -> Result<()> {
+        if self.greater(a, b).await? {
+            self.items.swap(a, b);
+        }
+        Ok(())
+    }
+
+    async fn sort3(&mut self, a: usize, b: usize, c: usize) -> Result<()> {
+        if !self.greater(a, b).await? {
+            if !self.greater(b, c).await? {
+                return Ok(());
+            }
+            self.items.swap(b, c);
+            if self.greater(a, b).await? {
+                self.items.swap(a, b);
+            }
+            return Ok(());
+        }
+        if !self.greater(c, b).await? {
+            self.items.swap(a, c);
+            return Ok(());
+        }
+        self.items.swap(a, b);
+        if self.greater(b, c).await? {
+            self.items.swap(b, c);
+        }
+        Ok(())
+    }
+
+    async fn sort4(&mut self, a: usize, b: usize, c: usize, d: usize) -> Result<()> {
+        self.sort3(a, b, c).await?;
+        if self.greater(c, d).await? {
+            self.items.swap(c, d);
+            if self.greater(b, c).await? {
+                self.items.swap(b, c);
+                if self.greater(a, b).await? {
+                    self.items.swap(a, b);
                 }
             }
-            merged.extend_from_slice(&left[i..]);
-            merged.extend_from_slice(&right[j..]);
         }
-        items = merged;
-        width *= 2;
+        Ok(())
     }
-    Ok(items)
+
+    async fn sort5(&mut self, a: usize, b: usize, c: usize, d: usize, e: usize) -> Result<()> {
+        self.sort4(a, b, c, d).await?;
+        if self.greater(d, e).await? {
+            self.items.swap(d, e);
+            if self.greater(c, d).await? {
+                self.items.swap(c, d);
+                if self.greater(b, c).await? {
+                    self.items.swap(b, c);
+                    if self.greater(a, b).await? {
+                        self.items.swap(a, b);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn rotate_in(&mut self, i: usize, j: usize) {
+        let mut k = i;
+        while k > j {
+            self.items.swap(k, k - 1);
+            k -= 1;
+        }
+    }
+
+    async fn insert_sort(&mut self, start: usize, count: usize) -> Result<()> {
+        match count {
+            0 | 1 => Ok(()),
+            2 => self.sort2(start, start + 1).await,
+            3 => self.sort3(start, start + 1, start + 2).await,
+            4 => self.sort4(start, start + 1, start + 2, start + 3).await,
+            5 => self.sort5(start, start + 1, start + 2, start + 3, start + 4).await,
+            _ => {
+                let end = start + count;
+                let sentry = start + 6;
+                for i in start + 1..sentry {
+                    let mut j = i - 1;
+                    if !self.greater(j, i).await? {
+                        continue;
+                    }
+                    while j != start {
+                        j -= 1;
+                        if !self.greater(j, i).await? {
+                            j += 1;
+                            break;
+                        }
+                    }
+                    self.rotate_in(i, j).await;
+                }
+                for i in sentry..end {
+                    let mut j = i - 1;
+                    if !self.greater(j, i).await? {
+                        continue;
+                    }
+                    loop {
+                        j -= 2;
+                        if !self.greater(j, i).await? {
+                            j += 1;
+                            if !self.greater(j, i).await? {
+                                j += 1;
+                            }
+                            break;
+                        }
+                        if j == start {
+                            break;
+                        }
+                        if j == start + 1 {
+                            j -= 1;
+                            if self.greater(i, j).await? {
+                                j += 1;
+                            }
+                            break;
+                        }
+                    }
+                    self.rotate_in(i, j).await;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn sort(&mut self, mut start: usize, mut count: usize) -> crate::BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            loop {
+                if count <= 16 {
+                    return self.insert_sort(start, count).await;
+                }
+                let end = start + count;
+                let offset = count >> 1;
+                let pivot = start + offset;
+                if count >> 10 != 0 {
+                    let delta = offset >> 1;
+                    self.sort5(start, start + delta, pivot, pivot + delta, end - 1).await?;
+                } else {
+                    self.sort3(start, pivot, end - 1).await?;
+                }
+                self.items.swap(start + 1, pivot);
+                let pivot = start + 1;
+                let mut i = pivot + 1;
+                let mut j = end - 1;
+                'partition: loop {
+                    while self.greater(pivot, i).await? {
+                        i += 1;
+                        if i == j {
+                            break 'partition;
+                        }
+                    }
+                    j -= 1;
+                    if j == i {
+                        break 'partition;
+                    }
+                    while self.greater(j, pivot).await? {
+                        j -= 1;
+                        if j == i {
+                            break 'partition;
+                        }
+                    }
+                    self.items.swap(i, j);
+                    i += 1;
+                    if i == j {
+                        break 'partition;
+                    }
+                }
+                self.items.swap(pivot, i - 1);
+                if (i - 1) - start < end - i {
+                    self.sort(start, i - start - 1).await?;
+                    start = i;
+                    count = end - i;
+                } else {
+                    self.sort(i, end - i).await?;
+                    count = i - start - 1;
+                }
+            }
+        })
+    }
+}
+
+pub async fn zend_sort_async<'a, T: Clone + Send>(items: Vec<T>, compare: Box<Compare<'a, T>>) -> Result<Vec<T>> {
+    let count = items.len();
+    let mut sorter = ZendSorter { items: items.into_iter().enumerate().collect(), compare };
+    sorter.sort(0, count).await?;
+    Ok(sorter.items.into_iter().map(|(_, item)| item).collect())
+}
+
+pub fn stable_sort<T: Clone + Send>(items: Vec<T>, mut compare: impl FnMut(&T, &T) -> Result<Ordering> + Send) -> Result<Vec<T>> {
+    let compare: Box<Compare<'_, T>> = Box::new(move |a: &T, b: &T| {
+        let result = compare(a, b);
+        Box::pin(async move { result })
+    });
+    crate::class::block_on(zend_sort_async(items, compare))
+}
+
+pub async fn stable_sort_async<T: Clone + Send + 'static, F>(items: Vec<T>, compare: F) -> Result<Vec<T>>
+where
+    F: Fn(T, T) -> crate::BoxFuture<'static, Result<Ordering>> + Send,
+{
+    let compare: Box<Compare<'_, T>> = Box::new(move |a: &T, b: &T| compare(a.clone(), b.clone()));
+    zend_sort_async(items, compare).await
 }
 
 pub fn natural_compare(a: &str, b: &str, fold_case: bool) -> Ordering {
