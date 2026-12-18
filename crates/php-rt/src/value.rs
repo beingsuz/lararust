@@ -401,7 +401,12 @@ impl Value {
                 return Err(Error::of("Error", format!("Call to {kind} method {}::{method}() from {from}", o.class())));
             }
         }
-        self.call(method, args).await
+        match self.call(method, args).await {
+            Err(error) if debugging() && !matches!(self, Value::Object(_)) && !scope.is_empty() => {
+                Err(Error::of(error.class(), format!("{} [in {scope}]", error.message())))
+            }
+            other => other,
+        }
     }
 
     pub async fn call(&self, method: &str, args: Vec<Value>) -> Result<Value> {
@@ -583,4 +588,9 @@ pub fn unset_index(target: &mut Value, key: Value) -> Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+fn debugging() -> bool {
+    static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DEBUG.get_or_init(|| std::env::var_os("LARARUST_DEBUG").is_some())
 }
