@@ -25,7 +25,7 @@ fn deeper(indent: &str) -> String {
 pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
     let file = scope.file;
     match node.kind() {
-        "comment" | "empty_statement" => String::new(),
+        "comment" | "empty_statement" | "php_tag" | "php_end_tag" => String::new(),
         "compound_statement" => format!("{indent}{{\n{}{indent}}}\n", block_inner(scope, node, &deeper(indent))),
         "expression_statement" => {
             let Some(inner) = node.named_child(0) else { return String::new() };
@@ -314,7 +314,7 @@ fn switch_statement(scope: &Scope, node: Node, indent: &str) -> String {
                     default_body = Some(body.clone());
                     let _ = writeln!(out, "{inner}if {matched} {{\n{body}{inner}}}");
                 }
-                "comment" => {}
+                "comment" | "php_tag" | "php_end_tag" | "text_interpolation" | "text" => {}
                 other => {
                     let _ = writeln!(out, "{inner}{};", file.unsupported(case, &format!("switch {other}")));
                 }
