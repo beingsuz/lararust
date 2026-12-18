@@ -152,7 +152,12 @@ pub async fn call_user_func_array(args: &[Value]) -> Result<Value> {
     let a = Args::checked("call_user_func_array", args)?;
     validate_callback("call_user_func_array", 1, false, &a.value(0))?;
     let list = match a.get(1) {
-        Some(Value::Array(list)) => list.values().cloned().collect(),
+        Some(Value::Array(list)) if list.is_list() => list.values().cloned().collect(),
+        Some(Value::Array(list)) => {
+            let (mut positional, named) = crate::named::split_spread(list);
+            positional.extend(named);
+            positional
+        }
         Some(other) => {
             return Err(Error::type_error(format!(
                 "call_user_func_array(): Argument #2 ($args) must be of type array, {} given",

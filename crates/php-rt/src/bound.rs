@@ -55,7 +55,28 @@ impl BoundClosure {
     }
 
     pub async fn invoke_with_refs(&self, args: Vec<Value>) -> Result<(Value, Vec<Value>)> {
+        let args = self.resolve_named(args).await?;
         (self.function)(self.ctx.clone(), args).await
+    }
+
+    async fn resolve_named(&self, args: Vec<Value>) -> Result<Vec<Value>> {
+        if !crate::named::has_named(&args) {
+            return Ok(args);
+        }
+        let items = crate::named::merge(&args);
+        let Some(signature) = self.signature() else { return Ok(items.values().cloned().collect()) };
+        let Some(slots) = crate::reflection::ordered_args(signature.params, &items) else {
+            return Ok(items.values().cloned().collect());
+        };
+        let last = slots.iter().rposition(|(_, v)| v.is_some()).map(|i| i + 1).unwrap_or(0);
+        let mut values = Vec::with_capacity(last);
+        for (index, value) in slots.into_iter().take(last) {
+            values.push(match value {
+                Some(value) => value,
+                None => self.default_value(index).await?,
+            });
+        }
+        Ok(values)
     }
 
     fn rebound(&self, this: Value, scope: Option<Value>) -> Result<Value> {

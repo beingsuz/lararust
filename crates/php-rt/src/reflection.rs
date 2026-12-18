@@ -398,7 +398,7 @@ fn type_string(value: &Value) -> String {
     }
 }
 
-fn ordered_args(params: &[ParamMeta], items: &Array) -> Option<Vec<(usize, Option<Value>)>> {
+pub(crate) fn ordered_args(params: &[ParamMeta], items: &Array) -> Option<Vec<(usize, Option<Value>)>> {
     if items.is_list() {
         return None;
     }

@@ -84,6 +84,18 @@ pub async fn resolve_method(class_name: &str, method: &str, args: Vec<Value>) ->
     crate::reflection::order_named(class_name, method, Value::from(merge(&args))).await
 }
 
+pub fn from_array(args: Value) -> Vec<Value> {
+    match args {
+        Value::Array(items) if items.is_list() => items.values().cloned().collect(),
+        Value::Array(items) => {
+            let (mut positional, named) = split_spread(&items);
+            positional.extend(named);
+            positional
+        }
+        _ => Vec::new(),
+    }
+}
+
 pub fn args_array(args: Vec<Value>) -> Value {
     if has_named(&args) { Value::from(merge(&args)) } else { Value::from(args) }
 }
