@@ -1,3 +1,4 @@
+mod dll;
 mod storage;
 
 use std::any::Any;
@@ -118,5 +119,6 @@ interface!(SPL_OBSERVER, "SplObserver");
 pub fn register() {
     insert_class(&SPL_SUBJECT);
     insert_class(&SPL_OBSERVER);
+    dll::register();
     storage::register();
 }
