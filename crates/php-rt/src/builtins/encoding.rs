@@ -1,8 +1,6 @@
 use base64::Engine;
-use hmac::{Hmac, KeyInit, Mac};
 use md5::{Digest, Md5};
 use sha1::Sha1;
-use sha2::{Sha256, Sha512};
 
 use super::args::Args;
 use super::util::str_value;
@@ -35,48 +33,27 @@ pub fn crc32(args: &[Value]) -> Result<Value> {
 }
 
 pub(super) fn hash_bytes(func: &'static str, algorithm: &str, data: &[u8]) -> Result<Vec<u8>> {
-    Ok(match algorithm.to_ascii_lowercase().as_str() {
-        "md5" => digest_of::<Md5>(data),
-        "sha1" => digest_of::<Sha1>(data),
-        "sha256" => digest_of::<Sha256>(data),
-        "sha512" => digest_of::<Sha512>(data),
-        "crc32b" => crc32fast::hash(data).to_be_bytes().to_vec(),
-        _ => {
-            return Err(Error::of(
-                "ValueError",
-                format!("{func}(): Argument #1 ($algo) must be a valid hashing algorithm"),
-            ));
-        }
+    super::hashing::digest(algorithm, data, None).ok_or_else(|| {
+        Error::of("ValueError", format!("{func}(): Argument #1 ($algo) must be a valid hashing algorithm"))
     })
 }
 
 pub fn hash(args: &[Value]) -> Result<Value> {
     let a = Args::checked("hash", args)?;
-    let bytes = hash_bytes("hash", &a.string(0, "algo")?, &a.bytes(1, "data")?)?;
+    let algorithm = a.string(0, "algo")?;
+    let data = a.bytes(1, "data")?;
+    let bytes = super::hashing::digest(&algorithm, &data, super::hashing::seed_of(args, 3)).ok_or_else(|| {
+        Error::of("ValueError", "hash(): Argument #1 ($algo) must be a valid hashing algorithm")
+    })?;
     Ok(digest_output(bytes, a.bool_or(2, "binary", false)?))
-}
-
-fn hmac_with<M: Mac + KeyInit>(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let mut mac = <M as KeyInit>::new_from_slice(key).unwrap_or_else(|_| unreachable!("hmac accepts any key length"));
-    mac.update(data);
-    mac.finalize().into_bytes().to_vec()
 }
 
 pub fn hash_hmac(args: &[Value]) -> Result<Value> {
     let a = Args::checked("hash_hmac", args)?;
     let (key, data) = (a.bytes(2, "key")?, a.bytes(1, "data")?);
-    let bytes = match a.string(0, "algo")?.to_ascii_lowercase().as_str() {
-        "md5" => hmac_with::<Hmac<Md5>>(&key, &data),
-        "sha1" => hmac_with::<Hmac<Sha1>>(&key, &data),
-        "sha256" => hmac_with::<Hmac<Sha256>>(&key, &data),
-        "sha512" => hmac_with::<Hmac<Sha512>>(&key, &data),
-        _ => {
-            return Err(Error::of(
-                "ValueError",
-                "hash_hmac(): Argument #1 ($algo) must be a valid cryptographic hashing algorithm",
-            ));
-        }
-    };
+    let bytes = super::hashing::hmac(&a.string(0, "algo")?, &key, &data).ok_or_else(|| {
+        Error::of("ValueError", "hash_hmac(): Argument #1 ($algo) must be a valid cryptographic hashing algorithm")
+    })?;
     Ok(digest_output(bytes, a.bool_or(3, "binary", false)?))
 }
 

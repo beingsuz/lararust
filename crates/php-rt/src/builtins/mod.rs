@@ -42,6 +42,7 @@ mod scan;
 mod string2;
 mod support;
 mod math2;
+mod hashing;
 
 pub use json::StdClass;
 pub use binary::{pack, unpack};
@@ -585,6 +586,16 @@ builtins! {
         "random_bytes" => crypto::random_bytes,
         "md5_file" => crypto::md5_file,
         "hash_file" => crypto::hash_file,
+        "hash_init" => hashing::hash_init,
+        "hash_update" => hashing::hash_update,
+        "hash_update_file" => hashing::hash_update_file,
+        "hash_final" => hashing::hash_final,
+        "hash_copy" => hashing::hash_copy,
+        "hash_pbkdf2" => hashing::hash_pbkdf2,
+        "hash_hkdf" => hashing::hash_hkdf,
+        "hash_algos" => hashing::hash_algos,
+        "hash_hmac_algos" => hashing::hash_hmac_algos,
+        "hash_hmac_file" => hashing::hash_hmac_file,
     }
     asynchronous {
         "trigger_error" => process::trigger_error,
@@ -810,6 +821,7 @@ pub use types::is_scalar;
 pub use types::is_string;
 pub use crate::fs::funcs::{fopen, fclose, fread, fwrite, fputs, fgets, fgetc, feof, fflush, ftell, fseek, rewind, ftruncate, flock, fstat, stream_get_contents, stream_get_meta_data, stream_copy_to_stream, fpassthru, file_get_contents, file_put_contents, readfile, file, file_exists, is_file, is_dir, is_link, is_readable, is_writable, is_executable, filesize, filemtime, fileatime, filectime, fileperms, fileowner, filegroup, fileinode, stat, lstat, filetype, touch, unlink, mkdir, rmdir, rename, copy, realpath, sys_get_temp_dir, tempnam, tmpfile, scandir, glob, opendir, readdir, rewinddir, closedir, chmod, chown, chgrp, clearstatcache, disk_free_space, diskfreespace, disk_total_space, dirname, basename, pathinfo, fnmatch, umask, getcwd, chdir, readlink, symlink, link, is_resource, get_resource_type, get_resource_id, stream_context_create, stream_get_wrappers, fprintf, vfprintf, fgetcsv, str_getcsv, fputcsv, is_writable as is_writeable};
 pub use crypto::{openssl_encrypt, openssl_decrypt, openssl_cipher_iv_length, random_bytes, md5_file, hash_file};
+pub use hashing::{hash_init, hash_update, hash_update_file, hash_final, hash_copy, hash_pbkdf2, hash_hkdf, hash_algos, hash_hmac_algos, hash_hmac_file};
 pub use finfo::{finfo_open, finfo_file, finfo_close};
 pub use mt::{mt_srand, mt_srand as srand, mt_getrandmax, mt_getrandmax as getrandmax};
 pub use classes_info::{class_alias, class_parents, class_uses, trait_exists, get_class_methods, get_class_vars};
