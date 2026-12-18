@@ -252,6 +252,18 @@ async fn handle(mut request: tiny_http::Request, root: Arc<String>) {
         php_rt::sapi::set_status(500);
         php_rt::sapi::write(&format!("{}: {}", error.class(), error.message()));
         eprintln!("uncaught {}: {}", error.class(), error.message());
+        let mut previous = error.thrown().cloned();
+        for _ in 0..8 {
+            let Some(current) = previous.take() else { break };
+            let Ok(next) = current.call("getPrevious", vec![]).await else { break };
+            if next.is_null() {
+                break;
+            }
+            let message = next.call("getMessage", vec![]).await.map(|m| m.to_php_string()).unwrap_or_default();
+            let class = next.object().map(|o| o.class().to_owned()).unwrap_or_default();
+            eprintln!("  caused by {class}: {message}");
+            previous = Some(next);
+        }
     }
     for upload in uploads {
         let _ = std::fs::remove_file(upload);
@@ -293,6 +305,18 @@ fn console(root: &str, args: &[String]) -> i32 {
         Err(error) if error.class() == "LararustExit" => error.message().parse().unwrap_or(0),
         Err(error) => {
             eprintln!("{}: {}", error.class(), error.message());
+            let mut previous = error.thrown().cloned();
+            for _ in 0..8 {
+                let Some(current) = previous.take() else { break };
+                let Ok(next) = runtime.block_on(current.call("getPrevious", vec![])) else { break };
+                if next.is_null() {
+                    break;
+                }
+                let message = runtime.block_on(next.call("getMessage", vec![])).map(|m| m.to_php_string()).unwrap_or_default();
+                let class = next.object().map(|o| o.class().to_owned()).unwrap_or_default();
+                eprintln!("  caused by {class}: {message}");
+                previous = Some(next);
+            }
             1
         }
     }
