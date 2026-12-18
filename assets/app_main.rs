@@ -114,7 +114,10 @@ fn main() {
             std::thread::spawn(move || {
                 let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
                 for request in server.incoming_requests() {
-                    runtime.block_on(handle(request, root.clone()));
+                    let served = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runtime.block_on(handle(request, root.clone()))));
+                    if served.is_err() {
+                        php_rt::class::reset_request_state();
+                    }
                 }
             })
         })
