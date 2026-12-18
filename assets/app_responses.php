@@ -32,6 +32,9 @@ foreach (json_decode($uris, true) as $uri) {
     if ($session) {
         file_put_contents($session['path'], $session['payload']);
     }
+    if (class_exists(Illuminate\Support\Once::class)) {
+        Illuminate\Support\Once::flush();
+    }
     $application = require $app . '/bootstrap/app.php';
     $kernel = $application->make(Illuminate\Contracts\Http\Kernel::class);
     $parts = explode(' ', $uri, 3);
@@ -45,7 +48,15 @@ foreach (json_decode($uris, true) as $uri) {
     $request = Illuminate\Http\Request::create($path, $method, $params, $cookies, [], $server, $body === '' ? null : $body);
     try {
         $response = $kernel->handle($request);
-        $out[$uri] = ['status' => $response->getStatusCode(), 'type' => $response->headers->get('Content-Type'), 'body' => $response->getContent()];
+        $content = $response->getContent();
+        if ($response instanceof Symfony\Component\HttpFoundation\BinaryFileResponse) {
+            $content = file_get_contents($response->getFile()->getPathname());
+        } elseif ($content === false) {
+            ob_start();
+            $response->sendContent();
+            $content = ob_get_clean();
+        }
+        $out[$uri] = ['status' => $response->getStatusCode(), 'type' => $response->headers->get('Content-Type'), 'body' => $content];
         $kernel->terminate($request, $response);
     } catch (Throwable $e) {
         $out[$uri] = ['status' => 'exception', 'body' => get_class($e) . ': ' . $e->getMessage()];
