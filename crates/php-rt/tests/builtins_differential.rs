@@ -12,6 +12,8 @@ mod math;
 mod regex;
 #[path = "builtins_differential/strings.rs"]
 mod strings;
+#[path = "builtins_differential/system.rs"]
+mod system;
 #[path = "builtins_differential/types.rs"]
 mod types;
 
@@ -43,6 +45,11 @@ fn encoding_builtins_match_php() {
 #[test]
 fn json_builtins_match_php() {
     harness::compare("json", json::cases());
+}
+
+#[test]
+fn system_builtins_match_php() {
+    harness::compare("system", system::cases());
 }
 
 #[test]
