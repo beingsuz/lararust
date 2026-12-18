@@ -27,6 +27,7 @@ mod sort;
 mod string;
 mod types;
 mod util;
+mod inspect;
 mod array2;
 mod scan;
 mod string2;
@@ -169,6 +170,8 @@ pub fn is_known_function(name: &str) -> bool {
 builtins! {
     plain {
         "count" => array::count,
+        "print_r" => inspect::print_r,
+        "var_export" => inspect::var_export,
         "array_change_key_case" => array2::array_change_key_case,
         "array_diff_assoc" => array2::array_diff_assoc,
         "array_intersect_assoc" => array2::array_intersect_assoc,
@@ -583,6 +586,7 @@ pub use math2::{sin, cos, sqrt, deg2rad, rad2deg, atan2, fmod, pow, is_finite, i
 pub use string2::{addcslashes, count_chars, htmlentities, ip2long, long2ip, levenshtein, mb_strcut, mb_strimwidth, str_word_count, strcoll, strcspn, strspn, strnatcmp, strnatcasecmp, strncmp, strncasecmp, strpbrk, strrchr, strstr, strtok, strtr, substr_compare, substr_count, substr_replace};
 pub use scan::{settype, sscanf};
 pub use array2::{array_change_key_case, array_diff_assoc, array_intersect_assoc, array_replace_recursive, array_udiff, array_uintersect, array_diff_ukey, array_diff_uassoc, array_intersect_uassoc, array_walk_recursive};
+pub use inspect::{print_r, var_export};
 pub use array::array_chunk;
 pub use array::array_column;
 pub use array::array_combine;
