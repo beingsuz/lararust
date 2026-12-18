@@ -5,6 +5,8 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::acosh;
     let _ = php_rt::builtins::addcslashes;
     let _ = php_rt::builtins::addslashes;
+    let _ = php_rt::builtins::array_all;
+    let _ = php_rt::builtins::array_any;
     let _ = php_rt::builtins::array_change_key_case;
     let _ = php_rt::builtins::array_chunk;
     let _ = php_rt::builtins::array_column;
@@ -18,6 +20,8 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::array_fill;
     let _ = php_rt::builtins::array_fill_keys;
     let _ = php_rt::builtins::array_filter;
+    let _ = php_rt::builtins::array_find;
+    let _ = php_rt::builtins::array_find_key;
     let _ = php_rt::builtins::array_flip;
     let _ = php_rt::builtins::array_intersect;
     let _ = php_rt::builtins::array_intersect_assoc;
@@ -311,6 +315,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::json_encode;
     let _ = php_rt::builtins::json_last_error;
     let _ = php_rt::builtins::json_last_error_msg;
+    let _ = php_rt::builtins::json_validate;
     let _ = php_rt::builtins::key;
     let _ = php_rt::builtins::key_exists;
     let _ = php_rt::builtins::krsort;
@@ -476,8 +481,10 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::sscanf;
     let _ = php_rt::builtins::stat;
     let _ = php_rt::builtins::str_contains;
+    let _ = php_rt::builtins::str_decrement;
     let _ = php_rt::builtins::str_ends_with;
     let _ = php_rt::builtins::str_getcsv;
+    let _ = php_rt::builtins::str_increment;
     let _ = php_rt::builtins::str_ireplace;
     let _ = php_rt::builtins::str_pad;
     let _ = php_rt::builtins::str_repeat;

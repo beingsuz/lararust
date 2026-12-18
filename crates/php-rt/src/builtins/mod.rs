@@ -29,6 +29,7 @@ mod string;
 mod types;
 mod util;
 mod binary;
+mod php84;
 pub(crate) mod mbstring;
 mod mbstring_data;
 mod iconv;
@@ -57,6 +58,7 @@ mod textfn;
 mod mathfn;
 
 pub use json::StdClass;
+pub use php84::{array_all, array_any, array_find, array_find_key, json_validate, str_decrement, str_increment};
 pub use binary::{pack, unpack};
 pub use mbstring::{mb_check_encoding, mb_chr, mb_convert_case, mb_convert_encoding, mb_detect_encoding, mb_detect_order, mb_encoding_aliases, mb_internal_encoding, mb_language, mb_lcfirst, mb_list_encodings, mb_ltrim, mb_ord, mb_rtrim, mb_scrub, mb_str_pad, mb_str_split, mb_strlen, mb_stripos, mb_stristr, mb_strpos, mb_strrchr, mb_strrichr, mb_strripos, mb_strrpos, mb_strstr, mb_strtolower, mb_strtoupper, mb_strwidth, mb_substitute_character, mb_substr, mb_substr_count, mb_trim, mb_ucfirst};
 pub use iconv::{iconv, iconv_strlen, iconv_strpos, iconv_strrpos, iconv_substr};
@@ -446,6 +448,9 @@ builtins! {
         "array_intersect_key" => set::array_intersect_key,
         "array_count_values" => array::array_count_values,
         "array_is_list" => array::array_is_list,
+        "json_validate" => php84::json_validate,
+        "str_increment" => php84::str_increment,
+        "str_decrement" => php84::str_decrement,
         "range" => range::range,
         "preg_replace" => preg::preg_replace,
         "preg_split" => preg::preg_split,
@@ -715,6 +720,10 @@ builtins! {
         "pi" => mathfn::pi,
     }
     asynchronous {
+        "array_find" => php84::array_find,
+        "array_find_key" => php84::array_find_key,
+        "array_any" => php84::array_any,
+        "array_all" => php84::array_all,
         "trigger_error" => process::trigger_error,
         "user_error" => process::user_error,
         "iterator_to_array" => callback::iterator_to_array,
