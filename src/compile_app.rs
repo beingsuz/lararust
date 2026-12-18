@@ -130,10 +130,11 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     std::fs::write(
         out.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"php-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\nmembers = [\".\", {}]\n\n[dependencies]\nphp-rt = {{ path = {:?} }}\npaymenter-ext = {{ path = {:?} }}\ntiny_http = \"0.12\"\ntokio = {{ version = \"1\", features = [\"rt\"] }}\n{dependencies}\n[profile.dev]\ndebug = 0\n",
+            "[package]\nname = \"php-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\nmembers = [\".\", {}]\n\n[dependencies]\nphp-rt = {{ path = {:?} }}\npaymenter-ext = {{ path = {:?} }}\nphp-pdo = {{ path = {:?} }}\ntiny_http = \"0.12\"\ntokio = {{ version = \"1\", features = [\"rt\"] }}\n{dependencies}\n[profile.dev]\ndebug = 0\n",
             members.join(", "),
             crates.join("php-rt").display().to_string(),
-            crates.join("paymenter-ext").display().to_string()
+            crates.join("paymenter-ext").display().to_string(),
+            crates.join("php-pdo").display().to_string()
         ),
     )?;
     std::fs::write(

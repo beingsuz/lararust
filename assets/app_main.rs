@@ -101,6 +101,7 @@ fn main() {
     let root = Arc::new(std::env::var("LARARUST_APP_ROOT").unwrap_or_else(|_| "__ROOT__".to_owned()));
     php_rt::sapi::set_root(&root);
     paymenter_ext::host::install_hooks();
+    php_pdo::register();
     register_all();
     let address = std::env::var("LARARUST_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let workers: usize = std::env::var("LARARUST_WORKERS").ok().and_then(|w| w.parse().ok()).unwrap_or(4);
