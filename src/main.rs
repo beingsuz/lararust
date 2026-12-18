@@ -4,6 +4,7 @@
 mod analyze;
 mod cases;
 mod codegen;
+mod compile_app;
 mod db;
 mod ext;
 mod ext_gate;
@@ -121,6 +122,18 @@ enum Cmd {
     Doctor,
     #[command(about = "Translate one PHP file to Rust over php-rt and print it")]
     Translate { file: PathBuf },
+    #[command(about = "Compile a whole Laravel app (app + traced vendor code) into a Rust binary")]
+    CompileApp {
+        php_app: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long = "uri", default_values_t = vec!["/".to_owned()])]
+        uris: Vec<String>,
+        #[arg(long, default_value = "crates")]
+        runtime_crates: PathBuf,
+        #[arg(long)]
+        build: bool,
+    },
     #[command(about = "Translate every PHP file under a project and report coverage")]
     TranslateDir {
         root: PathBuf,
@@ -352,6 +365,19 @@ fn run(cli: Cli) -> Result<()> {
             php_url,
         } => serve(&rust_app, port, php_url)?,
         Cmd::Doctor => doctor()?,
+        Cmd::CompileApp { php_app, out, uris, runtime_crates, build } => {
+            let built = compile_app::run(&php_app, &out, &uris, &runtime_crates)?;
+            println!(
+                "{} files in {} packages translated into {} ({} unsupported constructs)",
+                built.files,
+                built.packages,
+                out.display(),
+                built.unsupported
+            );
+            if build {
+                compile_app::build(&out)?;
+            }
+        }
         Cmd::TranslateDir { root, include } => {
             let files: Vec<PathBuf> = include
                 .iter()

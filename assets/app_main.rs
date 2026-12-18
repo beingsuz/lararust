@@ -1,0 +1,124 @@
+use std::io::Read;
+use std::sync::Arc;
+
+use php_rt::{Array, Key, Value};
+
+fn register_all() {
+__REGISTER__}
+
+fn query_array(query: &str) -> Value {
+    let mut target = Value::from(Array::new());
+    let _ = php_rt::builtins::parse_str(&[Value::from(query)], &mut target);
+    target
+}
+
+fn server_vars(request: &tiny_http::Request, root: &str, query: &str, path: &str) -> Value {
+    let mut server = Array::new();
+    let mut set = |key: &str, value: Value| server.insert_key(Key::from_str(key), value);
+    for header in request.headers() {
+        let name = header.field.as_str().as_str().to_ascii_uppercase().replace('-', "_");
+        let value = Value::from(header.value.as_str());
+        match name.as_str() {
+            "CONTENT_TYPE" | "CONTENT_LENGTH" => set(&name, value.clone()),
+            _ => {}
+        }
+        set(&format!("HTTP_{name}"), value);
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    set("REQUEST_METHOD", Value::from(request.method().as_str()));
+    set("REQUEST_URI", Value::from(request.url()));
+    set("QUERY_STRING", Value::from(query));
+    set("PATH_INFO", Value::from(path));
+    set("SERVER_PROTOCOL", Value::from("HTTP/1.1"));
+    set("SERVER_SOFTWARE", Value::from("lararust"));
+    set("GATEWAY_INTERFACE", Value::from("CGI/1.1"));
+    set("SCRIPT_NAME", Value::from("/index.php"));
+    set("PHP_SELF", Value::from("/index.php"));
+    set("SCRIPT_FILENAME", Value::from(format!("{root}/public/index.php")));
+    set("DOCUMENT_ROOT", Value::from(format!("{root}/public")));
+    set("REMOTE_ADDR", Value::from(request.remote_addr().map(|a| a.ip().to_string()).unwrap_or_default()));
+    set("SERVER_NAME", Value::from("localhost"));
+    set("SERVER_PORT", Value::from("80"));
+    set("REQUEST_TIME", Value::Int(now.as_secs() as i64));
+    set("REQUEST_TIME_FLOAT", Value::Float(now.as_secs_f64()));
+    for (key, value) in std::env::vars() {
+        set(&key, Value::from(value));
+    }
+    Value::from(server)
+}
+
+fn cookies(request: &tiny_http::Request) -> Value {
+    let mut out = Array::new();
+    for header in request.headers().iter().filter(|h| h.field.equiv("Cookie")) {
+        for pair in header.value.as_str().split(';') {
+            if let Some((name, value)) = pair.trim().split_once('=') {
+                let decoded = php_rt::builtins::urldecode(&[Value::from(value)]).unwrap_or_default();
+                out.insert_key(Key::from_str(name), decoded);
+            }
+        }
+    }
+    Value::from(out)
+}
+
+async fn handle(mut request: tiny_http::Request, root: Arc<String>) {
+    php_rt::class::reset_request_state();
+    let url = request.url().to_owned();
+    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let mut body = String::new();
+    let _ = request.as_reader().read_to_string(&mut body);
+    let is_form = request
+        .headers()
+        .iter()
+        .any(|h| h.field.equiv("Content-Type") && h.value.as_str().starts_with("application/x-www-form-urlencoded"));
+    let get = query_array(query);
+    let post = if is_form { query_array(&body) } else { Value::from(Array::new()) };
+    php_rt::sapi::set_global("_SERVER", server_vars(&request, &root, query, path));
+    php_rt::sapi::set_global("_GET", get.clone());
+    php_rt::sapi::set_global("_POST", post.clone());
+    php_rt::sapi::set_global("_COOKIE", cookies(&request));
+    php_rt::sapi::set_global("_FILES", Value::from(Array::new()));
+    php_rt::sapi::set_global("_REQUEST", get.add(&post).unwrap_or_default());
+    php_rt::sapi::set_global("_ENV", Value::from(Array::new()));
+    php_rt::sapi::set_input(body);
+    let outcome = paymenter_ext::host::require_file("public/index.php").await;
+    if let Err(error) = outcome
+        && error.class() != "LararustExit"
+    {
+        php_rt::sapi::set_status(500);
+        php_rt::sapi::write(&format!("{}: {}", error.class(), error.message()));
+        eprintln!("uncaught {}: {}", error.class(), error.message());
+    }
+    let mut response = tiny_http::Response::from_string(php_rt::sapi::take_output()).with_status_code(php_rt::sapi::status());
+    for (name, value) in php_rt::sapi::headers() {
+        if let Ok(header) = tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()) {
+            response.add_header(header);
+        }
+    }
+    let _ = request.respond(response);
+}
+
+fn main() {
+    let root = Arc::new(std::env::var("LARARUST_APP_ROOT").unwrap_or_else(|_| "__ROOT__".to_owned()));
+    php_rt::sapi::set_root(&root);
+    paymenter_ext::host::install_hooks();
+    register_all();
+    let address = std::env::var("LARARUST_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
+    let workers: usize = std::env::var("LARARUST_WORKERS").ok().and_then(|w| w.parse().ok()).unwrap_or(4);
+    let server = Arc::new(tiny_http::Server::http(&address).expect("listen"));
+    eprintln!("listening on http://{address} with {workers} workers");
+    let threads: Vec<_> = (0..workers)
+        .map(|_| {
+            let server = server.clone();
+            let root = root.clone();
+            std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+                for request in server.incoming_requests() {
+                    runtime.block_on(handle(request, root.clone()));
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        let _ = thread.join();
+    }
+}
