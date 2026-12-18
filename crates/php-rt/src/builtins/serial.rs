@@ -5,6 +5,7 @@ use super::args::{Args, given_name};
 use super::json::StdClass;
 use super::shortest_float;
 use crate::class::{ClassDef, ancestry, bare, class, class_constant, declared_props, find_method, insert_class, is_a, put, raw_props};
+use crate::bytes::{byte_len, from_bytes, to_bytes};
 use crate::object::same_class;
 use crate::{Array, Error, Key, ObjectRef, Result, Value};
 
@@ -132,7 +133,7 @@ impl Writer {
     }
 
     fn string(&mut self, s: &str) {
-        let _ = write!(self.out, "s:{}:\"{s}\";", s.len());
+        let _ = write!(self.out, "s:{}:\"{s}\";", byte_len(s));
     }
 
     fn key(&mut self, key: &Key, as_property: bool) {
@@ -144,7 +145,7 @@ impl Writer {
     }
 
     fn header(&mut self, class_name: &str, count: usize) {
-        let _ = write!(self.out, "O:{}:\"{class_name}\":{count}:{{", class_name.len());
+        let _ = write!(self.out, "O:{}:\"{class_name}\":{count}:{{", byte_len(class_name));
     }
 
     fn open(&mut self, class_name: &str, items: Array, as_properties: bool) -> Option<(Arc<Array>, bool)> {
@@ -172,7 +173,7 @@ impl Writer {
         }
         if is_enum_case(value) {
             let case = value.prop("name").to_php_string();
-            let _ = write!(self.out, "E:{}:\"{class_name}:{case}\";", class_name.len() + 1 + case.len());
+            let _ = write!(self.out, "E:{}:\"{class_name}:{case}\";", byte_len(&class_name) + 1 + byte_len(&case));
             return Ok(None);
         }
         if class(&class_name).is_none() {
@@ -206,7 +207,7 @@ impl Writer {
     async fn custom(&mut self, value: &Value, object: &ObjectRef, class_name: &str) -> Result<Option<(Arc<Array>, bool)>> {
         match value.call("serialize", vec![]).await? {
             Value::Str(data) => {
-                let _ = write!(self.out, "C:{}:\"{class_name}\":{}:{{{data}}}", class_name.len(), data.len());
+                let _ = write!(self.out, "C:{}:\"{class_name}\":{}:{{{data}}}", byte_len(class_name), byte_len(&data));
                 Ok(None)
             }
             Value::Null => {
@@ -323,8 +324,9 @@ pub async fn unserialize(args: &[Value]) -> Result<Value> {
         return Ok(Value::Bool(false));
     }
     let options = options(given)?;
-    let mut reader = Reader { bytes: data.as_bytes(), pos: 0, slots: Vec::new(), options, depth: 0, delayed: Vec::new() };
-    let total = data.len();
+    let raw = to_bytes(&data);
+    let mut reader = Reader { bytes: &raw, pos: 0, slots: Vec::new(), options, depth: 0, delayed: Vec::new() };
+    let total = raw.len();
     let Some(value) = reader.run().await? else {
         return Err(warning("unserialize", format!("Error at offset {} of {total} bytes", reader.pos)));
     };
@@ -341,7 +343,7 @@ pub async fn unserialize(args: &[Value]) -> Result<Value> {
 }
 
 fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
+    from_bytes(bytes)
 }
 
 fn valid_class_name(name: &str) -> bool {

@@ -91,3 +91,16 @@ fn deep_nesting_fits_a_small_stack() {
     });
     assert!(worker.unwrap().join().unwrap());
 }
+
+#[test]
+fn binary_strings_keep_their_byte_lengths() {
+    use php_rt::bytes::{from_bytes, to_bytes};
+    let raw: &[u8] = b"a\xff\x00\xc3b";
+    let text = futures::executor::block_on(php_rt::builtins::serialize(&[Value::Str(from_bytes(raw))])).unwrap().to_php_string();
+    assert_eq!(to_bytes(&text).as_ref(), b"s:5:\"a\xff\x00\xc3b\";");
+    let back = futures::executor::block_on(php_rt::builtins::unserialize(&[Value::Str(text)])).unwrap().to_php_string();
+    assert_eq!(to_bytes(&back).as_ref(), raw);
+    let payload = from_bytes(b"a:1:{i:0;s:2:\"\xfe\xfd\";}x");
+    let error = futures::executor::block_on(php_rt::builtins::unserialize(&[Value::Str(payload)])).unwrap_err();
+    assert_eq!(error.message(), "unserialize(): Extra data starting at offset 19 of 20 bytes");
+}
