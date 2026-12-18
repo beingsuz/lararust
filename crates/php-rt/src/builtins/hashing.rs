@@ -455,6 +455,34 @@ pub fn hash_update_file(args: &[Value]) -> Result<Value> {
     Ok(Value::Bool(true))
 }
 
+pub fn hash_update_stream(args: &[Value]) -> Result<Value> {
+    let a = super::support::arity("hash_update_stream", args, 2, 3)?;
+    context_arg("hash_update_stream", args)?;
+    let handle = match args.get(1) {
+        Some(v) if crate::fs::stream::resource_kind(v).is_some() => {
+            if !crate::fs::stream::is_open(v) {
+                return Err(Error::type_error("hash_update_stream(): supplied resource is not a valid stream resource"));
+            }
+            v.clone()
+        }
+        _ => return Err(a.mismatch(1, "stream", "resource")),
+    };
+    let length = a.int_or(2, "length", -1)?;
+    let mut remaining = if length < 0 { usize::MAX } else { length as usize };
+    let mut total = 0usize;
+    while remaining > 0 {
+        let want = remaining.min(8192);
+        let chunk = crate::fs::stream::with(&handle, |s| s.read(want)).and_then(Result::ok).unwrap_or_default();
+        if chunk.is_empty() {
+            break;
+        }
+        with_state("hash_update_stream", args, |state| state.data.extend_from_slice(&chunk))?;
+        total += chunk.len();
+        remaining = remaining.saturating_sub(chunk.len());
+    }
+    Ok(Value::Int(total as i64))
+}
+
 pub fn hash_final(args: &[Value]) -> Result<Value> {
     let a = Args::new("hash_final", args);
     let object = context_arg("hash_final", args)?;

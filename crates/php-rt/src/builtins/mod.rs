@@ -215,6 +215,7 @@ builtins! {
         "array_intersect_assoc" => array2::array_intersect_assoc,
         "array_replace_recursive" => array2::array_replace_recursive,
         "sscanf" => scan::sscanf,
+        "hash_update_stream" => hashing::hash_update_stream,
         "stream_get_filters" => streamio::stream_get_filters,
         "stream_get_transports" => streamio::stream_get_transports,
         "fscanf" => streamio::fscanf,
@@ -860,6 +861,7 @@ pub fn extra_constant(name: &str) -> Option<i64> {
 }
 pub use sysfn::{hrtime, gettimeofday, getmypid, gethostname, sleep, time_nanosleep, error_log, error_clear_last, spl_autoload_functions, get_included_files, get_declared_classes, get_declared_interfaces, get_declared_traits, get_mangled_object_vars, openlog, syslog, closelog, escapeshellcmd, shell_exec, inet_pton, inet_ntop, is_uploaded_file, move_uploaded_file, mime_content_type};
 pub use textfn::similar_text;
+pub use hashing::hash_update_stream;
 pub use streamio::{fscanf, stream_get_filters, stream_get_transports, stream_select};
 pub use introspect::{get_defined_constants, get_defined_functions, get_include_path, localeconv, phpinfo, set_include_path};
 pub use uucode::{convert_uudecode, convert_uuencode};

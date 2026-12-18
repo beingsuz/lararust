@@ -265,6 +265,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::hash_pbkdf2;
     let _ = php_rt::builtins::hash_update;
     let _ = php_rt::builtins::hash_update_file;
+    let _ = php_rt::builtins::hash_update_stream;
     let _ = php_rt::builtins::header;
     let _ = php_rt::builtins::header_remove;
     let _ = php_rt::builtins::headers_list;
