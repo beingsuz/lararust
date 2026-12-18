@@ -15,6 +15,7 @@ mod models_gen;
 mod naming;
 mod php;
 mod phpx;
+mod phpx_diff;
 mod port;
 mod probe;
 mod record;
@@ -124,6 +125,12 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long)]
         out: PathBuf,
+        #[arg(long, default_value = "crates")]
+        runtime_crates: PathBuf,
+    },
+    #[command(about = "Run PHP test classes in PHP and translated to Rust, and compare")]
+    PhpxDiff {
+        dir: PathBuf,
         #[arg(long, default_value = "crates")]
         runtime_crates: PathBuf,
     },
@@ -323,6 +330,12 @@ fn run(cli: Cli) -> Result<()> {
             }
             for item in &translated.unsupported {
                 eprintln!("unsupported: {item}");
+            }
+        }
+        Cmd::PhpxDiff { dir, runtime_crates } => {
+            let (_, failed) = phpx_diff::run(&dir, &runtime_crates)?;
+            if failed > 0 {
+                bail!("{failed} cases differ");
             }
         }
         Cmd::ExtInstall { zip, php_app, rust_app, runtime_crates } => {
