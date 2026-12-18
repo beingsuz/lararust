@@ -31,13 +31,16 @@ fn php_responses(php_app: &Path, uris: &[String]) -> Result<Value> {
     Ok(serde_json::from_str(payload)?)
 }
 
-fn rust_response(base: &str, uri: &str) -> (Value, String) {
+fn rust_response(base: &str, uri: &str, cookie: Option<&str>) -> (Value, String) {
     let parts: Vec<&str> = uri.splitn(3, ' ').collect();
     let (method, path, body) = match parts.as_slice() {
         [method, path, rest @ ..] if method.chars().all(|c| c.is_ascii_uppercase()) => (*method, *path, rest.first().copied().unwrap_or_default()),
         _ => ("GET", uri, ""),
     };
-    let request = ureq::request(method, &format!("{base}{path}")).set("Host", "localhost");
+    let mut request = ureq::request(method, &format!("{base}{path}")).set("Host", "localhost");
+    if let Some(cookie) = cookie {
+        request = request.set("Cookie", cookie);
+    }
     let trimmed = body.trim_start();
     let response = if body.is_empty() {
         request.call()
@@ -78,12 +81,18 @@ fn excerpt(text: &str, at: usize) -> String {
 }
 
 pub fn run(php_app: &Path, base: &str, uris: &[String]) -> Result<Outcome> {
-    let expected = php_responses(php_app, uris)?;
+    let recorded = php_responses(php_app, uris)?;
+    let expected = &recorded["responses"];
+    let session = &recorded["session"];
+    let cookie = session["cookie"].as_str();
     let mut matched = 0;
     for uri in uris {
+        if let (Some(path), Some(payload)) = (session["path"].as_str(), session["payload"].as_str()) {
+            std::fs::write(path, payload)?;
+        }
         let want = &expected[uri];
         let want_body = normalize(want["body"].as_str().unwrap_or_default());
-        let (status, body) = rust_response(base, uri);
+        let (status, body) = rust_response(base, uri, cookie);
         let body = normalize(&body);
         if want["status"] == status && want_body == body {
             matched += 1;

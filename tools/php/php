@@ -4,6 +4,9 @@ for k in APP_ENV APP_DEBUG APP_KEY DB_CONNECTION DB_DATABASE DB_HOST DB_PORT DB_
   eval "v=\${$k+set}"
   [ "$v" = set ] && envs="$envs -e $k"
 done
+for k in $(env | sed -n 's/^\(LARARUST_[A-Z_]*\)=.*/\1/p'); do
+  envs="$envs -e $k"
+done
 name="lararust-php-$$"
 parent=$$
 ( while kill -0 "$parent" 2>/dev/null; do sleep 1; done; docker rm -f "$name" ) </dev/null >/dev/null 2>&1 &
