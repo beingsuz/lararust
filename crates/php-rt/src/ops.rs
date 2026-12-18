@@ -115,7 +115,7 @@ impl Value {
 
     pub fn concat(&self, other: &Value) -> Result<Value> {
         let mut s = self.try_to_string()?;
-        s.push_str(&other.try_to_string()?);
+        crate::bytes::push(&mut s, &other.try_to_string()?);
         Ok(Value::Str(s))
     }
 
@@ -125,7 +125,7 @@ impl Value {
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Int(a), Value::Int(b)) => a == b,
             (Value::Float(a), Value::Float(b)) => a == b,
-            (Value::Str(a), Value::Str(b)) => a == b,
+            (Value::Str(a), Value::Str(b)) => crate::bytes::eq(a, b),
             (Value::Array(a), Value::Array(b)) => {
                 a.len() == b.len()
                     && a.iter().zip(b.iter()).all(|((ka, va), (kb, vb))| ka == kb && va.strict_eq(vb))
@@ -159,7 +159,7 @@ impl Value {
                 (x, y) if Str(x.into()).is_numeric() && Str(y.into()).is_numeric() => {
                     cmp_num(num(self), num(other))
                 }
-                (x, y) => Some(x.cmp(y)),
+                (x, y) => Some(crate::bytes::compare(x, y)),
             },
             (Int(_) | Float(_), Str(s)) => {
                 if other.is_numeric() {

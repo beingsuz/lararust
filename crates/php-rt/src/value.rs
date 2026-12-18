@@ -148,11 +148,12 @@ impl Value {
         match self {
             Value::Array(a) => a.get(&key).cloned().unwrap_or_default(),
             Value::Str(s) => {
-                let len = s.len() as i64;
+                let bytes = crate::bytes::to_bytes(s);
+                let len = bytes.len() as i64;
                 let i = key.to_int();
                 let i = if i < 0 { len + i } else { i };
                 if (0..len).contains(&i) {
-                    Value::Str(s.as_bytes()[i as usize..=i as usize].iter().map(|b| *b as char).collect())
+                    Value::Str(crate::bytes::from_bytes(&bytes[i as usize..=i as usize]))
                 } else {
                     Value::Str(String::new())
                 }
