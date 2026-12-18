@@ -72,6 +72,7 @@ pub enum Kind {
     AsyncRefFirst,
     Matches,
     OutSecond,
+    Outs(&'static [usize]),
 }
 
 macro_rules! builtins {
@@ -82,6 +83,7 @@ macro_rules! builtins {
         async_ref_first { $($arn:literal => $arf:path),* $(,)? }
         out_second { $($on:literal => $of:path),* $(,)? }
         matches { $($mn:literal => $mf:path),* $(,)? }
+        outs { $($tn:literal => $tf:path [$($tp:literal),*]),* $(,)? }
     ) => {
         pub const REGISTRY: &[(&str, Kind)] = &[
             $(($pn, Kind::Plain),)*
@@ -90,6 +92,7 @@ macro_rules! builtins {
             $(($arn, Kind::AsyncRefFirst),)*
             $(($on, Kind::OutSecond),)*
             $(($mn, Kind::Matches),)*
+            $(($tn, Kind::Outs(&[$($tp),*])),)*
         ];
 
         pub fn dispatch(name: &str, args: Vec<Value>) -> BoxFuture<'static, Result<Value>> {
@@ -98,6 +101,7 @@ macro_rules! builtins {
                 match name.as_str() {
                     $($pn => $pf(&args),)*
                     $($an => $af(&args).await,)*
+                    $($tn => $tf(&args, &mut vec![Value::Null; [$($tp),*].len()]),)*
                     other => Err(undefined_function(other)),
                 }
             })
@@ -114,6 +118,13 @@ macro_rules! builtins {
         pub fn dispatch_out_second(name: &str, args: &[Value], out: &mut Value) -> Result<Value> {
             match normalized(name).as_str() {
                 $($on => $of(args, out),)*
+                other => Err(undefined_function(other)),
+            }
+        }
+
+        pub fn dispatch_outs(name: &str, args: &[Value], outs: &mut [Value]) -> Result<Value> {
+            match normalized(name).as_str() {
+                $($tn => $tf(args, outs),)*
                 other => Err(undefined_function(other)),
             }
         }
@@ -452,6 +463,8 @@ builtins! {
     matches {
         "preg_match" => preg::preg_match,
         "preg_match_all" => preg::preg_match_all,
+    }
+    outs {
     }
 }
 
