@@ -221,6 +221,14 @@ fn array_iterator(name: &str) -> Option<MethodInfo> {
             put(&ctx.this, "__position", Value::Int(position(&ctx) + 1));
             Ok(Value::Null)
         }),
+        "seek" => |ctx, args| Box::pin(async move {
+            let target = arg(&args, 0).to_int();
+            if target < 0 || target as usize >= storage(&ctx).as_array().map_or(0, |a| a.len()) {
+                return Err(crate::Error::of("OutOfBoundsException", format!("Seek position {target} is out of range")));
+            }
+            put(&ctx.this, "__position", Value::Int(target));
+            Ok(Value::Null)
+        }),
         "count" => |ctx, _| Box::pin(async move { Ok(Value::Int(storage(&ctx).as_array().map_or(0, |a| a.len()) as i64)) }),
         "getarraycopy" => |ctx, _| Box::pin(async move { Ok(storage(&ctx)) }),
         "offsetget" => |ctx, args| Box::pin(async move { Ok(storage(&ctx).index(arg(&args, 0))) }),
@@ -243,7 +251,7 @@ fn array_iterator(name: &str) -> Option<MethodInfo> {
 }
 
 static ARRAY_ITERATOR: ClassDef = ClassDef {
-    interfaces: &["Iterator", "ArrayAccess", "Countable"],
+    interfaces: &["SeekableIterator", "ArrayAccess", "Countable"],
     methods: array_iterator,
     ..ClassDef::new("ArrayIterator")
 };
