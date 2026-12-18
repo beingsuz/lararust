@@ -902,6 +902,9 @@ fn own_call(scope: &Scope, method: &str, args_node: Option<Node>, values: &[Stri
 fn named_arguments(scope: &Scope, node: Option<Node>) -> Option<String> {
     let file = scope.file;
     let node = node?;
+    if !node.named_children(&mut node.walk()).any(|a| a.kind() == "argument" && a.child_by_field_name("name").is_some()) {
+        return None;
+    }
     let mut pairs = Vec::new();
     let mut any = false;
     for argument in node.named_children(&mut node.walk()) {
@@ -1188,6 +1191,17 @@ fn member_call(scope: &Scope, node: Node, nullsafe: bool) -> String {
         (None, None) => "\"\"".into(),
     };
     let target = expr(scope, object);
+    if let Some(named) = named_arguments(scope, args_node) {
+        let tmp = scope.tmp("named_target");
+        let call = format!(
+            "{{ let {tmp} = {target}; let __named = php_rt::reflection::order_named(&{tmp}.object().map(|o| o.class().to_owned()).unwrap_or_default(), &{method}, {named}).await?; {tmp}.call_in(&{method}, __named, ctx.class).await? }}"
+        );
+        return if nullsafe {
+            format!("{{ let __probe = {target}; if __probe.is_null() {{ {NULL} }} else {call} }}")
+        } else {
+            call
+        };
+    }
     if let Some(name) = &static_name
         && let Some(code) = ref_call(scope, name, &nodes, &values, |args| {
             format!("php_rt::class::call_method_refs(&{target}, {name:?}, {args}, ctx.class)")
@@ -1283,6 +1297,13 @@ fn scoped_call(scope: &Scope, node: Node) -> String {
             } else {
                 format!("&{}.to_php_string()", expr(scope, class))
             };
+            if host_signature(&resolve_class(scope, class_text), method).is_none()
+                && let Some(named) = named_arguments(scope, args_node)
+            {
+                return format!(
+                    "{{ let __class: String = ({class}).to_string(); let __named = php_rt::reflection::order_named(&__class, {method:?}, {named}).await?; {host}::scoped_call(&ctx, &__class, {method:?}, __named).await? }}"
+                );
+            }
             let ordered = match host_signature(&resolve_class(scope, class_text), method) {
                 Some(params) if argument_names(scope, args_node).iter().any(Option::is_some) => {
                     reorder_named(&argument_names(scope, args_node), &values, params)
@@ -1399,6 +1420,19 @@ fn object_creation(scope: &Scope, node: Node) -> String {
     let Some(class) = children.iter().find(|c| c.kind() != "arguments") else {
         return file.unsupported(node, "new");
     };
+    if let Some(named) = named_arguments(scope, args_node)
+        && class.kind() != "anonymous_class"
+    {
+        let class_name = match class.kind() {
+            "name" | "qualified_name" => match file.text(*class).to_ascii_lowercase().as_str() {
+                "self" => "Self::CLASS.to_owned()".to_owned(),
+                "static" => "ctx.static_class.to_string()".to_owned(),
+                _ => format!("{:?}.to_owned()", resolve_class(scope, file.text(*class))),
+            },
+            _ => format!("{}.to_php_string()", expr(scope, *class)),
+        };
+        return format!("php_rt::reflection::instantiate_named(&{class_name}, {named}).await?");
+    }
     match class.kind() {
         "name" | "qualified_name" => {
             let text = file.text(*class);
