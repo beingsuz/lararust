@@ -59,6 +59,7 @@ class TranslatorGaps
             $this->testThisOffsetSet(),
             [@file_get_contents('/nonexistent/lararust'), @file('/nonexistent/lararust')],
             $this->testRefBuiltins(),
+            $this->variadicInfo(1, 'two', 3),
         ];
     }
 
@@ -184,5 +185,10 @@ class TranslatorGaps
         $name = 'files';
         usort($$name, fn ($x, $y) => $y <=> $x);
         return [$middlewares, $files];
+    }
+
+    public function variadicInfo()
+    {
+        return [func_num_args(), func_get_arg(1), func_get_args()];
     }
 }

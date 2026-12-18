@@ -895,6 +895,10 @@ fn function_call(scope: &Scope, node: Node) -> String {
         }
         "empty" => return format!("php_rt::Value::Bool(!{}.truthy())", values.first().cloned().unwrap_or_else(|| NULL.into())),
         "func_get_args" => return "php_rt::Value::from(args.clone())".into(),
+        "func_num_args" => return "php_rt::Value::Int(args.len() as i64)".into(),
+        "func_get_arg" if values.len() == 1 => {
+            return format!("args.get({}.to_int() as usize).cloned().unwrap_or_default()", values[0]);
+        }
         "extract" if scope.dynamic => {
             let flags = values.get(1).cloned().unwrap_or_else(|| "php_rt::Value::Int(0)".into());
             return format!(
