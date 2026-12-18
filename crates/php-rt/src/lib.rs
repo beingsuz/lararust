@@ -7,6 +7,7 @@ mod builtin_classes;
 pub mod clock;
 pub mod datetime;
 pub mod dom;
+pub mod intl;
 pub mod class;
 pub mod fs;
 pub mod net;
