@@ -407,8 +407,8 @@ pub fn debug_backtrace(_: &[Value]) -> Result<Value> {
     Ok(Value::from(Vec::<Value>::new()))
 }
 
-pub fn spl_autoload_unregister(_: &[Value]) -> Result<Value> {
-    Ok(Value::Bool(true))
+pub fn spl_autoload_unregister(args: &[Value]) -> Result<Value> {
+    super::runtime::spl_autoload_unregister(args)
 }
 
 pub fn curl_version(args: &[Value]) -> Result<Value> {

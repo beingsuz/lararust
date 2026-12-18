@@ -226,9 +226,13 @@ pub fn registered_classes() -> Vec<&'static ClassDef> {
     seen
 }
 
-pub fn class(name: &str) -> Option<&'static ClassDef> {
+pub fn lookup(name: &str) -> Option<&'static ClassDef> {
     crate::builtin_classes::ensure();
     CLASSES.read().expect("classes").as_ref().and_then(|m| m.get(&key(name)).copied())
+}
+
+pub fn class(name: &str) -> Option<&'static ClassDef> {
+    lookup(name).or_else(|| if crate::builtins::runtime::autoload(name) { lookup(name) } else { None })
 }
 
 pub fn ancestry(name: &str) -> Vec<&'static ClassDef> {

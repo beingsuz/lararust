@@ -167,8 +167,8 @@ pub fn error_clear_last(_: &[Value]) -> Result<Value> {
     Ok(Value::Null)
 }
 
-pub fn spl_autoload_functions(_: &[Value]) -> Result<Value> {
-    Ok(Value::from(Vec::<Value>::new()))
+pub fn spl_autoload_functions(args: &[Value]) -> Result<Value> {
+    super::runtime::spl_autoload_functions(args)
 }
 
 pub fn get_included_files(_: &[Value]) -> Result<Value> {

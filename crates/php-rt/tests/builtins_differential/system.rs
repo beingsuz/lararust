@@ -427,7 +427,7 @@ fn trigger_error_defers_to_handler_and_error_reporting() {
 fn debug_backtrace_and_misc_stubs_have_php_shapes() {
     assert_eq!(run("debug_backtrace", vec![]).unwrap().to_array().len(), 0);
     assert!(run("error_get_last", vec![]).unwrap().is_null());
-    assert!(run("spl_autoload_unregister", vec![s("x")]).unwrap().truthy());
+    assert!(!run("spl_autoload_unregister", vec![s("x")]).unwrap().truthy());
     let context = run("stream_context_create", vec![]).unwrap();
     assert!(run("stream_context_set_option", vec![context, s("http"), s("a"), Value::Int(1)]).unwrap().truthy());
     assert!(run("stream_context_set_option", vec![Value::Null, s("http"), s("a"), Value::Int(1)]).is_err());

@@ -173,6 +173,8 @@ pub fn reset() {
     HANDLERS.with(|h| h.borrow_mut().clear());
     CONSTANTS.with(|c| c.borrow_mut().clear());
     REPORTING.with(|r| *r.borrow_mut() = 32767);
+    AUTOLOADERS.with(|loaders| loaders.borrow_mut().clear());
+    AUTOLOAD_MISSES.with(|misses| misses.borrow_mut().clear());
     super::mt::reset();
     super::process::reset();
     super::request::cleanup_uploads();
@@ -229,8 +231,71 @@ pub fn function_exists(args: &[Value]) -> Result<Value> {
     Ok(Value::Bool(super::is_known_function(&name) || crate::callable::user_function_exists(&name)))
 }
 
-pub fn spl_autoload_register(_: &[Value]) -> Result<Value> {
+thread_local! {
+    static AUTOLOADERS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+    static AUTOLOAD_MISSES: RefCell<std::collections::HashSet<String>> = RefCell::new(std::collections::HashSet::new());
+    static AUTOLOADING: RefCell<std::collections::HashSet<String>> = RefCell::new(std::collections::HashSet::new());
+}
+
+pub fn spl_autoload_register(args: &[Value]) -> Result<Value> {
+    let callback = arg(args, 0);
+    if callback.is_null() {
+        return Ok(Value::Bool(true));
+    }
+    let prepend = args.get(2).is_some_and(Value::truthy);
+    AUTOLOADERS.with(|loaders| {
+        let mut loaders = loaders.borrow_mut();
+        if prepend {
+            loaders.insert(0, callback);
+        } else {
+            loaders.push(callback);
+        }
+    });
+    AUTOLOAD_MISSES.with(|misses| misses.borrow_mut().clear());
     Ok(Value::Bool(true))
+}
+
+pub fn spl_autoload_unregister(args: &[Value]) -> Result<Value> {
+    let callback = arg(args, 0);
+    let removed = AUTOLOADERS.with(|loaders| {
+        let mut loaders = loaders.borrow_mut();
+        let before = loaders.len();
+        loaders.retain(|existing| !existing.strict_eq(&callback));
+        loaders.len() != before
+    });
+    Ok(Value::Bool(removed))
+}
+
+pub fn spl_autoload_functions(_: &[Value]) -> Result<Value> {
+    Ok(Value::from(AUTOLOADERS.with(|loaders| loaders.borrow().clone())))
+}
+
+pub fn autoload(name: &str) -> bool {
+    let name = name.trim_start_matches('\\');
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'\\' || b >= 0x80) {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    let loaders = AUTOLOADERS.with(|loaders| loaders.borrow().clone());
+    if loaders.is_empty()
+        || AUTOLOAD_MISSES.with(|misses| misses.borrow().contains(&lower))
+        || !AUTOLOADING.with(|loading| loading.borrow_mut().insert(lower.clone()))
+    {
+        return false;
+    }
+    let mut found = false;
+    for loader in loaders {
+        let _ = crate::class::block_on(crate::invoke(&loader, vec![Value::from(name)]));
+        if crate::class::lookup(name).is_some() {
+            found = true;
+            break;
+        }
+    }
+    AUTOLOADING.with(|loading| loading.borrow_mut().remove(&lower));
+    if !found {
+        AUTOLOAD_MISSES.with(|misses| misses.borrow_mut().insert(lower));
+    }
+    found
 }
 
 pub fn memory_get_usage(_: &[Value]) -> Result<Value> {
