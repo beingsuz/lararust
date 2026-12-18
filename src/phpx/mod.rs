@@ -159,15 +159,35 @@ fn literal_prefix(file: &File, node: Node, out: &mut String) -> bool {
     }
 }
 
+fn leftmost_concat<'t>(file: &File, node: Node<'t>) -> Node<'t> {
+    let mut current = node;
+    loop {
+        let literal = |n: Node| {
+            let mut probe = String::new();
+            literal_prefix(file, n, &mut probe)
+        };
+        if literal(current) {
+            return current;
+        }
+        match current.child_by_field_name("left") {
+            Some(left) if current.kind() == "binary_expression" => current = left,
+            _ => return current,
+        }
+    }
+}
+
 fn collect_requires(file: &File, node: Node, out: &mut BTreeSet<String>) {
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        if matches!(child.kind(), "require_expression" | "require_once_expression" | "include_expression" | "include_once_expression")
-            && let Some(target) = child.named_child(0)
-        {
+        let target = match child.kind() {
+            "require_expression" | "require_once_expression" | "include_expression" | "include_once_expression" => child.named_child(0),
+            "binary_expression" => Some(child),
+            _ => None,
+        };
+        if let Some(target) = target {
             let mut prefix = String::new();
-            literal_prefix(file, target, &mut prefix);
-            if prefix.starts_with("__DIR__") {
+            literal_prefix(file, leftmost_concat(file, target), &mut prefix);
+            if prefix.starts_with("__DIR__") && prefix.len() > "__DIR__".len() {
                 out.insert(prefix);
             }
         }

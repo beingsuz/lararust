@@ -158,6 +158,9 @@ fn close_over_references(php_app: &Path, files: &mut BTreeSet<PathBuf>) -> Resul
         let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
         for prefix in phpx::required_prefixes(&source) {
             let relative = prefix.trim_start_matches("__DIR__").trim_start_matches('/');
+            if relative.split('/').any(|part| part == "..") || relative.is_empty() {
+                continue;
+            }
             let target = dir.join(relative);
             let candidates: Vec<PathBuf> = if relative.ends_with(".php") {
                 vec![target]
