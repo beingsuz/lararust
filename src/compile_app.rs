@@ -294,7 +294,7 @@ fn write_package(dir: &Path, name: &str, translated: &[(String, phpx::FileOut)],
         ),
     )?;
     let mut lib = String::from(
-        "#![allow(unused_mut, unused_variables, unused_assignments, unreachable_code, unused_braces, unused_parens, non_snake_case, non_camel_case_types, dead_code, unused_imports, clippy::all)]\nuse paymenter_ext::host as __host;\n\n",
+        "#![allow(unused_mut, unused_variables, unused_assignments, unreachable_code, unused_braces, unused_parens, non_snake_case, non_camel_case_types, non_upper_case_globals, unused_labels, dead_code, unused_imports, clippy::all)]\nuse paymenter_ext::host as __host;\n\n",
     );
     let mut register = String::from("pub fn register() {\n");
     for (relative, file) in translated {
