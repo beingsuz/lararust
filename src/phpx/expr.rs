@@ -775,7 +775,7 @@ fn static_target(scope: &Scope, node: Node) -> (String, String) {
         .map(|c| match c.kind() {
             _ if file.text(c).eq_ignore_ascii_case("static") => "&ctx.static_class.clone()".to_owned(),
             "name" | "qualified_name" | "relative_scope" => format!("{:?}", resolve_class(scope, file.text(c))),
-            _ => format!("&{}.to_php_string()", expr(scope, c)),
+            _ => format!("&php_rt::class::scope_name(&{})", expr(scope, c)),
         })
         .unwrap_or_else(|| format!("{:?}", scope.class));
     let name = node
@@ -1303,7 +1303,7 @@ fn scoped_call(scope: &Scope, node: Node) -> String {
             let class = if matches!(class.kind(), "name" | "qualified_name" | "relative_scope") {
                 format!("{:?}", resolve_class(scope, class_text))
             } else {
-                format!("&{}.to_php_string()", expr(scope, class))
+                format!("&php_rt::class::scope_name(&{})", expr(scope, class))
             };
             if host_signature(&resolve_class(scope, class_text), method).is_none()
                 && let Some(named) = named_arguments(scope, args_node)

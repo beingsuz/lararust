@@ -891,3 +891,10 @@ const NATIVE_STATE: &[&str] = &[
     "DateTimeInterface", "DateTimeZone", "DateInterval", "DatePeriod", "ArrayIterator", "ArrayObject", "SplFileInfo",
     "SplObjectStorage", "SplDoublyLinkedList", "SplHeap", "SplPriorityQueue", "SplFixedArray", "InternalIterator",
 ];
+
+pub fn scope_name(value: &Value) -> String {
+    match value {
+        Value::Object(object) => object.class().to_owned(),
+        other => other.to_php_string(),
+    }
+}
