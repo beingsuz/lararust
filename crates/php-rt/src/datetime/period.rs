@@ -1,4 +1,5 @@
 use super::classes::{date_arg, native};
+use super::serialize;
 use super::state::{self, load, load_interval};
 use super::time::{Rel, Time};
 use crate::class::{ClassDef, Ctx, MethodFn, MethodInfo, Visibility, insert_class, put};
@@ -158,9 +159,12 @@ fn period_methods(name: &str) -> Option<MethodInfo> {
         "getenddate" => native!(get_end_date),
         "getdateinterval" => native!(get_date_interval),
         "getrecurrences" => native!(get_recurrences),
+        "__serialize" => native!(serialize::period_serialize),
+        "__unserialize" => native!(serialize::period_unserialize),
+        "__set_state" => native!(serialize::period_set_state),
         _ => return None,
     };
-    Some(MethodInfo { func, is_static: false, visibility: Visibility::Public, class: "DatePeriod" })
+    Some(MethodInfo { func, is_static: name == "__set_state", visibility: Visibility::Public, class: "DatePeriod" })
 }
 
 static DATE_PERIOD: ClassDef = ClassDef {

@@ -1332,6 +1332,8 @@ pub fn strtotime(input: &str) -> (Time, Errors) {
         let _ = scanner.act(rule, &hay[pos..pos + len]);
         pos += len;
     }
+    scanner.tok = text.len() + 1;
+    scanner.tok_char = 0;
     if scanner.time.have_time != 0 && !valid_time(scanner.time.h, scanner.time.i, scanner.time.s) {
         scanner.warning("The parsed time was invalid");
     }

@@ -1,7 +1,7 @@
 use super::classes::{date_arg, native};
 use super::state::{self, ZoneSpec};
 use super::time::{ZONE_ABBR, ZONE_ID, ZONE_OFFSET};
-use super::{functions, scan, zone};
+use super::{functions, scan, serialize, zone};
 use crate::class::{ClassDef, Ctx, MethodFn, MethodInfo, Visibility, insert_class};
 use crate::object::BoxFuture;
 use crate::{Array, Error, Result, Value, arg};
@@ -96,9 +96,8 @@ const GROUPS: [(&str, i64); 10] = [
     ("Pacific/", 512),
 ];
 
-async fn list_identifiers(_: Ctx, args: Vec<Value>) -> Result<Value> {
-    let group = if args.is_empty() { 2047 } else { arg(&args, 0).to_int() };
-    let names: Vec<Value> = zone::identifiers()
+pub fn identifiers_in(group: i64) -> Vec<String> {
+    zone::identifiers()
         .into_iter()
         .filter(|name| {
             if name == "UTC" {
@@ -106,9 +105,12 @@ async fn list_identifiers(_: Ctx, args: Vec<Value>) -> Result<Value> {
             }
             GROUPS.iter().any(|(prefix, bit)| name.starts_with(prefix) && group & bit != 0)
         })
-        .map(Value::Str)
-        .collect();
-    Ok(Value::from(names))
+        .collect()
+}
+
+async fn list_identifiers(_: Ctx, args: Vec<Value>) -> Result<Value> {
+    let group = if args.is_empty() { 2047 } else { arg(&args, 0).to_int() };
+    Ok(Value::from(identifiers_in(group).into_iter().map(Value::Str).collect::<Vec<_>>()))
 }
 
 fn zone_constant(name: String) -> BoxFuture<'static, Result<Option<Value>>> {
@@ -142,6 +144,9 @@ fn zone_methods(name: &str) -> Option<MethodInfo> {
         "gettransitions" => (native!(get_transitions), false),
         "getlocation" => (native!(get_location), false),
         "listidentifiers" => (native!(list_identifiers), true),
+        "__serialize" => (native!(serialize::zone_serialize), false),
+        "__unserialize" => (native!(serialize::zone_unserialize), false),
+        "__set_state" => (native!(serialize::zone_set_state), true),
         _ => return None,
     };
     Some(MethodInfo { func, is_static, visibility: Visibility::Public, class: "DateTimeZone" })

@@ -2,7 +2,7 @@ use super::calendar::{UNSET, daynr_from_weeknr};
 use super::scan::Errors;
 use super::state::{self, ZoneSpec, load, store};
 use super::time::{Rel, Time, ZONE_ABBR, ZONE_ID, ZONE_OFFSET};
-use super::{default_tz, format, from_format, interval, last_errors, scan, set_last_errors};
+use super::{default_tz, format, from_format, interval, last_errors, scan, serialize, set_last_errors};
 use crate::class::{ClassDef, Ctx, MethodFn, MethodInfo, Visibility, insert_class};
 use crate::object::BoxFuture;
 use crate::{Array, Error, Result, Value, arg};
@@ -467,6 +467,10 @@ fn date_methods(name: &str, class: &'static str) -> Option<MethodInfo> {
         "createfrommutable" if !mutable => (native!(create_from_interface), true),
         "createfromtimestamp" => (native!(create_from_timestamp), true),
         "getlasterrors" => (native!(get_last_errors), true),
+        "__serialize" => (native!(serialize::date_serialize), false),
+        "__unserialize" => (native!(serialize::date_unserialize), false),
+        "__wakeup" => (native!(serialize::date_wakeup), false),
+        "__set_state" => (native!(serialize::date_set_state), true),
         _ => return None,
     };
     Some(MethodInfo { func, is_static, visibility: Visibility::Public, class })
@@ -549,6 +553,9 @@ fn interval_methods(name: &str) -> Option<MethodInfo> {
         "__construct" => (native!(interval_construct), false),
         "format" => (native!(interval_format), false),
         "createfromdatestring" => (native!(interval_from_string), true),
+        "__serialize" => (native!(serialize::interval_serialize), false),
+        "__unserialize" => (native!(serialize::interval_unserialize), false),
+        "__set_state" => (native!(serialize::interval_set_state), true),
         _ => return None,
     };
     Some(MethodInfo { func, is_static, visibility: Visibility::Public, class: "DateInterval" })

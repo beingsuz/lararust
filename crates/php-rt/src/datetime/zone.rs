@@ -4,7 +4,7 @@ use std::sync::{Arc, RwLock};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use super::abbr::ABBREVIATIONS;
+use super::abbr::{FALLBACK_MAP, TIMEZONE_MAP};
 
 #[derive(Clone, Debug)]
 pub struct Tz {
@@ -79,12 +79,35 @@ pub fn transitions(tz: &Tz, after: i64, before: i64) -> Vec<(i64, OffsetInfo)> {
     out
 }
 
-pub fn abbreviation(word: &str) -> Option<(i64, i64)> {
+fn abbr_search(word: &str, gmtoffset: i64, isdst: i64) -> Option<(&'static str, i64, i64, &'static str)> {
     let lower = word.to_ascii_lowercase();
     if lower == "utc" || lower == "gmt" {
-        return Some((0, 0));
+        return Some(("utc", 0, 0, "UTC"));
     }
-    ABBREVIATIONS.iter().find(|(name, _, _)| *name == lower).map(|(_, dst, offset)| (*dst, *offset))
+    let mut first = None;
+    for entry in TIMEZONE_MAP.iter().filter(|e| e.0 == lower) {
+        if first.is_none() {
+            first = Some(*entry);
+            if gmtoffset == -1 {
+                return first;
+            }
+        }
+        if entry.2 == gmtoffset {
+            return Some(*entry);
+        }
+    }
+    if first.is_some() {
+        return first;
+    }
+    FALLBACK_MAP.iter().find(|e| e.2 == gmtoffset && e.1 == isdst).copied()
+}
+
+pub fn abbreviation(word: &str) -> Option<(i64, i64)> {
+    abbr_search(word, -1, 0).map(|(_, dst, offset, _)| (dst, offset))
+}
+
+pub fn id_from_abbr(word: &str, gmtoffset: i64, isdst: i64) -> Option<&'static str> {
+    abbr_search(word, gmtoffset, isdst).map(|e| e.3).filter(|id| !id.is_empty())
 }
 
 pub fn identifiers() -> Vec<String> {

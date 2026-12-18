@@ -7,6 +7,7 @@ mod functions;
 mod interval;
 mod period;
 mod scan;
+mod serialize;
 mod state;
 mod time;
 mod timezone_class;
@@ -16,8 +17,8 @@ use std::cmp::Ordering;
 use std::sync::{Mutex, RwLock};
 
 pub use functions::{
-    checkdate, date, date_default_timezone_get, date_default_timezone_set, format_timestamp, gmdate, gmmktime, mktime,
-    strtotime, strtotime_at,
+    checkdate, date, date_default_timezone_get, date_default_timezone_set, date_parse, date_parse_from_format,
+    format_timestamp, gmdate, gmmktime, mktime, strtotime, strtotime_at, timezone_identifiers_list, timezone_name_from_abbr,
 };
 
 use crate::Value;
