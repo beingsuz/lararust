@@ -75,6 +75,11 @@ fn normalize(body: &str) -> String {
         (r#"Livewire\.find\('[^']*'\)"#, "Livewire.find('I')"),
         (r#"wire:key="lw-[^"]*""#, r#"wire:key="K""#),
         (r#""challenge":"[^"]*""#, r#""challenge":"C""#),
+        (r#"toggle-[A-Za-z0-9]{8}"#, "toggle-R"),
+        (r#"fi-sc-tab-[0-9a-f]{32}"#, "fi-sc-tab-H"),
+        (r#"checkbox\.[A-Za-z0-9]{16}"#, "checkbox.R"),
+        (r#"[A-Za-z0-9+/=]{200,}"#, "B64"),
+        (r#"\d+ (second|minute|hour|day)s? ago"#, "N ago"),
     ];
     rules.iter().fold(body, |text, (pattern, with)| {
         Regex::new(pattern).map(|re| re.replace_all(&text, *with).into_owned()).unwrap_or(text)

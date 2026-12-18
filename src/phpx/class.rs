@@ -739,7 +739,7 @@ pub fn prologue_with(
                 Some(spec)
                     if param.kind() != "variadic_parameter"
                         && param.child_by_field_name("reference_modifier").is_none()
-                        && spec.split('|').any(|part| matches!(part.trim_start_matches('?').to_ascii_lowercase().as_str(), "int" | "float" | "string" | "bool")) =>
+                        && spec.split('|').any(|part| matches!(part.trim().trim_start_matches('?').to_ascii_lowercase().as_str(), "int" | "float" | "string" | "bool")) =>
                 {
                     format!("php_rt::coerce::coerce_param({value}, {spec:?})")
                 }
