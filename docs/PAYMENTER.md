@@ -131,10 +131,10 @@ running in PHP while the recorder captures its real production calls.
 
 ## Whole-stack compilation (milestones)
 
-| Milestone | Output | Gate |
-|---|---|---|
-| W1 | Object model: class table with inheritance, interfaces, late static binding, magic methods (`__get`, `__set`, `__call`, `__callStatic`, `__toString`, `__invoke`, `__clone`), ArrayAccess/Countable/IteratorAggregate, closure binding | `phpx-diff` cases; all extension gates stay green |
-| W2 | Runtime classes and extensions Laravel boots on: Exception hierarchy, Closure, SPL, Reflection, DateTime, PDO over the app database, filesystem, sessions, `mbstring`/`ctype`/`iconv`/`openssl` subsets | per-extension differential tests against PHP |
-| W3 | Tree-shaken translation of app + vendor into per-package crates; Laravel boots and serves the recorded requests | `lararust gate` on the recordings, served by the translated app |
-| W4 | Livewire and Filament pages, Blade compiled to PHP then to Rust | browser flows recorded against PHP |
-| W5 | Queues, scheduler, mail, console commands | recorded job and command runs |
+| Milestone | Output | Gate | Status |
+|---|---|---|---|
+| W1 | Object model: class table with inheritance, interfaces, late static binding, magic methods (`__get`, `__set`, `__call`, `__callStatic`, `__toString`, `__invoke`, `__clone`), ArrayAccess/Countable/IteratorAggregate, closure binding | `phpx-diff` cases; all extension gates stay green | done |
+| W2 | Runtime classes and extensions Laravel boots on: Exception hierarchy, Closure, SPL, Reflection, DateTime, PDO over the app database, filesystem, sessions, `mbstring`/`ctype`/`iconv`/`openssl` subsets | per-extension differential tests against PHP | DateTime, PDO, filesystem/SPL done; serialize, string/math, openssl/runtime in progress |
+| W3 | Tree-shaken translation of app + vendor into per-package crates; Laravel boots and serves the recorded requests | `lararust gate` on the recordings, served by the translated app | all 2603 traced files translate with no gaps and the app links; booting |
+| W4 | Livewire and Filament pages, Blade compiled to PHP then to Rust | browser flows recorded against PHP | not started |
+| W5 | Queues, scheduler, mail, console commands | recorded job and command runs | not started |
