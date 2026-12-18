@@ -40,6 +40,7 @@ mod support;
 mod math2;
 
 pub use json::StdClass;
+pub use binary::{mb_check_encoding, mb_strlen, mb_substr, pack, unpack};
 pub use crate::datetime::{checkdate, date, date_default_timezone_get, date_default_timezone_set, date_parse, date_parse_from_format, gmdate, gmmktime, mktime, strtotime, timezone_identifiers_list, timezone_name_from_abbr};
 
 use crate::{BoxFuture, Error, Result, Value};
