@@ -433,7 +433,14 @@ async fn resolve_args(routine: &Routine, items: &Array) -> Result<Vec<Value>> {
 pub async fn order_named(class_name: &str, method: &str, args: Value) -> Result<Vec<Value>> {
     let Some(items) = args.as_array() else { return Ok(Vec::new()) };
     match crate::class::find_method_meta(class_name, method) {
-        Some((owner, meta)) => resolve_args(&Routine::method(owner, meta), items).await,
+        Some((owner, meta)) => {
+            if !meta.params.iter().any(|p| p.variadic)
+                && let Some(Key::Str(unknown)) = items.keys().find(|k| matches!(k, Key::Str(name) if !meta.params.iter().any(|p| p.name == name.as_str())))
+            {
+                return Err(crate::Error::of("Error", format!("Unknown named parameter ${unknown}")));
+            }
+            resolve_args(&Routine::method(owner, meta), items).await
+        }
         None => Ok(items.values().cloned().collect()),
     }
 }
