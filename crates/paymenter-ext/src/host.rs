@@ -5,23 +5,35 @@ use crate::{base, http, orm, runtime::runtime};
 pub use crate::classes::ClassEntry;
 pub use crate::statics::{prop as static_prop, prop_cell as static_prop_cell, set_prop as static_prop_set, var as static_var};
 
-static OUTPUT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+thread_local! {
+    static OUTPUT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 pub fn echo(text: &str) {
-    {
-        let mut buffers = OUTPUT.lock().expect("output");
-        if let Some(top) = buffers.last_mut() {
-            top.push_str(text);
-            return;
+    let buffered = OUTPUT.with(|buffers| {
+        let mut buffers = buffers.borrow_mut();
+        match buffers.last_mut() {
+            Some(top) => {
+                top.push_str(text);
+                true
+            }
+            None => false,
         }
+    });
+    if buffered {
+        return;
     }
+    php_rt::sapi::write(text);
     if let Ok(rt) = runtime() {
         rt.echo(text);
     }
 }
 
 fn output_buffering(name: &str) -> Option<Value> {
-    let mut buffers = OUTPUT.lock().expect("output");
+    OUTPUT.with(|buffers| output_buffering_in(&mut buffers.borrow_mut(), name))
+}
+
+fn output_buffering_in(buffers: &mut Vec<String>, name: &str) -> Option<Value> {
     Some(match name {
         "ob_start" => {
             buffers.push(String::new());
@@ -33,8 +45,10 @@ fn output_buffering(name: &str) -> Option<Value> {
         "ob_get_level" => Value::Int(buffers.len() as i64),
         "ob_end_flush" | "ob_get_flush" => {
             let Some(top) = buffers.pop() else { return Some(Value::Bool(false)) };
-            drop(buffers);
-            echo(&top);
+            match buffers.last_mut() {
+                Some(outer) => outer.push_str(&top),
+                None => php_rt::sapi::write(&top),
+            }
             if name == "ob_get_flush" { Value::Str(top) } else { Value::Bool(true) }
         }
         _ => return None,
