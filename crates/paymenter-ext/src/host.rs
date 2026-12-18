@@ -412,6 +412,21 @@ pub fn define_function(name: &str, function: crate::classes::Constructor) {
     crate::classes::register_function(name, function);
 }
 
+pub fn define_function_refs(name: &str, function: crate::classes::RefFunction, positions: &'static [usize]) {
+    crate::classes::register_function_refs(name, function, positions);
+}
+
+pub async fn function_refs(name: &str, args: Vec<Value>) -> Result<(Value, Vec<Value>, Vec<bool>)> {
+    if let Some((entry, positions)) = crate::classes::ref_function(name) {
+        let mask = (0..args.len()).map(|i| positions.contains(&i)).collect();
+        let (result, args) = entry(args).await?;
+        return Ok((result, args, mask));
+    }
+    let count = args.len();
+    let result = function(name, args.clone()).await?;
+    Ok((result, args, vec![false; count]))
+}
+
 pub async fn require_once(path: &str) -> Result<Value> {
     let key = php_rt::sapi::root();
     let relative = path.strip_prefix(&format!("{key}/")).unwrap_or(path).trim_start_matches('/').to_owned();

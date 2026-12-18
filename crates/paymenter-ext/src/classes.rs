@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::RwLock;
 
 use php_rt::{BoxFuture, Result, Value};
@@ -104,6 +104,25 @@ fn resolve_callable(name: String, args: Vec<Value>) -> BoxFuture<'static, Result
             None => crate::host::function(&name, args).await,
         }
     })
+}
+
+pub type RefFunction = fn(Vec<Value>) -> BoxFuture<'static, Result<(Value, Vec<Value>)>>;
+
+static REF_FUNCTIONS: std::sync::RwLock<Option<HashMap<String, (RefFunction, &'static [usize])>>> = std::sync::RwLock::new(None);
+
+pub fn register_function_refs(name: &str, function: RefFunction, positions: &'static [usize]) {
+    REF_FUNCTIONS
+        .write()
+        .expect("ref functions")
+        .get_or_insert_with(HashMap::new)
+        .insert(name.trim_start_matches('\\').to_ascii_lowercase(), (function, positions));
+}
+
+pub fn ref_function(name: &str) -> Option<(RefFunction, &'static [usize])> {
+    let functions = REF_FUNCTIONS.read().expect("ref functions");
+    let map = functions.as_ref()?;
+    let name = name.trim_start_matches('\\').to_ascii_lowercase();
+    map.get(&name).copied().or_else(|| map.get(name.rsplit('\\').next().unwrap_or(&name)).copied())
 }
 
 pub fn register_function(name: &str, function: Constructor) {
