@@ -281,6 +281,13 @@ impl Value {
         }
     }
 
+    pub fn unset_prop(&self, name: &str) -> Result<()> {
+        match self {
+            Value::Object(o) => o.0.unset(name),
+            _ => Ok(()),
+        }
+    }
+
     pub fn set_prop(&self, name: &str, value: impl Into<Value>) -> Result<()> {
         match self {
             Value::Object(o) => o.set(name, value.into()),

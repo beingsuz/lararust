@@ -49,6 +49,10 @@ pub trait Object: Send + Sync {
     fn clone_object(&self) -> Option<Value> {
         None
     }
+
+    fn unset(&self, name: &str) -> Result<()> {
+        self.set(name, Value::Null)
+    }
 }
 
 pub fn same_class(a: &str, b: &str) -> bool {
