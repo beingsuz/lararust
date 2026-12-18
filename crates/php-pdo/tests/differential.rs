@@ -124,7 +124,7 @@ fn dump(v: &Value) -> String {
         Value::Bool(b) => b.to_string(),
         Value::Int(i) => format!("int({i})"),
         Value::Float(f) => format!("float({}|{:016x})", v.to_php_string(), f.to_bits()),
-        Value::Str(s) => format!("string({})", json_str(s)),
+        Value::Str(s) => format!("string({})", json_str(&String::from_utf8_lossy(&php_rt::bytes::to_bytes(s)))),
         Value::Array(a) => {
             let items: Vec<String> = a
                 .iter()
