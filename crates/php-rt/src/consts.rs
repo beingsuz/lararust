@@ -63,7 +63,7 @@ pub fn constant(name: &str) -> Option<i64> {
         "MB_CASE_LOWER_SIMPLE" => 5,
         "MB_CASE_TITLE_SIMPLE" => 6,
         "MB_CASE_FOLD_SIMPLE" => 7,
-        "E_ALL" => 32767,
+        "E_ALL" => 30719,
         "E_ERROR" => 1,
         "E_WARNING" => 2,
         "E_NOTICE" => 8,
