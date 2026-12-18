@@ -127,22 +127,3 @@ pub fn array_splice(target: &mut Value, args: &[Value]) -> Result<Value> {
     *array = kept;
     Ok(array_value(removed))
 }
-
-pub fn end(target: &mut Value, _args: &[Value]) -> Result<Value> {
-    Ok(array_of("end", target)?.last().map_or(Value::Bool(false), |(_, v)| v.clone()))
-}
-
-pub fn reset(target: &mut Value, _args: &[Value]) -> Result<Value> {
-    Ok(array_of("reset", target)?.first().map_or(Value::Bool(false), |(_, v)| v.clone()))
-}
-
-
-pub fn key(args: &[Value]) -> Result<Value> {
-    let mut target = args.first().cloned().unwrap_or_default();
-    Ok(array_of("key", &mut target)?.first().map_or(Value::Null, |(k, _)| k.to_value()))
-}
-
-pub fn current(args: &[Value]) -> Result<Value> {
-    let mut target = args.first().cloned().unwrap_or_default();
-    Ok(array_of("current", &mut target)?.first().map_or(Value::Bool(false), |(_, v)| v.clone()))
-}

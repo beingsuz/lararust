@@ -52,6 +52,7 @@ impl std::fmt::Display for Key {
 pub struct Array {
     entries: IndexMap<Key, Value>,
     next: i64,
+    pos: usize,
 }
 
 impl Array {
@@ -111,7 +112,24 @@ impl Array {
     }
 
     pub fn remove(&mut self, key: &Value) -> Option<Value> {
-        self.entries.shift_remove(&Key::from_value(key))
+        let key = Key::from_value(key);
+        let index = self.entries.get_index_of(&key)?;
+        if index < self.pos {
+            self.pos -= 1;
+        }
+        self.entries.shift_remove(&key)
+    }
+
+    pub fn pointer(&self) -> usize {
+        self.pos
+    }
+
+    pub fn set_pointer(&mut self, pos: usize) {
+        self.pos = pos;
+    }
+
+    pub fn entry_at(&self, index: usize) -> Option<(&Key, &Value)> {
+        self.entries.get_index(index)
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&Key, &Value)> + ExactSizeIterator {
@@ -144,6 +162,7 @@ impl Array {
     pub fn pop(&mut self) -> Option<Value> {
         let value = self.entries.pop().map(|(_, v)| v);
         self.next = self.max_int_key().map_or(0, |m| m + 1);
+        self.pos = 0;
         value
     }
 
@@ -184,6 +203,7 @@ impl Array {
         let mut pairs: Vec<(Key, Value)> = self.entries.drain(..).collect();
         pairs.sort_by(|a, b| compare(a, b));
         self.entries = pairs.into_iter().collect();
+        self.pos = 0;
     }
 
     fn bump(&mut self, key: &Key) {

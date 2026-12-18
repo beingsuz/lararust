@@ -309,7 +309,7 @@ pub fn strcspn(args: &[Value]) -> Result<Value> {
     span("strcspn", args, false)
 }
 
-fn natural_cmp(a: &[u8], b: &[u8], fold: bool) -> i64 {
+pub(super) fn natural_cmp(a: &[u8], b: &[u8], fold: bool) -> i64 {
     if a.is_empty() || b.is_empty() {
         return match a.len().cmp(&b.len()) {
             std::cmp::Ordering::Equal => 0,

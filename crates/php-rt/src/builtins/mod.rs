@@ -44,6 +44,7 @@ mod support;
 mod math2;
 mod hashing;
 mod password;
+mod pointer;
 
 pub use json::StdClass;
 pub use binary::{pack, unpack};
@@ -374,7 +375,7 @@ builtins! {
         "array_key_exists" => array::array_key_exists,
         "key_exists" => array::key_exists,
         "array_key_first" => array::array_key_first,
-        "key" => array_ref::key,
+        "key" => pointer::key,
         "ini_get" => runtime::ini_get,
         "ini_set" => runtime::ini_set,
         "getenv" => runtime::getenv,
@@ -416,8 +417,8 @@ builtins! {
         "spl_object_id" => objects::spl_object_id,
         "spl_object_hash" => objects::spl_object_hash,
         "class_implements" => objects::class_implements,
-        "current" => array_ref::current,
-        "pos" => array_ref::current,
+        "current" => pointer::current,
+        "pos" => pointer::current,
         "array_key_last" => array::array_key_last,
         "in_array" => array::in_array,
         "array_search" => array::array_search,
@@ -634,8 +635,12 @@ builtins! {
         "array_shift" => array_ref::array_shift,
         "array_unshift" => array_ref::array_unshift,
         "array_splice" => array_ref::array_splice,
-        "end" => array_ref::end,
-        "reset" => array_ref::reset,
+        "end" => pointer::end,
+        "reset" => pointer::reset,
+        "next" => pointer::next,
+        "prev" => pointer::prev,
+        "natsort" => pointer::natsort,
+        "natcasesort" => pointer::natcasesort,
         "settype" => scan::settype,
     }
     async_ref_first {
@@ -681,7 +686,7 @@ pub use callback::{iterator_count, iterator_to_array};
 pub use serial::{serialize, unserialize};
 pub use runtime::{ini_get, ini_set, getenv, putenv, set_error_handler, set_exception_handler, restore_error_handler, restore_exception_handler, register_shutdown_function, error_reporting, define, defined, header, header_remove, headers_sent, headers_list, http_response_code, php_sapi_name, phpversion, extension_loaded, function_exists, spl_autoload_register, memory_get_usage, gc_collect_cycles, set_time_limit, version_compare, memory_get_usage as memory_get_peak_usage, constant_fn as constant};
 pub use objects::{get_class, get_parent_class, method_exists, property_exists, class_exists, interface_exists, enum_exists, is_a, is_subclass_of, get_object_vars, spl_object_id, spl_object_hash, class_implements};
-pub use array_ref::{current, current as pos, key};
+pub use pointer::{current, current as pos, key, next, prev, natsort, natcasesort};
 pub use array::array_key_last;
 pub use array::array_keys;
 pub use array::array_merge;
@@ -706,10 +711,10 @@ pub use array_ref::array_splice;
 pub use array_ref::array_unshift;
 pub use array_ref::arsort;
 pub use array_ref::asort;
-pub use array_ref::end;
+pub use pointer::end;
 pub use array_ref::krsort;
 pub use array_ref::ksort;
-pub use array_ref::reset;
+pub use pointer::reset;
 pub use array_ref::rsort;
 pub use array_ref::sort;
 pub use callback::array_filter;

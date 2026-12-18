@@ -34,6 +34,8 @@ mod iconv;
 mod hashing;
 #[path = "builtins_differential/password.rs"]
 mod password;
+#[path = "builtins_differential/pointer.rs"]
+mod pointer;
 
 #[test]
 fn extra_functions_are_registered_and_exported() {
@@ -97,6 +99,11 @@ fn hashing_builtins_match_php() {
 #[test]
 fn password_builtins_match_php() {
     harness::compare("password", password::cases());
+}
+
+#[test]
+fn pointer_builtins_match_php() {
+    harness::compare("pointer", pointer::cases());
 }
 
 #[test]
