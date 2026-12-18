@@ -1458,9 +1458,27 @@ fn closure(scope: &Scope, node: Node) -> String {
         scope.arc()
     };
     let vars = if inner_scope.dynamic { "let __vars = php_rt::VarTable::new();\n" } else { "" };
+    let signature = closure_signature(&inner_scope, node);
     format!(
-        "{{ {outer_captures}php_rt::Value::{constructor}({bound}, {is_static}, move |ctx: php_rt::Ctx, args: Vec<php_rt::Value>| {{ {inner_captures}async move {{\nlet _ = &ctx;\n{vars}{rebind}{prologue}{body_code}}} }}) }}"
+        "{{ {outer_captures}php_rt::Value::{constructor}({bound}, {is_static}, move |ctx: php_rt::Ctx, args: Vec<php_rt::Value>| {{ {inner_captures}async move {{\nlet _ = &ctx;\n{vars}{rebind}{prologue}{body_code}}} }}){signature} }}"
     )
+}
+
+fn closure_signature(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let (params, default_arms) = super::class::param_meta(scope, node.child_by_field_name("parameters"));
+    let return_type = node.child_by_field_name("return_type").map(|t| super::class::resolve_type(scope, file.text(t)));
+    if params.is_empty() && return_type.is_none() {
+        return String::new();
+    }
+    let mut out = format!(".with_signature(&[{}], {return_type:?})", params.join(", "));
+    if !default_arms.lines().all(|arm| arm.trim_end().ends_with("=> php_rt::Value::Null,")) {
+        let _ = write!(
+            out,
+            ".with_defaults(move |ctx: php_rt::Ctx, __index: usize| async move {{ let _ = &ctx; let __default: php_rt::Result<php_rt::Value> = Ok(match __index {{\n{default_arms}_ => php_rt::Value::Null }}); __default }})"
+        );
+    }
+    out
 }
 
 fn match_expression(scope: &Scope, node: Node) -> String {
@@ -1659,6 +1677,7 @@ fn first_class(scope: &Scope, node: Node) -> String {
     let file = scope.file;
     let host = &file.host;
     let target = scope.tmp("target");
+    let origin;
     let (setup, call) = match node.kind() {
         "function_call_expression" => {
             let Some(function) = node.child_by_field_name("function") else {
@@ -1666,8 +1685,10 @@ fn first_class(scope: &Scope, node: Node) -> String {
             };
             if matches!(function.kind(), "name" | "qualified_name") {
                 let raw = file.text(function).trim_start_matches('\\').to_owned();
+                origin = format!("php_rt::Value::from({raw:?})");
                 (String::new(), format!("{host}::function({raw:?}, args).await"))
             } else {
+                origin = target.clone();
                 (format!("let {target} = {};", expr(scope, function)), format!("php_rt::invoke(&{target}, args).await"))
             }
         }
@@ -1679,6 +1700,7 @@ fn first_class(scope: &Scope, node: Node) -> String {
                 "static" => "ctx.static_class.to_string()".to_owned(),
                 _ => format!("{:?}.to_owned()", resolve_class(scope, file.text(class))),
             };
+            origin = format!("php_rt::Value::from(format!(\"{{}}::{}\", {target}))", file.text(name));
             (
                 format!("let {target} = {class_expr};"),
                 format!("{host}::scoped_call(&ctx, &{target}, {:?}, args).await", file.text(name)),
@@ -1688,6 +1710,7 @@ fn first_class(scope: &Scope, node: Node) -> String {
             let (Some(object), Some(name)) = (node.child_by_field_name("object"), node.child_by_field_name("name")) else {
                 return file.unsupported(node, "first-class callable");
             };
+            origin = format!("php_rt::Value::from(vec![{target}.clone(), php_rt::Value::from({:?})])", file.text(name));
             (
                 format!("let {target} = {};", expr(scope, object)),
                 format!("{target}.call({:?}, args).await", file.text(name)),
@@ -1695,8 +1718,9 @@ fn first_class(scope: &Scope, node: Node) -> String {
         }
     };
     let rebind = if setup.is_empty() { String::new() } else { format!("let {target} = {target}.clone(); ") };
+    let origin = if origin == target { format!("{target}.clone()") } else { origin };
     format!(
-        "{{ {setup} php_rt::Value::closure_ctx(ctx.clone(), false, move |ctx: php_rt::Ctx, args: Vec<php_rt::Value>| {{ let _ = &ctx; {rebind}async move {{ {call} }} }}) }}"
+        "{{ {setup} let __origin = {origin}; php_rt::Value::closure_ctx(ctx.clone(), false, move |ctx: php_rt::Ctx, args: Vec<php_rt::Value>| {{ let _ = &ctx; {rebind}async move {{ {call} }} }}).with_origin(__origin) }}"
     )
 }
 
