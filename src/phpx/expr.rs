@@ -1730,6 +1730,11 @@ fn closure(scope: &Scope, node: Node) -> String {
                 expr(&generator_scope, b)
             )
         }
+        Some(b) if node.kind() == "arrow_function" && has_ref_params => {
+            let value = expr(&inner_scope, b);
+            let returned: Vec<String> = ordered_params.iter().map(|(n, _)| inner_scope.read(n)).collect();
+            format!("let __arrow = {value};\nOk((__arrow, vec![{}]))\n", returned.join(", "))
+        }
         Some(b) if node.kind() == "arrow_function" => format!("Ok({})\n", expr(&inner_scope, b)),
         Some(b) if has_ref_params => {
             let returned: Vec<String> = ordered_params.iter().map(|(n, _)| inner_scope.read(n)).collect();
@@ -1755,7 +1760,7 @@ fn closure(scope: &Scope, node: Node) -> String {
         ),
         None => "Ok(php_rt::Value::Null)\n".into(),
     };
-    let constructor = if has_ref_params && node.kind() != "arrow_function" { "closure_ref_ctx" } else { "closure_ctx" };
+    let constructor = if has_ref_params { "closure_ref_ctx" } else { "closure_ctx" };
     let is_static = node.child_by_field_name("static_modifier").is_some()
         || node.named_children(&mut node.walk()).any(|c| c.kind() == "static_modifier");
     let bound = if is_static {
