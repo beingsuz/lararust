@@ -44,7 +44,7 @@ pub fn stable_sort<T: Clone>(
 
 pub async fn stable_sort_async<T: Clone, F>(mut items: Vec<T>, compare: F) -> Result<Vec<T>>
 where
-    F: AsyncFn(&T, &T) -> Result<Ordering>,
+    F: Fn(T, T) -> crate::BoxFuture<'static, Result<Ordering>>,
 {
     let mut width = 1;
     while width < items.len() {
@@ -53,7 +53,7 @@ where
             let (left, right) = chunk.split_at(width.min(chunk.len()));
             let (mut i, mut j) = (0, 0);
             while i < left.len() && j < right.len() {
-                if compare(&right[j], &left[i]).await? == Ordering::Less {
+                if compare(right[j].clone(), left[i].clone()).await? == Ordering::Less {
                     merged.push(right[j].clone());
                     j += 1;
                 } else {

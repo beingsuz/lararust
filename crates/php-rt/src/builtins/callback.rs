@@ -23,12 +23,15 @@ async fn user_sort(func: &'static str, target: &mut Value, args: &[Value], by_ke
     let callable = Args::new(func, args).value(0);
     validate_callback(func, 2, false, &callable)?;
     let array = array_of(func, target)?;
-    let compare = async |a: &Entry, b: &Entry| {
-        if by_key {
-            user_compare(&callable, &a.0.to_value(), &b.0.to_value()).await
-        } else {
-            user_compare(&callable, &a.1, &b.1).await
-        }
+    let compare = |a: Entry, b: Entry| -> crate::BoxFuture<'static, Result<Ordering>> {
+        let callable = callable.clone();
+        Box::pin(async move {
+            if by_key {
+                user_compare(&callable, &a.0.to_value(), &b.0.to_value()).await
+            } else {
+                user_compare(&callable, &a.1, &b.1).await
+            }
+        })
     };
     let sorted = stable_sort_async(entries_of(array), compare).await?;
     *array = rebuilt(sorted, keep_keys);
