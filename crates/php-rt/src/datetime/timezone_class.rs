@@ -99,6 +99,7 @@ const GROUPS: [(&str, i64); 10] = [
 pub fn identifiers_in(group: i64) -> Vec<String> {
     zone::identifiers()
         .into_iter()
+        .filter(|name| super::canonical_zones::CANONICAL.binary_search(&name.as_str()).is_ok())
         .filter(|name| {
             if name == "UTC" {
                 return group & 1024 != 0;

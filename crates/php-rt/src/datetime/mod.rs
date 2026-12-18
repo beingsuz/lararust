@@ -1,3 +1,4 @@
+mod canonical_zones;
 mod abbr;
 pub mod calendar;
 mod classes;
