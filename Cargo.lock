@@ -1313,6 +1313,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "php-interp"
+version = "0.1.0"
+dependencies = [
+ "php-rt",
+ "tree-sitter",
+ "tree-sitter-php",
+]
+
+[[package]]
 name = "php-pdo"
 version = "0.1.0"
 dependencies = [
