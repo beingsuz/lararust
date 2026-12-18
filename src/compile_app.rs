@@ -171,6 +171,15 @@ fn close_over_references(php_app: &Path, files: &mut BTreeSet<PathBuf>) -> Resul
     Ok(())
 }
 
+fn write_if_changed(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {
+    let content = content.as_ref();
+    if std::fs::read(path).is_ok_and(|existing| existing == content) {
+        return Ok(());
+    }
+    std::fs::write(path, content)?;
+    Ok(())
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     walkdir::WalkDir::new(dir)
         .into_iter()
@@ -251,7 +260,7 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
         let _ = writeln!(registrations, "    {}::register();", name.replace('-', "_"));
     }
     std::fs::create_dir_all(out.join("src"))?;
-    std::fs::write(
+    write_if_changed(
         out.join("Cargo.toml"),
         format!(
             "[package]\nname = \"php-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\nmembers = [\".\", {}]\n\n[dependencies]\nphp-rt = {{ path = {:?} }}\npaymenter-ext = {{ path = {:?} }}\nphp-pdo = {{ path = {:?} }}\ntiny_http = \"0.12\"\ntokio = {{ version = \"1\", features = [\"rt\"] }}\n{dependencies}\n[profile.dev]\ndebug = 0\n",
@@ -261,7 +270,7 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
             crates.join("php-pdo").display().to_string()
         ),
     )?;
-    std::fs::write(
+    write_if_changed(
         out.join("src/main.rs"),
         MAIN_RS.replace("__REGISTER__", &registrations).replace("__ROOT__", &php_app.display().to_string()),
     )?;
@@ -270,7 +279,7 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
 
 fn write_package(dir: &Path, name: &str, translated: &[(String, phpx::FileOut)], crates: &Path) -> Result<()> {
     std::fs::create_dir_all(dir.join("src"))?;
-    std::fs::write(
+    write_if_changed(
         dir.join("Cargo.toml"),
         format!(
             "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\nphp-rt = {{ path = {:?} }}\npaymenter-ext = {{ path = {:?} }}\n",
@@ -306,7 +315,7 @@ fn write_package(dir: &Path, name: &str, translated: &[(String, phpx::FileOut)],
     }
     register.push_str("}\n");
     lib.push_str(&register);
-    std::fs::write(dir.join("src/lib.rs"), lib)?;
+    write_if_changed(dir.join("src/lib.rs"), lib)?;
     Ok(())
 }
 
