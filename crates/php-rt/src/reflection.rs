@@ -430,6 +430,19 @@ async fn resolve_args(routine: &Routine, items: &Array) -> Result<Vec<Value>> {
     Ok(values)
 }
 
+pub async fn order_named(class_name: &str, method: &str, args: Value) -> Result<Vec<Value>> {
+    let Some(items) = args.as_array() else { return Ok(Vec::new()) };
+    match crate::class::find_method_meta(class_name, method) {
+        Some((owner, meta)) => resolve_args(&Routine::method(owner, meta), items).await,
+        None => Ok(items.values().cloned().collect()),
+    }
+}
+
+pub async fn instantiate_named(class_name: &str, args: Value) -> Result<Value> {
+    let def = crate::class::class(class_name).ok_or_else(|| crate::Error::of("Error", format!("Class \"{class_name}\" not found")))?;
+    new_with_named(def, args).await
+}
+
 async fn new_with_named(def: &'static ClassDef, args: Value) -> Result<Value> {
     let Some(items) = args.as_array() else { return instantiate(def.name, vec![]).await };
     let values = match lookup_method(def, "__construct") {
