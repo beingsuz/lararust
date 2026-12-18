@@ -85,16 +85,15 @@ fn excerpt(text: &str, at: usize) -> String {
 }
 
 pub fn run(php_app: &Path, base: &str, uris: &[String]) -> Result<Outcome> {
-    let recorded = php_responses(php_app, uris)?;
-    let expected = &recorded["responses"];
-    let session = &recorded["session"];
-    let cookie = session["cookie"].as_str();
     let mut matched = 0;
     for uri in uris {
+        let recorded = php_responses(php_app, std::slice::from_ref(uri))?;
+        let session = &recorded["session"];
+        let cookie = session["cookie"].as_str();
         if let (Some(path), Some(payload)) = (session["path"].as_str(), session["payload"].as_str()) {
             std::fs::write(path, payload)?;
         }
-        let want = &expected[uri];
+        let want = &recorded["responses"][uri];
         let want_body = normalize(want["body"].as_str().unwrap_or_default());
         let (status, body) = rust_response(base, uri, cookie);
         let body = normalize(&body);
