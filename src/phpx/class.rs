@@ -606,6 +606,12 @@ fn method_code(scope: &Scope, method: Node) -> (String, String) {
         );
     }
     let coerced = method.child_by_field_name("return_type").and_then(|t| coercible_return_type(file.text(t)));
+    let _ = writeln!(
+        out,
+        "            let __frame = php_rt::frames::enter(ctx.class, {name:?}, {:?}, {}, &ctx.this);",
+        file.file_id,
+        method.start_position().row + 1
+    );
     out.push_str(&prologue_with(&method_scope, params, body, "            ", &BTreeSet::new()));
     let ref_param_names: Vec<String> = params
         .map(|p| p.named_children(&mut p.walk()).filter_map(|c| c.child_by_field_name("name")).map(|n| file.text(n).trim_start_matches('$').to_owned()).collect())

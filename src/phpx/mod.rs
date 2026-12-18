@@ -538,6 +538,11 @@ impl<'s> File<'s> {
         if scope.dynamic {
             code.push_str("        let __vars = php_rt::VarTable::new();\n");
         }
+        code.push_str(&format!(
+            "        let __frame = php_rt::frames::enter(\"\", {qualified:?}, {:?}, {}, &php_rt::Value::Null);\n",
+            self.file_id,
+            node.start_position().row + 1
+        ));
         code.push_str(&class::prologue_with(&scope, params, body, "        ", &Default::default()));
         if by_ref.is_empty() {
             if let Some(body) = body {

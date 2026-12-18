@@ -1697,7 +1697,18 @@ fn closure(scope: &Scope, node: Node) -> String {
         .collect();
     let mut declared = param_names.clone();
     declared.extend(captures.iter().cloned());
-    let prologue = super::class::prologue_with(&inner_scope, params, body, "", &declared);
+    let enclosing = function_name(scope, node, true);
+    let closure_name = if enclosing.is_empty() || enclosing == "{closure}" {
+        "{closure}".to_owned()
+    } else {
+        format!("{{closure:{enclosing}():{}}}", node.start_position().row + 1)
+    };
+    let prologue = format!(
+        "let __frame = php_rt::frames::enter(ctx.class, {closure_name:?}, {:?}, {}, &ctx.this); {}",
+        scope.file.file_id,
+        node.start_position().row + 1,
+        super::class::prologue_with(&inner_scope, params, body, "", &declared)
+    );
     let ordered_params: Vec<(String, bool)> = params
         .map(|p| {
             p.named_children(&mut p.walk())
