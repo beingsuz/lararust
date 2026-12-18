@@ -38,8 +38,16 @@ pub fn method_exists(args: &[Value]) -> Result<Value> {
 
 pub fn property_exists(args: &[Value]) -> Result<Value> {
     let name = arg(args, 1).to_php_string();
-    Ok(Value::Bool(match arg(args, 0) {
-        Value::Object(o) => o.to_array().is_some_and(|props| props.as_array().is_some_and(|a| a.contains_key(&Value::from(name.as_str())))),
+    let subject = arg(args, 0);
+    let declared = |class_name: &str| crate::class::ancestry(class_name).iter().any(|def| def.property_names.contains(&name.as_str()));
+    Ok(Value::Bool(match &subject {
+        Value::Object(o) => {
+            declared(o.class())
+                || crate::class::raw_props(&subject)
+                    .or_else(|| o.to_array())
+                    .is_some_and(|props| props.as_array().is_some_and(|a| a.contains_key(&Value::from(name.as_str()))))
+        }
+        Value::Str(class_name) => declared(class_name),
         _ => false,
     }))
 }

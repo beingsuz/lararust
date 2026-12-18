@@ -58,6 +58,7 @@ class PropertyAccess
         } catch (\Error $e) {
             $out[] = $e->getMessage();
         }
+        $out[] = [property_exists($box, 'table'), property_exists(MagicBox::class, 'hidden'), property_exists($box, 'nope'), property_exists('Cases\\PlainBox', 'secret')];
         return $out;
     }
 }
