@@ -234,7 +234,70 @@ pub async fn new_object(class: &str, args: Vec<Value>) -> Result<Value> {
 }
 
 pub fn constant(name: &str) -> Value {
-    runtime().ok().and_then(|rt| rt.constant(name)).unwrap_or_else(|| Value::Str(name.to_owned()))
+    let bare = name.rsplit('\\').next().unwrap_or(name);
+    if let Some(value) = php_rt::builtins::runtime::user_constant(name).or_else(|| php_rt::builtins::runtime::user_constant(bare)) {
+        return value;
+    }
+    let builtin = match bare {
+        "PHP_VERSION" => Some(Value::from("8.4.28")),
+        "PHP_MAJOR_VERSION" => Some(Value::Int(8)),
+        "PHP_MINOR_VERSION" => Some(Value::Int(4)),
+        "PHP_RELEASE_VERSION" => Some(Value::Int(28)),
+        "PHP_VERSION_ID" => Some(Value::Int(80428)),
+        "PHP_OS" => Some(Value::from("Linux")),
+        "PHP_OS_FAMILY" => Some(Value::from("Linux")),
+        "DIRECTORY_SEPARATOR" => Some(Value::from("/")),
+        "PATH_SEPARATOR" => Some(Value::from(":")),
+        "PHP_SAPI" => Some(Value::from("fpm-fcgi")),
+        "PHP_BINARY" => Some(Value::from("/usr/local/bin/php")),
+        "PHP_FLOAT_MAX" => Some(Value::Float(f64::MAX)),
+        "PHP_FLOAT_MIN" => Some(Value::Float(f64::MIN_POSITIVE)),
+        "PHP_FLOAT_DIG" => Some(Value::Int(15)),
+        "PHP_MAXPATHLEN" => Some(Value::Int(4096)),
+        "LC_ALL" => Some(Value::Int(6)),
+        "LC_NUMERIC" => Some(Value::Int(4)),
+        "LC_CTYPE" => Some(Value::Int(0)),
+        "E_DEPRECATED" => Some(Value::Int(8192)),
+        "E_USER_DEPRECATED" => Some(Value::Int(16384)),
+        "E_USER_ERROR" => Some(Value::Int(256)),
+        "E_USER_WARNING" => Some(Value::Int(512)),
+        "E_USER_NOTICE" => Some(Value::Int(1024)),
+        "E_STRICT" => Some(Value::Int(2048)),
+        "E_PARSE" => Some(Value::Int(4)),
+        "E_CORE_ERROR" => Some(Value::Int(16)),
+        "E_COMPILE_ERROR" => Some(Value::Int(64)),
+        "E_RECOVERABLE_ERROR" => Some(Value::Int(4096)),
+        "EXTR_OVERWRITE" => Some(Value::Int(0)),
+        "EXTR_SKIP" => Some(Value::Int(1)),
+        "SEEK_SET" => Some(Value::Int(0)),
+        "SEEK_CUR" => Some(Value::Int(1)),
+        "SEEK_END" => Some(Value::Int(2)),
+        "LOCK_SH" => Some(Value::Int(1)),
+        "LOCK_EX" => Some(Value::Int(2)),
+        "LOCK_UN" => Some(Value::Int(3)),
+        "FILE_APPEND" => Some(Value::Int(8)),
+        "FILE_IGNORE_NEW_LINES" => Some(Value::Int(2)),
+        "FILE_SKIP_EMPTY_LINES" => Some(Value::Int(4)),
+        "FILE_USE_INCLUDE_PATH" => Some(Value::Int(1)),
+        "GLOB_BRACE" => Some(Value::Int(1024)),
+        "GLOB_ONLYDIR" => Some(Value::Int(8192)),
+        "GLOB_MARK" => Some(Value::Int(2)),
+        "GLOB_NOSORT" => Some(Value::Int(4)),
+        "PATHINFO_DIRNAME" => Some(Value::Int(1)),
+        "PATHINFO_BASENAME" => Some(Value::Int(2)),
+        "PATHINFO_EXTENSION" => Some(Value::Int(4)),
+        "PATHINFO_FILENAME" => Some(Value::Int(8)),
+        "MB_CASE_UPPER" => Some(Value::Int(0)),
+        "MB_CASE_LOWER" => Some(Value::Int(1)),
+        "MB_CASE_TITLE" => Some(Value::Int(2)),
+        "LIBXML_NOERROR" => Some(Value::Int(32)),
+        "STDIN" | "STDOUT" | "STDERR" => Some(Value::from(bare.to_ascii_lowercase())),
+        _ => None,
+    };
+    if let Some(value) = builtin {
+        return value;
+    }
+    runtime().ok().and_then(|rt| rt.constant(name)).unwrap_or_else(|| Value::Str(bare.to_owned()))
 }
 
 type OnceEntry = (std::sync::Weak<dyn php_rt::Object>, usize, String, Value);
