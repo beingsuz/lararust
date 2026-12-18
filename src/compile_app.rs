@@ -24,7 +24,28 @@ foreach (json_decode($uris, true) as $uri) {
 echo "\n__LARARUST__" . json_encode(get_included_files());
 "#;
 
-const CHUNK_FILES: usize = 250;
+const CHUNK_BYTES: usize = 2_000_000;
+
+fn generated_size(file: &phpx::FileOut) -> usize {
+    file.classes.iter().map(|c| c.rust.len()).sum::<usize>() + file.main.as_ref().map_or(0, String::len)
+}
+
+fn chunk_by_size(translated: &[(String, phpx::FileOut)]) -> Vec<&[(String, phpx::FileOut)]> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    let mut size = 0;
+    for (index, (_, file)) in translated.iter().enumerate() {
+        let next = generated_size(file);
+        if index > start && size + next > CHUNK_BYTES {
+            chunks.push(&translated[start..index]);
+            start = index;
+            size = 0;
+        }
+        size += next;
+    }
+    chunks.push(&translated[start..]);
+    chunks
+}
 
 const MAIN_RS: &str = include_str!("../assets/app_main.rs");
 
@@ -293,7 +314,7 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     let mut dependencies = String::new();
     let mut registrations = String::new();
     for (package, translated) in &packages {
-        let chunks: Vec<&[(String, phpx::FileOut)]> = translated.chunks(CHUNK_FILES).collect();
+        let chunks = chunk_by_size(translated);
         for (index, chunk) in chunks.iter().enumerate() {
             let base = crate_name(package);
             let name = if chunks.len() == 1 { base } else { format!("{base}-part{index}") };
