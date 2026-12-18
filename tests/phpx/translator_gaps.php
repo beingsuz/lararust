@@ -65,6 +65,7 @@ class TranslatorGaps
             $this->gotoIntoEarlierBranch(['https' => true]),
             $this->gotoIntoEarlierBranch([]),
             $this->staticReferences(),
+            iterator_to_array((static fn () => yield from ['a' => 1, 'b' => 2])()),
         ];
     }
 

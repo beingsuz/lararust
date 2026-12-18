@@ -1336,6 +1336,15 @@ fn closure(scope: &Scope, node: Node) -> String {
         .unwrap_or_default();
     let has_ref_params = ordered_params.iter().any(|(_, r)| *r);
     let body_code = match body {
+        Some(b) if node.kind() == "arrow_function" && (b.kind() == "yield_expression" || super::scope::contains_yield(b)) => {
+            let mut generator_scope = inner_scope.nested_closure();
+            generator_scope.locals = inner_scope.locals.clone();
+            generator_scope.refs = inner_scope.refs.clone();
+            format!(
+                "Ok(php_rt::Generator::create(move |__gen| async move {{\nlet _ = &ctx;\nlet _ = {};\n#[allow(unreachable_code)]\nOk(php_rt::Value::Null)\n}}))\n",
+                expr(&generator_scope, b)
+            )
+        }
         Some(b) if node.kind() == "arrow_function" => format!("Ok({})\n", expr(&inner_scope, b)),
         Some(b) if has_ref_params => {
             let returned: Vec<String> = ordered_params.iter().map(|(n, _)| inner_scope.read(n)).collect();
