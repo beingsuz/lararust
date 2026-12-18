@@ -313,6 +313,15 @@ fn method_code(scope: &Scope, method: Node) -> (String, String) {
     if let Some(body) = body {
         locals(file, body, &mut method_scope.locals);
         super::scope::by_ref_captures(file, body, &mut method_scope.refs);
+        method_scope.dynamic = super::scope::needs_dynamic(file, body);
+    }
+    if method_scope.dynamic {
+        let names = super::scope::ordered_locals(file, params, body);
+        let _ = writeln!(
+            out,
+            "            let __vars = php_rt::VarTable::new();\n            __vars.reserve(&[{}]);",
+            names.iter().map(|n| format!("{n:?}")).collect::<Vec<_>>().join(", ")
+        );
     }
     let coerced = method.child_by_field_name("return_type").and_then(|t| coercible_return_type(file.text(t)));
     out.push_str(&prologue_with(&method_scope, params, body, "            ", &BTreeSet::new()));

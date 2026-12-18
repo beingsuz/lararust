@@ -68,13 +68,12 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
             let mut out = String::new();
             for variable in node.named_children(&mut node.walk()).filter(|c| c.kind() == "variable_name") {
                 let name = file.text(variable).trim_start_matches('$').to_owned();
-                let _ = writeln!(
-                    out,
-                    "{indent}let mut __ref_{} = php_rt::Location::cell({}::static_var({:?}, || async {{ Ok(php_rt::Value::Null) }}).await?);",
-                    super::rust_ident(&name),
+                let location = format!(
+                    "php_rt::Location::cell({}::static_var({:?}, || async {{ Ok(php_rt::Value::Null) }}).await?)",
                     file.host,
                     format!("global:{name}")
                 );
+                let _ = writeln!(out, "{indent}{}", scope.rebind(&name, &location));
             }
             out
         }
@@ -97,12 +96,8 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
                     .map(|v| expr(scope, v))
                     .unwrap_or_else(|| "php_rt::Value::Null".into());
                 let site = format!("{}:{}:{name}", scope.class, declaration.start_position().row + 1);
-                let _ = writeln!(
-                    out,
-                    "{indent}let mut __ref_{} = php_rt::Location::cell({}::static_var({site:?}, || async {{ Ok({init}) }}).await?);",
-                    super::rust_ident(&name),
-                    file.host
-                );
+                let location = format!("php_rt::Location::cell({}::static_var({site:?}, || async {{ Ok({init}) }}).await?)", file.host);
+                let _ = writeln!(out, "{indent}{}", scope.rebind(&name, &location));
             }
             out
         }
@@ -195,8 +190,8 @@ fn foreach_statement(scope: &Scope, node: Node, indent: &str) -> String {
                 if v.kind() == "by_ref" {
                     return format!("{indent}{};\n", file.unsupported(node, "foreach by reference"));
                 }
-                let _ = writeln!(assigns, "{inner}{}", assign_to(scope, *k, &key_tmp));
                 let _ = writeln!(assigns, "{inner}{}", assign_to(scope, *v, &value_tmp));
+                let _ = writeln!(assigns, "{inner}{}", assign_to(scope, *k, &key_tmp));
             }
         }
         "by_ref" => return format!("{indent}{};\n", file.unsupported(node, "foreach by reference")),
@@ -423,8 +418,14 @@ fn unset(scope: &Scope, node: Node, indent: &str) -> String {
     let mut out = String::new();
     for target in node.named_children(&mut node.walk()) {
         match target.kind() {
+            "variable_name" if scope.dynamic => {
+                let _ = writeln!(out, "{indent}__vars.unset({:?});", file.text(target).trim_start_matches('$'));
+            }
             "variable_name" => {
                 let _ = writeln!(out, "{indent}{}", scope.write(file.text(target), "php_rt::Value::Null"));
+            }
+            "dynamic_variable_name" => {
+                let _ = writeln!(out, "{indent}__vars.unset(&{});", super::expr::dynamic_name(scope, target));
             }
             "subscript_expression" => {
                 let parts: Vec<Node> = target.named_children(&mut target.walk()).collect();

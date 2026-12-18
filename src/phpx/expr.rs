@@ -13,6 +13,7 @@ pub fn expr(scope: &Scope, node: Node) -> String {
     let file = scope.file;
     match node.kind() {
         "parenthesized_expression" => node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into()),
+        "dynamic_variable_name" => format!("__vars.get(&{})", dynamic_name(scope, node)),
         "variable_name" => {
             let name = file.text(node);
             if name == "$this" {
@@ -474,6 +475,7 @@ pub fn assign_to(scope: &Scope, left: Node, value: &str) -> String {
     let file = scope.file;
     match left.kind() {
         "variable_name" => scope.write(file.text(left), value),
+        "dynamic_variable_name" => format!("{{ let __written = {value}; __vars.cell(&{}).set(__written)?; }}", dynamic_name(scope, left)),
         "member_access_expression" | "nullsafe_member_access_expression" => {
             let object = left.child_by_field_name("object").map(|o| expr(scope, o)).unwrap_or_else(|| NULL.into());
             let name = property_name(scope, left);
@@ -559,6 +561,7 @@ pub fn place(scope: &Scope, node: Node, pre: &mut Vec<String>, post: &mut Vec<St
     let file = scope.file;
     match node.kind() {
         "variable_name" => scope.place_var(file.text(node)),
+        "dynamic_variable_name" => format!("(&mut *__vars.cell(&{}).lock()?)", dynamic_name(scope, node)),
         "subscript_expression" => {
             let parts: Vec<Node> = node.named_children(&mut node.walk()).collect();
             let Some(base) = parts.first() else {
@@ -801,6 +804,15 @@ fn function_call(scope: &Scope, node: Node) -> String {
         }
         "empty" => return format!("php_rt::Value::Bool(!{}.truthy())", values.first().cloned().unwrap_or_else(|| NULL.into())),
         "func_get_args" => return "php_rt::Value::from(args.clone())".into(),
+        "extract" if scope.dynamic => {
+            let flags = values.get(1).cloned().unwrap_or_else(|| "php_rt::Value::Int(0)".into());
+            return format!(
+                "__vars.extract(&{}, {flags}.to_int() == 1)?",
+                values.first().cloned().unwrap_or_else(|| NULL.into())
+            );
+        }
+        "compact" if scope.dynamic => return format!("__vars.compact(&[{}])", values.join(", ")),
+        "get_defined_vars" if scope.dynamic => return "__vars.defined()".into(),
         "once" if values.len() == 1 => {
             let position = node.start_position();
             let site = format!("{}:{}:{}", file.file_id, position.row, position.column);
@@ -1120,7 +1132,18 @@ fn closure(scope: &Scope, node: Node) -> String {
             captures.insert(file.text(used).trim_start_matches(['&', ' ']).trim_start_matches('$').to_owned());
         }
     }
+    let by_ref_names: BTreeSet<String> = node
+        .named_children(&mut node.walk())
+        .filter(|c| c.kind() == "anonymous_function_use_clause")
+        .flat_map(|u| {
+            u.named_children(&mut u.walk())
+                .filter(|v| v.kind() == "by_ref")
+                .map(|v| file.text(v).trim_start_matches(['&', ' ']).trim_start_matches('$').to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect();
     let mut inner_scope = scope.nested_closure();
+    inner_scope.dynamic = body.is_some_and(|b| super::scope::needs_dynamic(file, b));
     let mut inner_locals = BTreeSet::new();
     if let Some(body) = body {
         locals(file, body, &mut inner_locals);
@@ -1137,10 +1160,10 @@ fn closure(scope: &Scope, node: Node) -> String {
     let outer_captures: String = captures
         .iter()
         .map(|c| {
-            if scope.refs.contains(c) {
-                format!("let __cap_{0} = __ref_{0}.clone(); ", super::rust_ident(c))
+            if scope.refs.contains(c) || scope.dynamic && by_ref_names.contains(c) {
+                format!("let __cap_{0} = {1}.clone(); ", super::rust_ident(c), scope.location(c))
             } else {
-                format!("let __cap_{0} = {1}.clone(); ", super::rust_ident(c), var(c))
+                format!("let __cap_{0} = {1}; ", super::rust_ident(c), scope.read(c))
             }
         })
         .collect();
@@ -1151,10 +1174,10 @@ fn closure(scope: &Scope, node: Node) -> String {
     let rebind: String = captures
         .iter()
         .map(|c| {
-            if scope.refs.contains(c) {
-                format!("let mut __ref_{0} = __cap_{0};\n", super::rust_ident(c))
+            if scope.refs.contains(c) || scope.dynamic && by_ref_names.contains(c) {
+                format!("{}\n", inner_scope.rebind(c, &format!("__cap_{}", super::rust_ident(c))))
             } else {
-                format!("let mut {} = __cap_{};\n", var(c), super::rust_ident(c))
+                format!("{}\n", inner_scope.declare(c, &format!("__cap_{}", super::rust_ident(c))))
             }
         })
         .collect();
@@ -1196,8 +1219,9 @@ fn closure(scope: &Scope, node: Node) -> String {
     } else {
         scope.arc()
     };
+    let vars = if inner_scope.dynamic { "let __vars = php_rt::VarTable::new();\n" } else { "" };
     format!(
-        "{{ {outer_captures}php_rt::Value::{constructor}({bound}, {is_static}, move |ctx: php_rt::Ctx, args: Vec<php_rt::Value>| {{ {inner_captures}async move {{\nlet _ = &ctx;\n{rebind}{prologue}{body_code}}} }}) }}"
+        "{{ {outer_captures}php_rt::Value::{constructor}({bound}, {is_static}, move |ctx: php_rt::Ctx, args: Vec<php_rt::Value>| {{ {inner_captures}async move {{\nlet _ = &ctx;\n{vars}{rebind}{prologue}{body_code}}} }}) }}"
     )
 }
 
@@ -1324,14 +1348,16 @@ fn require(scope: &Scope, node: Node) -> String {
     let Some(target) = node.named_child(0).and_then(|t| static_path(scope, t)) else {
         let path = node.named_child(0).map(|t| expr(scope, t)).unwrap_or_else(|| NULL.into());
         let once = matches!(node.kind(), "require_once_expression" | "include_once_expression");
-        let function = if once { "require_once" } else { "require_file" };
-        return format!("{}::{function}(&{path}.to_php_string()).await?", file.host);
+        let function = if once { "require_once_in" } else { "require_file_in" };
+        let vars = if scope.dynamic { "&__vars" } else { "&php_rt::VarTable::new()" };
+        return format!("{}::{function}({vars}, &{path}.to_php_string()).await?", file.host);
     };
     let path = normalize_path(&target);
     let once = matches!(node.kind(), "require_once_expression" | "include_once_expression");
-    if file.runtime_requires {
-        let function = if once { "require_once" } else { "require_file" };
-        return format!("{}::{function}({path:?}).await?", file.host);
+    if file.runtime_requires || scope.dynamic {
+        let function = if once { "require_once_in" } else { "require_file_in" };
+        let vars = if scope.dynamic { "&__vars" } else { "&php_rt::VarTable::new()" };
+        return format!("{}::{function}({vars}, {path:?}).await?", file.host);
     }
     format!("file_{}(vec![]).await?", super::rust_ident(&path))
 }
@@ -1368,8 +1394,8 @@ fn reference_assignment(scope: &Scope, node: Node) -> String {
     let Some(target) = location_of(scope, right) else {
         return file.unsupported(node, "reference to this expression");
     };
-    let cell = scope.location(file.text(left));
-    format!("{{ {cell} = {target}; {cell}.get() }}")
+    let name = file.text(left);
+    format!("{{ {} {} }}", scope.rebind(name, &target), scope.read(name))
 }
 
 fn is_first_class(node: Node) -> bool {
@@ -1422,4 +1448,11 @@ fn first_class(scope: &Scope, node: Node) -> String {
     format!(
         "{{ {setup} php_rt::Value::closure_ctx(ctx.clone(), false, move |ctx: php_rt::Ctx, args: Vec<php_rt::Value>| {{ let _ = &ctx; {rebind}async move {{ {call} }} }}) }}"
     )
+}
+
+pub fn dynamic_name(scope: &Scope, node: Node) -> String {
+    match node.named_child(0) {
+        Some(inner) => format!("{}.to_php_string()", expr(scope, inner)),
+        None => "String::new()".into(),
+    }
 }

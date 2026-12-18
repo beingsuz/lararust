@@ -167,10 +167,12 @@ pub fn translate(source: &str, options: &Options) -> FileOut {
     file.pending_uses.replace(merged_uses);
     file.visit_top(tree.root_node(), &mut classes, &mut statements);
     let mut main = (!statements.is_empty()).then(|| file.main(&statements));
-    let functions: Vec<(String, String, String)> = file.functions.take();
+    let mut functions: Vec<(String, String, String)> = file.functions.take();
     if !functions.is_empty() {
+        let body = main.take().unwrap_or_else(|| file.main(&[]));
+        functions.extend(file.functions.take());
         let code: String = functions.iter().map(|(_, _, c)| c.as_str()).collect();
-        main = Some(format!("{}{code}", main.unwrap_or_default()));
+        main = Some(format!("{body}{code}"));
     }
     classes.extend(file.anonymous.take());
     FileOut {
@@ -214,10 +216,14 @@ impl<'s> File<'s> {
         if let Some(body) = body {
             scope::locals(self, body, &mut scope.locals);
             scope::by_ref_captures(self, body, &mut scope.refs);
+            scope.dynamic = scope::needs_dynamic(self, body);
         }
         let mut code = format!(
             "pub fn {ident}(args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n    Box::pin(async move {{\n        let ctx = php_rt::Ctx::for_static(\"\", \"\");\n        let _ = &ctx;\n"
         );
+        if scope.dynamic {
+            code.push_str("        let __vars = php_rt::VarTable::new();\n");
+        }
         code.push_str(&class::prologue_with(&scope, params, body, "        ", &Default::default()));
         if let Some(body) = body {
             code.push_str(&stmt::block_inner(&scope, body, "        "));
@@ -235,10 +241,11 @@ impl<'s> File<'s> {
         }
         let mut scope = scope;
         scope.locals = locals.clone();
+        scope.dynamic = true;
         for statement in statements {
             scope::by_ref_captures(self, *statement, &mut scope.refs);
         }
-        let mut body = String::new();
+        let mut body = String::from("        let __vars = php_rt::VarTable::current_or_new();\n");
         for name in &locals {
             body.push_str(&format!("        {}\n", scope.declare(name, "php_rt::Value::Null")));
         }

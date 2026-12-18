@@ -56,6 +56,7 @@ fn norm<'a>(value: php_rt::Value) -> php_rt::BoxFuture<'a, serde_json::Value> {
 
 fn main() {
     paymenter_ext::install(std::sync::Arc::new(paymenter_ext::runtime::NullRuntime));
+    php_rt::sapi::set_root("__ROOT__");
     register();
     let mut out = serde_json::Map::new();
     pollster::block_on(async {
@@ -83,11 +84,13 @@ fn marker(stdout: &[u8]) -> Result<Value> {
 }
 
 pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
-    let mut files: Vec<_> = std::fs::read_dir(dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "php"))
+    let mut files: Vec<_> = walkdir::WalkDir::new(dir)
+        .into_iter()
+        .filter_map(|e| e.ok().map(|e| e.into_path()))
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "php"))
         .collect();
     files.sort();
+    let top_level: Vec<_> = files.iter().filter(|p| p.parent() == Some(dir)).cloned().collect();
     let work = std::env::temp_dir().join("lararust-phpx-diff");
     std::fs::create_dir_all(work.join("src"))?;
     let mut code = String::from(
@@ -102,7 +105,7 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
     }
     for file in &files {
         let source = std::fs::read_to_string(file)?;
-        let id = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let id = file.strip_prefix(dir).unwrap_or(file).display().to_string();
         let translated = phpx::translate(&source, &phpx::Options { host: "__host".into(), file_id: id.clone(), traits: traits.clone(), runtime_requires: false });
         unsupported.extend(translated.unsupported.iter().map(|u| format!("{id}: {u}")));
         let module = phpx::rust_ident(&id);
@@ -120,6 +123,7 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
         }
         if let Some(main) = &translated.main {
             code.push_str(main);
+            let _ = writeln!(registrations, "    paymenter_ext::classes::register_file({id:?}, {module}::file_{});", phpx::rust_ident(&id));
         }
         for (qualified, ident) in &translated.functions {
             let _ = writeln!(registrations, "    paymenter_ext::classes::register_function({qualified:?}, {module}::{ident});");
@@ -132,7 +136,7 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
     cases.sort();
     let _ = writeln!(code, "fn register() {{\n{registrations}}}");
     let _ = writeln!(code, "const CASES: &[&str] = &[{}];", cases.iter().map(|c| format!("{c:?}")).collect::<Vec<_>>().join(", "));
-    code.push_str(RUST_MAIN);
+    code.push_str(&RUST_MAIN.replace("__ROOT__", &std::path::absolute(dir)?.display().to_string()));
     std::fs::write(work.join("src/main.rs"), code)?;
     let crates = std::path::absolute(runtime_crates)?;
     std::fs::write(
@@ -150,7 +154,7 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
     let rust = marker(&Command::new(work.join("target/debug/phpx-diff")).output()?.stdout)?;
     let harness = work.join("harness.php");
     std::fs::write(&harness, PHP_HARNESS)?;
-    let absolute: Vec<_> = files.iter().map(|f| std::path::absolute(f)).collect::<std::io::Result<_>>()?;
+    let absolute: Vec<_> = top_level.iter().map(|f| std::path::absolute(f)).collect::<std::io::Result<_>>()?;
     let php = marker(&Command::new(crate::php::php_binary()).arg(&harness).args(&absolute).output()?.stdout)?;
     let (mut passed, mut failed) = (0, 0);
     for (class, expected) in php.as_object().into_iter().flatten() {

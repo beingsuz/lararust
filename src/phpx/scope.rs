@@ -30,6 +30,7 @@ pub struct Scope<'f, 's> {
     pub locals: BTreeSet<String>,
     pub refs: BTreeSet<String>,
     pub quiet: bool,
+    pub dynamic: bool,
     pub tmp: Rc<Cell<usize>>,
 }
 
@@ -51,6 +52,7 @@ impl<'f, 's> Scope<'f, 's> {
             locals: BTreeSet::new(),
             refs: BTreeSet::new(),
             quiet: false,
+            dynamic: false,
             tmp: Rc::new(Cell::new(0)),
         }
     }
@@ -68,7 +70,22 @@ impl<'f, 's> Scope<'f, 's> {
         format!("__ref_{}", super::rust_ident(bare))
     }
 
+    fn dynamic_name(&self, name: &str) -> Option<String> {
+        let bare = name.trim_start_matches('$');
+        (self.dynamic && !php_rt::sapi::SUPERGLOBALS.contains(&bare)).then(|| format!("{bare:?}"))
+    }
+
+    pub fn rebind(&self, name: &str, location: &str) -> String {
+        match self.dynamic_name(name) {
+            Some(key) => format!("__vars.link({key}, {location});"),
+            None => format!("{} = {location};", Self::cell(name)),
+        }
+    }
+
     pub fn read(&self, name: &str) -> String {
+        if let Some(key) = self.dynamic_name(name) {
+            return format!("__vars.get({key})");
+        }
         if self.is_ref(name) {
             format!("{}.get()", Self::cell(name))
         } else {
@@ -77,6 +94,9 @@ impl<'f, 's> Scope<'f, 's> {
     }
 
     pub fn write(&self, name: &str, value: &str) -> String {
+        if let Some(key) = self.dynamic_name(name) {
+            return format!("{{ let __written = {value}; __vars.cell({key}).set(__written)?; }}");
+        }
         if self.is_ref(name) {
             format!("{{ let __written = {value}; {}.set(__written)?; }}", Self::cell(name))
         } else {
@@ -85,6 +105,9 @@ impl<'f, 's> Scope<'f, 's> {
     }
 
     pub fn place_var(&self, name: &str) -> String {
+        if let Some(key) = self.dynamic_name(name) {
+            return format!("(&mut *__vars.cell({key}).lock()?)");
+        }
         if self.is_ref(name) {
             format!("(&mut *{}.lock()?)", Self::cell(name))
         } else {
@@ -96,6 +119,12 @@ impl<'f, 's> Scope<'f, 's> {
         if php_rt::sapi::SUPERGLOBALS.contains(&name.trim_start_matches('$')) {
             return String::new();
         }
+        if let Some(key) = self.dynamic_name(name) {
+            if value == "php_rt::Value::Null" {
+                return String::new();
+            }
+            return format!("__vars.bind({key}, {value});");
+        }
         if self.is_ref(name) {
             format!("let mut {} = php_rt::Location::new({value});", Self::cell(name))
         } else {
@@ -104,7 +133,10 @@ impl<'f, 's> Scope<'f, 's> {
     }
 
     pub fn location(&self, name: &str) -> String {
-        Self::cell(name)
+        match self.dynamic_name(name) {
+            Some(key) => format!("__vars.cell({key})"),
+            None => Self::cell(name),
+        }
     }
 
     pub fn quietly(&self) -> Self {
@@ -301,4 +333,63 @@ pub fn contains_yield(node: Node) -> bool {
         }
     }
     false
+}
+
+pub fn needs_dynamic(file: &File, node: Node) -> bool {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
+            "anonymous_function" | "arrow_function" | "class_declaration" | "function_definition" => {}
+            "dynamic_variable_name"
+            | "require_expression"
+            | "require_once_expression"
+            | "include_expression"
+            | "include_once_expression" => return true,
+            "function_call_expression" => {
+                let name = child
+                    .child_by_field_name("function")
+                    .map(|f| file.text(f).trim_start_matches('\\').to_ascii_lowercase())
+                    .unwrap_or_default();
+                if matches!(name.as_str(), "extract" | "compact" | "get_defined_vars") || needs_dynamic(file, child) {
+                    return true;
+                }
+            }
+            _ => {
+                if needs_dynamic(file, child) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn ordered_locals(file: &File, params: Option<Node>, body: Option<Node>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |name: String| {
+        if name != "this" && !out.contains(&name) {
+            out.push(name);
+        }
+    };
+    if let Some(params) = params {
+        for param in params.named_children(&mut params.walk()) {
+            if let Some(name) = param.child_by_field_name("name") {
+                push(file.text(name).trim_start_matches('$').to_owned());
+            }
+        }
+    }
+    fn walk(file: &File, node: Node, push: &mut dyn FnMut(String)) {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            match child.kind() {
+                "anonymous_function" | "arrow_function" | "class_declaration" | "function_definition" => {}
+                "variable_name" => push(file.text(child).trim_start_matches('$').to_owned()),
+                _ => walk(file, child, push),
+            }
+        }
+    }
+    if let Some(body) = body {
+        walk(file, body, &mut push);
+    }
+    out
 }
