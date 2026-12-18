@@ -292,3 +292,17 @@ fn foreign(this: Value, parent: String, method: String, args: Vec<Value>) -> php
 pub fn install_hooks() {
     php_rt::class::set_foreign_hook(foreign);
 }
+
+pub async fn require_file_in(vars: &php_rt::VarTable, path: &str) -> Result<Value> {
+    vars.push_including();
+    let result = require_file(path).await;
+    php_rt::VarTable::pop_including();
+    result
+}
+
+pub async fn require_once_in(vars: &php_rt::VarTable, path: &str) -> Result<Value> {
+    vars.push_including();
+    let result = require_once(path).await;
+    php_rt::VarTable::pop_including();
+    result
+}
