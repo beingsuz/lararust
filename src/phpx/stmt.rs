@@ -248,7 +248,7 @@ fn if_statement(scope: &Scope, node: Node, indent: &str) -> String {
     if let Some((target, flag)) = jump {
         let mut out = String::new();
         for (index, (condition, body)) in branches(node).into_iter().enumerate() {
-            let test = condition.map(|c| format!("{}.truthy()", expr(scope, c)));
+            let test = condition.map(|c| super::expr::truth(&expr(scope, c)));
             let guard = match (index.cmp(&target), test) {
                 (std::cmp::Ordering::Less, Some(test)) => format!("!{flag} && {test}"),
                 (std::cmp::Ordering::Equal, Some(test)) => format!("{flag} || {test}"),
@@ -269,7 +269,7 @@ fn if_statement(scope: &Scope, node: Node, indent: &str) -> String {
         .map(|c| expr(scope, c))
         .unwrap_or_else(|| "php_rt::Value::Bool(false)".into());
     let body = node.child_by_field_name("body").map(|b| block_inner(scope, b, &inner)).unwrap_or_default();
-    let mut out = format!("{indent}if {condition}.truthy() {{\n{body}{indent}}}");
+    let mut out = format!("{indent}if {} {{\n{body}{indent}}}", super::expr::truth(&condition));
     let mut cursor = node.walk();
     for alt in node.children_by_field_name("alternative", &mut cursor) {
         match alt.kind() {
@@ -279,7 +279,7 @@ fn if_statement(scope: &Scope, node: Node, indent: &str) -> String {
                     .map(|c| expr(scope, c))
                     .unwrap_or_else(|| "php_rt::Value::Bool(false)".into());
                 let body = alt.child_by_field_name("body").map(|b| block_inner(scope, b, &inner)).unwrap_or_default();
-                let _ = write!(out, " else if {condition}.truthy() {{\n{body}{indent}}}");
+                let _ = write!(out, " else if {} {{\n{body}{indent}}}", super::expr::truth(&condition));
             }
             "else_clause" => {
                 let body = alt.child_by_field_name("body").map(|b| block_inner(scope, b, &inner)).unwrap_or_default();
@@ -358,7 +358,7 @@ fn while_statement(scope: &Scope, node: Node, indent: &str) -> String {
         .child_by_field_name("body")
         .map(|b| block_inner(&inner_scope, b, &deeper(indent)))
         .unwrap_or_default();
-    format!("{indent}'{label}: while {condition}.truthy() {{\n{body}{indent}}}\n")
+    format!("{indent}'{label}: while {} {{\n{body}{indent}}}\n", super::expr::truth(&condition))
 }
 
 fn do_statement(scope: &Scope, node: Node, indent: &str) -> String {
@@ -374,7 +374,7 @@ fn do_statement(scope: &Scope, node: Node, indent: &str) -> String {
         .child_by_field_name("body")
         .map(|b| block_inner(&body_scope, b, &deeper(&inner)))
         .unwrap_or_default();
-    format!("{indent}'{label}: loop {{\n{inner}'{body_label}: {{\n{body}{inner}}}\n{inner}if !{condition}.truthy() {{ break '{label}; }}\n{indent}}}\n")
+    format!("{indent}'{label}: loop {{\n{inner}'{body_label}: {{\n{body}{inner}}}\n{inner}if !{} {{ break '{label}; }}\n{indent}}}\n", super::expr::truth(&condition))
 }
 
 fn for_statement(scope: &Scope, node: Node, indent: &str) -> String {

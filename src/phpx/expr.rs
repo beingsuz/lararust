@@ -139,6 +139,55 @@ pub fn expr(scope: &Scope, node: Node) -> String {
     }
 }
 
+pub fn truth(value: &str) -> String {
+    const PREFIX: &str = "php_rt::Value::Bool(";
+    if let Some(rest) = value.strip_prefix(PREFIX)
+        && closing_paren(rest) == Some(rest.len() - 1)
+    {
+        return format!("({})", &rest[..rest.len() - 1]);
+    }
+    format!("{value}.truthy()")
+}
+
+fn closing_paren(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => {
+                index += 1;
+                while index < bytes.len() && bytes[index] != b'"' {
+                    if bytes[index] == b'\\' {
+                        index += 1;
+                    }
+                    index += 1;
+                }
+            }
+            b'r' if bytes.get(index + 1).is_some_and(|b| *b == b'#' || *b == b'"') && (index == 0 || !bytes[index - 1].is_ascii_alphanumeric() && bytes[index - 1] != b'_') => {
+                let hashes = bytes[index + 1..].iter().take_while(|b| **b == b'#').count();
+                let close: Vec<u8> = std::iter::once(b'"').chain(std::iter::repeat_n(b'#', hashes)).collect();
+                index += 2 + hashes;
+                while index < bytes.len() && !bytes[index..].starts_with(&close) {
+                    index += 1;
+                }
+                index += close.len() - 1;
+            }
+            b'\'' if bytes.get(index + 2) == Some(&b'\'') => index += 2,
+            b'(' => depth += 1,
+            b')' => {
+                if depth == 0 {
+                    return Some(index);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
 fn integer(text: &str) -> String {
     let clean = text.replace('_', "");
     let lower = clean.to_ascii_lowercase();
@@ -418,9 +467,9 @@ fn binary(scope: &Scope, node: Node) -> String {
         ">" => format!("php_rt::Value::Bool({l}.gt(&{r}))"),
         ">=" => format!("php_rt::Value::Bool({l}.ge(&{r}))"),
         "<=>" => format!("php_rt::Value::Int({l}.spaceship(&{r}))"),
-        "&&" | "and" => format!("php_rt::Value::Bool({l}.truthy() && {r}.truthy())"),
-        "||" | "or" => format!("php_rt::Value::Bool({l}.truthy() || {r}.truthy())"),
-        "xor" => format!("php_rt::Value::Bool({l}.truthy() ^ {r}.truthy())"),
+        "&&" | "and" => format!("php_rt::Value::Bool({} && {})", truth(&l), truth(&r)),
+        "||" | "or" => format!("php_rt::Value::Bool({} || {})", truth(&l), truth(&r)),
+        "xor" => format!("php_rt::Value::Bool({} ^ {})", truth(&l), truth(&r)),
         "??" => {
             let tmp = scope.tmp("c");
             format!("{{ let {tmp} = {l}; if {tmp}.is_null() {{ {r} }} else {{ {tmp} }} }}")
@@ -442,7 +491,7 @@ fn unary(scope: &Scope, node: Node) -> String {
     };
     let value = expr(scope, argument);
     match operator {
-        "!" => format!("php_rt::Value::Bool(!{value}.truthy())"),
+        "!" => format!("php_rt::Value::Bool(!{})", truth(&value)),
         "-" => format!("{value}.neg()?"),
         "+" => format!("{value}.add(&php_rt::Value::Int(0))?"),
         "~" => format!("php_rt::Value::Int(!{value}.to_int())"),
@@ -473,7 +522,7 @@ fn conditional(scope: &Scope, node: Node) -> String {
     let condition = node.child_by_field_name("condition").map(|c| expr(scope, c)).unwrap_or_else(|| NULL.into());
     let alternative = node.child_by_field_name("alternative").map(|c| expr(scope, c)).unwrap_or_else(|| NULL.into());
     match node.child_by_field_name("body") {
-        Some(body) => format!("if {condition}.truthy() {{ {} }} else {{ {alternative} }}", expr(scope, body)),
+        Some(body) => format!("if {} {{ {} }} else {{ {alternative} }}", truth(&condition), expr(scope, body)),
         None => {
             let tmp = scope.tmp("c");
             format!("{{ let {tmp} = {condition}; if {tmp}.truthy() {{ {tmp} }} else {{ {alternative} }} }}")
