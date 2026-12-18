@@ -35,6 +35,19 @@ fn callbacks() -> Vec<Callback> {
         Callback { name: "@throws", php: "function(){ throw new Exception('boom'); }", rust: || Value::sync_closure(|_| Err(php_rt::Error::exception("boom"))) },
         Callback { name: "@sum_all", php: "fn(...$a)=>array_sum($a)", rust: || Value::sync_closure(|a| a.iter().try_fold(Value::Int(0), |t, v| t.add(v))) },
         Callback { name: "@double_first", php: "fn($m)=>$m[0]*2", rust: || Value::sync_closure(|a| a[0].index(0).mul(&Value::Int(2))) },
+        Callback {
+            name: "@bump",
+            php: "function(&$v,$k){ if (is_int($v)) { $v++; } }",
+            rust: || {
+                Value::closure_ref(|args| async move {
+                    let mut out = args.clone();
+                    if let Some(Value::Int(n)) = out.first().cloned() {
+                        out[0] = Value::Int(n + 1);
+                    }
+                    Ok((Value::Null, out))
+                })
+            },
+        },
         Callback { name: "@ident", php: "fn($x)=>$x", rust: || Value::sync_closure(|a| Ok(a[0].clone())) },
     ]
 }
@@ -245,6 +258,9 @@ fn word_value(word: &str) -> Value {
     }
     if let Ok(i) = word.parse::<i64>() {
         return Value::Int(i);
+    }
+    if let Some(code) = php_rt::constant(word) {
+        return Value::Int(code);
     }
     match word.parse::<f64>() {
         Ok(f) => Value::Float(f),

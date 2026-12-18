@@ -16,6 +16,70 @@ mod strings;
 mod system;
 #[path = "builtins_differential/types.rs"]
 mod types;
+#[path = "builtins_differential/extra_arrays.rs"]
+mod extra_arrays;
+#[path = "builtins_differential/extra_filter.rs"]
+mod extra_filter;
+#[path = "builtins_differential/extra_misc.rs"]
+mod extra_misc;
+#[path = "builtins_differential/extra_strings.rs"]
+mod extra_strings;
+#[path = "builtins_differential/extra_url.rs"]
+mod extra_url;
+
+#[test]
+fn extra_functions_are_registered_and_exported() {
+    use php_rt::{Result, Value};
+    for name in extra_misc::exported_names() {
+        assert!(php_rt::builtins::kind_of(name).is_some(), "{name} missing from REGISTRY");
+    }
+    let direct: &[fn(&[Value]) -> Result<Value>] = &[
+        php_rt::builtins::addcslashes, php_rt::builtins::array_change_key_case, php_rt::builtins::array_diff_assoc, php_rt::builtins::array_intersect_assoc,
+        php_rt::builtins::array_replace_recursive, php_rt::builtins::atan2, php_rt::builtins::chr, php_rt::builtins::cos, php_rt::builtins::count_chars, php_rt::builtins::dechex,
+        php_rt::builtins::deg2rad, php_rt::builtins::filter_var, php_rt::builtins::fmod, php_rt::builtins::hexdec, php_rt::builtins::htmlentities, php_rt::builtins::ip2long,
+        php_rt::builtins::is_countable, php_rt::builtins::is_finite, php_rt::builtins::is_iterable, php_rt::builtins::is_nan, php_rt::builtins::levenshtein, php_rt::builtins::long2ip,
+        php_rt::builtins::mb_strcut, php_rt::builtins::mb_strimwidth, php_rt::builtins::ord, php_rt::builtins::parse_url, php_rt::builtins::pow, php_rt::builtins::preg_grep,
+        php_rt::builtins::preg_last_error, php_rt::builtins::preg_last_error_msg, php_rt::builtins::print_r, php_rt::builtins::rad2deg, php_rt::builtins::sin, php_rt::builtins::sqrt,
+        php_rt::builtins::sscanf, php_rt::builtins::str_word_count, php_rt::builtins::strcoll, php_rt::builtins::strcspn, php_rt::builtins::strnatcasecmp, php_rt::builtins::strnatcmp,
+        php_rt::builtins::strncasecmp, php_rt::builtins::strncmp, php_rt::builtins::strpbrk, php_rt::builtins::strrchr, php_rt::builtins::strspn, php_rt::builtins::strstr,
+        php_rt::builtins::strtok, php_rt::builtins::strtr, php_rt::builtins::substr_compare, php_rt::builtins::substr_count, php_rt::builtins::substr_replace, php_rt::builtins::var_export,
+    ];
+    assert!(direct.len() > 50);
+}
+
+#[test]
+fn print_r_and_var_export_write_to_output_without_return_flag() {
+    use php_rt::{Value, builtins, sapi};
+    sapi::take_output();
+    assert!(matches!(builtins::print_r(&[php_rt::arr![1, 2]]).unwrap(), Value::Bool(true)));
+    assert!(matches!(builtins::var_export(&[php_rt::arr!["a" => 1.0]]).unwrap(), Value::Null));
+    assert_eq!(sapi::take_output(), "Array\n(\n    [0] => 1\n    [1] => 2\n)\narray (\n  'a' => 1.0,\n)");
+}
+
+#[test]
+fn extra_string_builtins_match_php() {
+    harness::compare("extra_strings", extra_strings::cases());
+}
+
+#[test]
+fn extra_array_builtins_match_php() {
+    harness::compare("extra_arrays", extra_arrays::cases());
+}
+
+#[test]
+fn extra_misc_builtins_match_php() {
+    harness::compare("extra_misc", extra_misc::cases());
+}
+
+#[test]
+fn extra_filter_builtins_match_php() {
+    harness::compare("extra_filter", extra_filter::cases());
+}
+
+#[test]
+fn extra_url_builtins_match_php() {
+    harness::compare("extra_url", extra_url::cases());
+}
 
 #[test]
 fn string_builtins_match_php() {
