@@ -635,6 +635,11 @@ fn destructure(scope: &Scope, left: Node, value: &str) -> String {
 pub fn place(scope: &Scope, node: Node, pre: &mut Vec<String>, post: &mut Vec<String>) -> String {
     let file = scope.file;
     match node.kind() {
+        "variable_name" if file.text(node) == "$this" => {
+            let tmp = scope.tmp("t");
+            pre.push(format!("let mut {tmp} = {};", scope.this_value()));
+            format!("(&mut {tmp})")
+        }
         "variable_name" => scope.place_var(file.text(node)),
         "dynamic_variable_name" => format!("(&mut *__vars.cell(&{}).lock()?)", dynamic_name(scope, node)),
         "subscript_expression" => {
@@ -1294,6 +1299,16 @@ fn closure(scope: &Scope, node: Node) -> String {
                 "let __outcome: php_rt::Result<php_rt::Value> = async {{\n{}#[allow(unreachable_code)]\nOk(php_rt::Value::Null)\n}}.await;\nOk((__outcome?, vec![{}]))\n",
                 super::stmt::block_inner(&inner_scope, b, ""),
                 returned.join(", ")
+            )
+        }
+        Some(b) if super::scope::contains_yield(b) => {
+            let mut generator_scope = inner_scope.nested_closure();
+            generator_scope.locals = inner_scope.locals.clone();
+            generator_scope.refs = inner_scope.refs.clone();
+            generator_scope.dynamic = inner_scope.dynamic;
+            format!(
+                "Ok(php_rt::Generator::create(move |__gen| async move {{\nlet _ = &ctx;\n{}#[allow(unreachable_code)]\nOk(php_rt::Value::Null)\n}}))\n",
+                super::stmt::block_inner(&generator_scope, b, "")
             )
         }
         Some(b) => format!(

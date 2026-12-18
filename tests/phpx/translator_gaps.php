@@ -27,6 +27,15 @@ class GapBag implements \ArrayAccess
         }
     }
 
+    public function fill(array $values)
+    {
+        foreach ($values as $key => $value) {
+            $this[$key] = $value;
+        }
+        $this[] = 'tail';
+        return $this->items;
+    }
+
     public function offsetUnset($offset): void
     {
         unset($this->items[$offset]);
@@ -46,6 +55,8 @@ class TranslatorGaps
             $this->testArrowReturningCapturedVariable(),
             $this->testGotoRetry(),
             $this->testGotoForward(),
+            $this->testGeneratorClosure(),
+            $this->testThisOffsetSet(),
         ];
     }
 
@@ -140,5 +151,26 @@ class TranslatorGaps
             }
         }
         return $out;
+    }
+
+    public function testGeneratorClosure()
+    {
+        $limit = 3;
+        $make = function ($from) use ($limit) {
+            for ($i = $from; $i <= $limit; $i++) {
+                yield "k$i" => $i * 10;
+            }
+        };
+        $out = [];
+        foreach ($make(1) as $k => $v) {
+            $out[$k] = $v;
+        }
+        return $out;
+    }
+
+    public function testThisOffsetSet()
+    {
+        $bag = new GapBag();
+        return $bag->fill(['a' => 1, 'b' => 2]);
     }
 }
