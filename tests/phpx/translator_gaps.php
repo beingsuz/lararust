@@ -64,10 +64,15 @@ class TranslatorGaps
             $this->gotoIntoBranch(0),
             $this->gotoIntoEarlierBranch(['https' => true]),
             $this->gotoIntoEarlierBranch([]),
+            $this->staticReferences(),
         ];
     }
 
     private static ?GapBag $bag = null;
+
+    protected static $defaults = ['a' => 1];
+
+    protected static $perInstance = [];
 
     private static function bag(): GapBag
     {
@@ -238,5 +243,24 @@ class TranslatorGaps
             }
         }
         return $log;
+    }
+
+    private function &column($i)
+    {
+        $value = ['col' => $i];
+        return $value;
+    }
+
+    public function staticReferences()
+    {
+        $d = &self::$defaults;
+        $d['b'] = 2;
+        $slot = &static::$perInstance[7];
+        $slot = 'seven';
+        $col = &$this->column(3);
+        $me = &$this;
+        $options = ['x'];
+        $holder = ['options' => &$options, &$col];
+        return [self::$defaults, static::$perInstance, $col, $me === $this, $holder];
     }
 }

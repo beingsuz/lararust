@@ -94,6 +94,7 @@ pub fn expr(scope: &Scope, node: Node) -> String {
             }
         }
         "reference_assignment_expression" => reference_assignment(scope, node),
+        "by_ref" => node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into()),
         "clone_expression" => {
             let value = node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
             format!("{value}.clone_value().await?")
@@ -363,9 +364,7 @@ fn array(scope: &Scope, node: Node) -> String {
                 items.push(format!("php_rt::Spread({inner})"));
             }
             [value] => items.push(format!("(None, {})", expr(scope, *value))),
-            [key, value] if value.kind() != "by_ref" => {
-                items.push(format!("(Some({}), {})", expr(scope, *key), expr(scope, *value)))
-            }
+            [key, value] => items.push(format!("(Some({}), {})", expr(scope, *key), expr(scope, *value))),
             _ => return file.unsupported(element, "array element"),
         }
     }
@@ -982,6 +981,32 @@ fn function_call(scope: &Scope, node: Node) -> String {
             }
             None => file.unsupported(node, "output builtin without target"),
         },
+        Kind::Outs(positions) => {
+            let mut pre = Vec::new();
+            let mut post = Vec::new();
+            let mut args = values.clone();
+            let slots = scope.tmp("outs");
+            let mut takes = Vec::new();
+            let mut puts = Vec::new();
+            for (slot, position) in positions.iter().enumerate() {
+                let Some(target_node) = nodes.get(*position) else { continue };
+                let target = place(scope, *target_node, &mut pre, &mut post);
+                takes.push(format!("{slots}[{slot}] = std::mem::take({target});"));
+                puts.push(format!("*{target} = std::mem::take(&mut {slots}[{slot}]);"));
+                args[*position] = NULL.into();
+            }
+            post.reverse();
+            let tmp = scope.tmp("r");
+            format!(
+                "{{ {} let mut {slots} = vec![php_rt::Value::Null; {}]; {} let {tmp} = {path}({}, &mut {slots}); {} let {tmp} = {tmp}?; {} {tmp} }}",
+                pre.join(" "),
+                positions.len(),
+                takes.join(" "),
+                slice(&args),
+                puts.join(" "),
+                post.join(" ")
+            )
+        }
         Kind::Matches => match nodes.get(2) {
             Some(matches) => {
                 let mut pre = Vec::new();
@@ -1512,6 +1537,11 @@ fn location_of(scope: &Scope, node: Node) -> Option<String> {
             let name = property_name(scope, node);
             Some(format!("php_rt::Location::prop(&{object}, &{name})?"))
         }
+        "scoped_property_access_expression" => {
+            let (class, name) = static_target(scope, node);
+            Some(format!("php_rt::Location::cell({}::static_prop_cell({class}, {name}).await?)", file.host))
+        }
+        "parenthesized_expression" => location_of(scope, inner(node)?),
         _ => None,
     }
 }
@@ -1525,9 +1555,7 @@ fn reference_assignment(scope: &Scope, node: Node) -> String {
         let tmp = scope.tmp("r");
         return format!("{{ let {tmp} = {}; {} {tmp} }}", expr(scope, right), assign_to(scope, left, &format!("{tmp}.clone()")));
     }
-    let Some(target) = location_of(scope, right) else {
-        return file.unsupported(node, "reference to this expression");
-    };
+    let target = location_of(scope, right).unwrap_or_else(|| format!("php_rt::Location::new({})", expr(scope, right)));
     let name = file.text(left);
     format!("{{ {} {} }}", scope.rebind(name, &target), scope.read(name))
 }
