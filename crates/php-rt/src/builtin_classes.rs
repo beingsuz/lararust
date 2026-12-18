@@ -182,6 +182,7 @@ pub fn ensure() {
             insert_class(def);
         }
         crate::bound::register();
+        crate::reflection::register();
         register_iterators();
     });
 }

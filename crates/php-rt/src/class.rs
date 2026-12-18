@@ -40,16 +40,50 @@ pub struct MethodInfo {
     pub class: &'static str,
 }
 
+#[derive(Clone, Copy)]
+pub struct ParamMeta {
+    pub name: &'static str,
+    pub type_name: Option<&'static str>,
+    pub by_ref: bool,
+    pub variadic: bool,
+    pub has_default: bool,
+    pub promoted: bool,
+}
+
+pub type Defaults = fn(usize) -> BoxFuture<'static, Result<Value>>;
+
+#[derive(Clone, Copy)]
+pub struct MethodMeta {
+    pub name: &'static str,
+    pub params: &'static [ParamMeta],
+    pub return_type: Option<&'static str>,
+    pub defaults: Option<Defaults>,
+    pub is_abstract: bool,
+}
+
+pub type Attributes = fn() -> BoxFuture<'static, Result<Value>>;
+
 pub struct ClassDef {
     pub name: &'static str,
     pub parent: Option<&'static str>,
     pub interfaces: &'static [&'static str],
+    pub traits: &'static [&'static str],
     pub is_abstract: bool,
     pub is_interface: bool,
+    pub is_final: bool,
     pub methods: fn(&str) -> Option<MethodInfo>,
+    pub method_meta: fn(&str) -> Option<MethodMeta>,
+    pub method_names: &'static [&'static str],
+    pub property_names: &'static [&'static str],
+    pub constant_names: &'static [&'static str],
+    pub attributes: Option<Attributes>,
     pub init_props: Option<InitProps>,
     pub constants: Lookup,
     pub statics: Lookup,
+}
+
+fn no_meta(_: &str) -> Option<MethodMeta> {
+    None
 }
 
 fn no_lookup(_: String) -> BoxFuture<'static, Result<Option<Value>>> {
@@ -66,9 +100,16 @@ impl ClassDef {
             name,
             parent: None,
             interfaces: &[],
+            traits: &[],
             is_abstract: false,
             is_interface: false,
+            is_final: false,
             methods: no_methods,
+            method_meta: no_meta,
+            method_names: &[],
+            property_names: &[],
+            constant_names: &[],
+            attributes: None,
             init_props: None,
             constants: no_lookup,
             statics: no_lookup,
@@ -440,4 +481,9 @@ pub async fn call_foreign(this: &Value, class_name: &str, method: &str, args: Ve
     let parent = foreign_parent(class_name)?;
     let hook = (*FOREIGN.read().expect("foreign"))?;
     hook(this.clone(), parent.to_owned(), method.to_owned(), args).await
+}
+
+pub fn find_method_meta(class_name: &str, method: &str) -> Option<(&'static ClassDef, MethodMeta)> {
+    let lower = method.to_ascii_lowercase();
+    ancestry(class_name).into_iter().find_map(|def| (def.method_meta)(&lower).map(|meta| (def, meta)))
 }
