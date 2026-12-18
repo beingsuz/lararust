@@ -683,7 +683,7 @@ impl<'s> File<'s> {
                         classes.push(class::ClassOut { name: name.clone(), fqcn, parent: None, meta: Default::default(), methods: Vec::new(), rust, rust_name: ident });
                     }
                 }
-                "php_tag" | "comment" | "text_interpolation" | "declare_statement" => {}
+                "php_tag" | "comment" | "declare_statement" => {}
                 "function_definition" => {
                     self.function(child, true);
                 }

@@ -6,7 +6,21 @@ use super::expr::{assign_to, expr};
 use super::scope::Scope;
 
 pub fn block_inner(scope: &Scope, node: Node, indent: &str) -> String {
-    if node.kind() == "compound_statement" || node.kind() == "colon_block" {
+    if node.kind() == "colon_block" {
+        let mut children: Vec<Node> = node.named_children(&mut node.walk()).collect();
+        let mut anchor = node;
+        if anchor.next_named_sibling().is_none_or(|n| n.kind() != "text_interpolation")
+            && let Some(parent) = anchor.parent().filter(|p| matches!(p.kind(), "else_if_clause" | "else_clause"))
+        {
+            anchor = parent;
+        }
+        let mut next = anchor.next_named_sibling();
+        while let Some(sibling) = next.filter(|n| n.kind() == "text_interpolation") {
+            children.push(sibling);
+            next = sibling.next_named_sibling();
+        }
+        statements(scope, &children, indent)
+    } else if node.kind() == "compound_statement" {
         let children: Vec<Node> = node.named_children(&mut node.walk()).collect();
         statements(scope, &children, indent)
     } else {
@@ -150,7 +164,16 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
             let text: String = if node.kind() == "text" {
                 file.text(node).to_owned()
             } else {
-                node.named_children(&mut node.walk()).filter(|c| c.kind() == "text").map(|c| file.text(c).to_owned()).collect()
+                let children: Vec<Node> = node.children(&mut node.walk()).collect();
+                let end_tag = children.iter().find(|c| c.kind() == "php_end_tag");
+                let start = end_tag.map_or(node.start_byte(), |t| t.end_byte());
+                let end = children.iter().find(|c| c.kind() == "php_tag").map_or(node.end_byte(), |t| t.start_byte());
+                let raw = String::from_utf8_lossy(file.src.get(start..end.max(start)).unwrap_or_default()).into_owned();
+                if end_tag.is_some() {
+                    raw.strip_prefix("\r\n").or_else(|| raw.strip_prefix('\n')).map(str::to_owned).unwrap_or(raw)
+                } else {
+                    raw
+                }
             };
             if text.is_empty() { String::new() } else { format!("{indent}{}::echo({text:?});\n", file.host) }
         }
@@ -411,10 +434,25 @@ fn for_statement(scope: &Scope, node: Node, indent: &str) -> String {
         .map(|c| format!("{}.truthy()", expr(scope, *c)))
         .unwrap_or_else(|| "true".into());
     let inner_scope = scope.in_breakable(&label, &format!("break '{next}"));
-    let body = node
-        .child_by_field_name("body")
-        .map(|b| block_inner(&inner_scope, b, &deeper(&inner)))
-        .unwrap_or_default();
+    let body = match node.child_by_field_name("body") {
+        Some(b) => block_inner(&inner_scope, b, &deeper(&inner)),
+        None => {
+            let mut cursor = node.walk();
+            let mut loose = Vec::new();
+            if cursor.goto_first_child() {
+                loop {
+                    let child = cursor.node();
+                    if child.is_named() && cursor.field_name().is_none() && child.kind() != "comment" {
+                        loose.push(child);
+                    }
+                    if !cursor.goto_next_sibling() {
+                        break;
+                    }
+                }
+            }
+            statements(&inner_scope, &loose, &deeper(&inner))
+        }
+    };
     format!(
         "{init}{indent}'{label}: loop {{\n{inner}if !({condition}) {{ break; }}\n{inner}'{next}: {{\n{body}{inner}}}\n{update}{indent}}}\n"
     )
