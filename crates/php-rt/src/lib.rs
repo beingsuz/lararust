@@ -23,6 +23,7 @@ pub mod object;
 mod ops;
 mod value;
 mod vars;
+mod weak;
 
 pub mod builtins;
 pub mod bytes;
