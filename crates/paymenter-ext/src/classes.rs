@@ -126,6 +126,10 @@ pub fn function(name: &str) -> Option<Constructor> {
 
 static FILES: RwLock<BTreeMap<String, Constructor>> = RwLock::new(BTreeMap::new());
 
+pub fn declarations_only(_: Vec<Value>) -> BoxFuture<'static, Result<Value>> {
+    Box::pin(async { Ok(Value::Int(1)) })
+}
+
 pub fn register_file(path: &str, run: Constructor) {
     FILES.write().expect("files").insert(path.trim_start_matches('/').to_owned(), run);
 }

@@ -174,6 +174,8 @@ fn write_package(dir: &Path, name: &str, translated: &[(String, phpx::FileOut)],
                 "    paymenter_ext::classes::register_file({relative:?}, {module}::file_{});",
                 phpx::rust_ident(relative)
             );
+        } else {
+            let _ = writeln!(register, "    paymenter_ext::classes::register_file({relative:?}, paymenter_ext::classes::declarations_only);");
         }
         for (qualified, ident) in &file.functions {
             let _ = writeln!(register, "    paymenter_ext::classes::register_function({qualified:?}, {module}::{ident});");
