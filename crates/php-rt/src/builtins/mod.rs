@@ -443,7 +443,6 @@ builtins! {
         "gc_collect_cycles" => runtime::gc_collect_cycles,
         "set_time_limit" => runtime::set_time_limit,
         "version_compare" => runtime::version_compare,
-        "constant" => runtime::constant_fn,
         "memory_get_peak_usage" => runtime::memory_get_usage,
         "get_class" => objects::get_class,
         "get_parent_class" => objects::get_parent_class,
@@ -847,6 +846,7 @@ builtins! {
         "pi" => mathfn::pi,
     }
     asynchronous {
+        "constant" => runtime::constant_fn,
         "array_find" => php84::array_find,
         "array_find_key" => php84::array_find_key,
         "array_any" => php84::array_any,

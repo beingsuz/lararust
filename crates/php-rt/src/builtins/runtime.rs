@@ -145,8 +145,14 @@ pub fn user_constant(name: &str) -> Option<Value> {
     CONSTANTS.with(|c| c.borrow().get(name).cloned())
 }
 
-pub fn constant_fn(args: &[Value]) -> Result<Value> {
+pub async fn constant_fn(args: &[Value]) -> Result<Value> {
     let name = arg(args, 0).to_php_string();
+    if let Some((class, constant)) = name.split_once("::") {
+        if let Some(value) = crate::class::class_constant(class.trim_start_matches('\\'), constant).await? {
+            return Ok(value);
+        }
+        return Err(Error::of("Error", format!("Undefined constant {name}")));
+    }
     if let Some(value) = user_constant(&name) {
         return Ok(value);
     }
