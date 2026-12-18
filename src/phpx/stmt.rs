@@ -70,7 +70,7 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
                 let name = file.text(variable).trim_start_matches('$').to_owned();
                 let _ = writeln!(
                     out,
-                    "{indent}let __ref_{} = {}::static_var({:?}, || async {{ Ok(php_rt::Value::Null) }}).await?;",
+                    "{indent}let mut __ref_{} = php_rt::Location::cell({}::static_var({:?}, || async {{ Ok(php_rt::Value::Null) }}).await?);",
                     super::rust_ident(&name),
                     file.host,
                     format!("global:{name}")
@@ -99,7 +99,7 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
                 let site = format!("{}:{}:{name}", scope.class, declaration.start_position().row + 1);
                 let _ = writeln!(
                     out,
-                    "{indent}let __ref_{} = {}::static_var({site:?}, || async {{ Ok({init}) }}).await?;",
+                    "{indent}let mut __ref_{} = php_rt::Location::cell({}::static_var({site:?}, || async {{ Ok({init}) }}).await?);",
                     super::rust_ident(&name),
                     file.host
                 );
@@ -468,7 +468,7 @@ fn foreach_by_ref(
     post.reverse();
     let written = scope.tmp("w");
     let writeback = format!(
-        "{{ let {written} = {cell}.lock().expect(\"ref\").clone(); {} *{target}.index_mut({key}.clone())? = {written}; {} }}",
+        "{{ let {written} = {cell}.get(); {} *{target}.index_mut({key}.clone())? = {written}; {} }}",
         pre.join(" "),
         post.join(" ")
     );
@@ -479,7 +479,7 @@ fn foreach_by_ref(
         .unwrap_or_default();
     let body = body.map(|b| block_inner(&body_scope, b, &deeper(&inner))).unwrap_or_default();
     format!(
-        "{indent}let {keys}: Vec<php_rt::Value> = {}.iter().into_iter().map(|(k, _)| k).collect();\n{indent}'{label}: for {key} in {keys} {{\n{inner}let {cell} = std::sync::Arc::new(std::sync::Mutex::new({}.index({key}.clone())));\n{key_assign}{inner}'{body_label}: {{\n{body}{inner}}}\n{inner}{writeback}\n{indent}}}\n",
+        "{indent}let {keys}: Vec<php_rt::Value> = {}.iter().into_iter().map(|(k, _)| k).collect();\n{indent}'{label}: for {key} in {keys} {{\n{inner}let mut {cell} = php_rt::Location::new({}.index({key}.clone()));\n{key_assign}{inner}'{body_label}: {{\n{body}{inner}}}\n{inner}{writeback}\n{indent}}}\n",
         expr(scope, iterable),
         expr(&scope.quietly(), iterable),
     )

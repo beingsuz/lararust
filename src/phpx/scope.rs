@@ -63,7 +63,7 @@ impl<'f, 's> Scope<'f, 's> {
 
     pub fn read(&self, name: &str) -> String {
         if self.is_ref(name) {
-            format!("{{ let __read = {}.lock().expect(\"ref\").clone(); __read }}", Self::cell(name))
+            format!("{}.get()", Self::cell(name))
         } else {
             format!("{}.clone()", super::var(name))
         }
@@ -71,7 +71,7 @@ impl<'f, 's> Scope<'f, 's> {
 
     pub fn write(&self, name: &str, value: &str) -> String {
         if self.is_ref(name) {
-            format!("{{ let __written = {value}; *{}.lock().expect(\"ref\") = __written; }}", Self::cell(name))
+            format!("{{ let __written = {value}; {}.set(__written)?; }}", Self::cell(name))
         } else {
             format!("{} = {value};", super::var(name))
         }
@@ -79,7 +79,7 @@ impl<'f, 's> Scope<'f, 's> {
 
     pub fn place_var(&self, name: &str) -> String {
         if self.is_ref(name) {
-            format!("(&mut *{}.lock().expect(\"ref\"))", Self::cell(name))
+            format!("(&mut *{}.lock()?)", Self::cell(name))
         } else {
             format!("(&mut {})", super::var(name))
         }
@@ -87,10 +87,14 @@ impl<'f, 's> Scope<'f, 's> {
 
     pub fn declare(&self, name: &str, value: &str) -> String {
         if self.is_ref(name) {
-            format!("let {} = std::sync::Arc::new(std::sync::Mutex::new({value}));", Self::cell(name))
+            format!("let mut {} = php_rt::Location::new({value});", Self::cell(name))
         } else {
             format!("let mut {} = {value};", super::var(name))
         }
+    }
+
+    pub fn location(&self, name: &str) -> String {
+        Self::cell(name)
     }
 
     pub fn quietly(&self) -> Self {
@@ -216,6 +220,24 @@ pub fn by_ref_captures(file: &File, node: Node, out: &mut BTreeSet<String>) {
                 };
                 if let Some(by_ref) = by_ref {
                     out.insert(file.text(by_ref).trim_start_matches(['&', ' ']).trim_start_matches('$').to_owned());
+                }
+            }
+        }
+        if child.kind() == "reference_assignment_expression" {
+            for side in ["left", "right"] {
+                let mut target = child.child_by_field_name(side);
+                while let Some(node) = target {
+                    match node.kind() {
+                        "variable_name" => {
+                            let name = file.text(node).trim_start_matches('$').to_owned();
+                            if name != "this" {
+                                out.insert(name);
+                            }
+                            break;
+                        }
+                        "subscript_expression" => target = node.named_child(0),
+                        _ => break,
+                    }
                 }
             }
         }

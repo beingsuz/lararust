@@ -81,6 +81,7 @@ pub fn expr(scope: &Scope, node: Node) -> String {
                 None => NULL.into(),
             }
         }
+        "reference_assignment_expression" => reference_assignment(scope, node),
         "clone_expression" => {
             let value = node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into());
             format!("{value}.clone_value().await?")
@@ -1089,7 +1090,7 @@ fn closure(scope: &Scope, node: Node) -> String {
         .iter()
         .map(|c| {
             if scope.refs.contains(c) {
-                format!("let __ref_{0} = __cap_{0};\n", super::rust_ident(c))
+                format!("let mut __ref_{0} = __cap_{0};\n", super::rust_ident(c))
             } else {
                 format!("let mut {} = __cap_{};\n", var(c), super::rust_ident(c))
             }
@@ -1258,4 +1259,40 @@ fn require(scope: &Scope, node: Node) -> String {
     };
     let path = normalize_path(&target);
     format!("file_{}(vec![]).await?", super::rust_ident(&path))
+}
+
+fn location_of(scope: &Scope, node: Node) -> Option<String> {
+    let file = scope.file;
+    match node.kind() {
+        "variable_name" if file.text(node) != "$this" => Some(scope.location(file.text(node))).map(|l| format!("{l}.clone()")),
+        "subscript_expression" => {
+            let parts: Vec<Node> = node.named_children(&mut node.walk()).collect();
+            let base = location_of(scope, *parts.first()?)?;
+            Some(match parts.get(1) {
+                Some(key) => format!("{base}.child({})", expr(scope, *key)),
+                None => format!("{base}.append()?"),
+            })
+        }
+        "member_access_expression" => {
+            let object = expr(scope, node.child_by_field_name("object")?);
+            let name = property_name(scope, node);
+            Some(format!("php_rt::Location::prop(&{object}, &{name})?"))
+        }
+        _ => None,
+    }
+}
+
+fn reference_assignment(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let (Some(left), Some(right)) = (node.child_by_field_name("left"), node.child_by_field_name("right")) else {
+        return file.unsupported(node, "reference assignment");
+    };
+    if left.kind() != "variable_name" {
+        return file.unsupported(node, "reference assignment into a non-variable");
+    }
+    let Some(target) = location_of(scope, right) else {
+        return file.unsupported(node, "reference to this expression");
+    };
+    let cell = scope.location(file.text(left));
+    format!("{{ {cell} = {target}; {cell}.get() }}")
 }
