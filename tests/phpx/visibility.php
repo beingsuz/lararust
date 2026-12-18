@@ -1,0 +1,30 @@
+<?php
+
+namespace Cases;
+
+class VisBase
+{
+    private $secret = 's';
+    protected $shared = 'p';
+    public $open = 'o';
+}
+
+class VisChild extends VisBase
+{
+    private $own = 'c';
+
+    public function __construct(protected int $count = 2, private ?string $tag = null)
+    {
+    }
+}
+
+class Visibility
+{
+    public function run()
+    {
+        $child = new VisChild();
+        $data = serialize($child);
+        $back = unserialize($data);
+        return [str_replace("\0", '~', $data), $back == $child, str_replace("\0", '~', serialize(new VisBase()))];
+    }
+}

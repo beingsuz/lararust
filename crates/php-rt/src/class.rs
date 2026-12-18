@@ -75,6 +75,7 @@ pub struct ClassDef {
     pub method_meta: fn(&str) -> Option<MethodMeta>,
     pub method_names: &'static [&'static str],
     pub property_names: &'static [&'static str],
+    pub property_visibility: &'static [(&'static str, Visibility)],
     pub constant_names: &'static [&'static str],
     pub attributes: Option<Attributes>,
     pub init_props: Option<InitProps>,
@@ -108,6 +109,7 @@ impl ClassDef {
             method_meta: no_meta,
             method_names: &[],
             property_names: &[],
+            property_visibility: &[],
             constant_names: &[],
             attributes: None,
             init_props: None,
@@ -446,6 +448,26 @@ impl Object for Instance {
     }
 }
 
+pub fn property_scope(class_name: &str, property: &str) -> (Visibility, &'static str) {
+    for def in ancestry(class_name) {
+        if let Some((_, visibility)) = def.property_visibility.iter().find(|(name, _)| *name == property) {
+            return (*visibility, def.name);
+        }
+        if def.property_names.contains(&property) {
+            return (Visibility::Public, def.name);
+        }
+    }
+    (Visibility::Public, "")
+}
+
+pub fn mangled_property(class_name: &str, property: &str) -> String {
+    match property_scope(class_name, property) {
+        (Visibility::Protected, _) => format!("\0*\0{property}"),
+        (Visibility::Private, owner) => format!("\0{owner}\0{property}"),
+        _ => property.to_owned(),
+    }
+}
+
 pub fn declared_props(target: &Value) -> Option<Value> {
     let Value::Object(o) = target else { return None };
     let instance = o.0.as_instance()?;
@@ -501,6 +523,7 @@ pub fn reset_request_state() {
     STATICS.with(|statics| statics.borrow_mut().clear());
     crate::sapi::reset();
     crate::builtins::runtime::reset();
+    crate::builtins::mbstring::reset();
 }
 
 pub async fn static_prop_cell(class_name: &str, name: &str) -> Result<Cell> {

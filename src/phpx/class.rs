@@ -123,11 +123,16 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
     let interface_list = interfaces.iter().map(|i| format!("{i:?}")).collect::<Vec<_>>().join(", ");
     let _ = writeln!(
         out,
-        "pub struct {ident};\n\npub static DEF_{ident}: php_rt::ClassDef = php_rt::ClassDef {{\n    parent: {:?},\n    interfaces: &[{interface_list}],\n    traits: &[{}],\n    is_abstract: {is_abstract},\n    is_interface: {is_interface},\n    is_final: {is_final},\n    methods: {ident}::lookup,\n    method_meta: {ident}::meta,\n    method_names: &[{}],\n    property_names: &[{}],\n    constant_names: &[{}],\n    attributes: Some({ident}::attributes_fn),\n    init_props: Some({ident}::init_props),\n    constants: {ident}::constants_fn,\n    statics: {ident}::statics_fn,\n    ..php_rt::ClassDef::new({fqcn:?})\n}};\n",
+        "pub struct {ident};\n\npub static DEF_{ident}: php_rt::ClassDef = php_rt::ClassDef {{\n    parent: {:?},\n    interfaces: &[{interface_list}],\n    traits: &[{}],\n    is_abstract: {is_abstract},\n    is_interface: {is_interface},\n    is_final: {is_final},\n    methods: {ident}::lookup,\n    method_meta: {ident}::meta,\n    method_names: &[{}],\n    property_names: &[{}],\n    property_visibility: &[{}],\n    constant_names: &[{}],\n    attributes: Some({ident}::attributes_fn),\n    init_props: Some({ident}::init_props),\n    constants: {ident}::constants_fn,\n    statics: {ident}::statics_fn,\n    ..php_rt::ClassDef::new({fqcn:?})\n}};\n",
         parent.as_deref(),
         quoted(&used_traits(file, &members)),
         quoted(&all_methods.iter().filter_map(|m| m.child_by_field_name("name")).map(|n| file.text(n).to_owned()).collect::<Vec<_>>()),
         quoted(&property_names(file, &members, &methods)),
+        property_visibility(file, &members, &methods)
+            .iter()
+            .map(|(name, visibility)| format!("({name:?}, php_rt::class::Visibility::{visibility})"))
+            .collect::<Vec<_>>()
+            .join(", "),
         quoted(&constant_names(file, &members)),
     );
     out.push_str(&reflection_code(&scope, &ident, node, &all_methods));
@@ -477,6 +482,40 @@ fn property_names(file: &File, members: &[Node], methods: &[Node]) -> Vec<String
         }
     }
     names
+}
+
+fn visibility_of(file: &File, node: Node) -> Option<&'static str> {
+    let mut cursor = node.walk();
+    let modifier = node.named_children(&mut cursor).find(|c| c.kind() == "visibility_modifier")?;
+    match file.text(modifier).to_ascii_lowercase().as_str() {
+        "private" => Some("Private"),
+        "protected" => Some("Protected"),
+        _ => None,
+    }
+}
+
+fn property_visibility(file: &File, members: &[Node], methods: &[Node]) -> Vec<(String, &'static str)> {
+    let mut out = Vec::new();
+    for member in members.iter().filter(|m| m.kind() == "property_declaration") {
+        let Some(visibility) = visibility_of(file, *member) else { continue };
+        for element in member.named_children(&mut member.walk()).filter(|e| e.kind() == "property_element") {
+            if let Some(name) = element.child_by_field_name("name") {
+                out.push((file.text(name).trim_start_matches('$').to_owned(), visibility));
+            }
+        }
+    }
+    for method in methods {
+        if method.child_by_field_name("name").is_some_and(|n| file.text(n).eq_ignore_ascii_case("__construct"))
+            && let Some(params) = method.child_by_field_name("parameters")
+        {
+            for param in params.named_children(&mut params.walk()).filter(|p| p.kind() == "property_promotion_parameter") {
+                if let (Some(name), Some(visibility)) = (param.child_by_field_name("name"), visibility_of(file, param)) {
+                    out.push((file.text(name).trim_start_matches('$').to_owned(), visibility));
+                }
+            }
+        }
+    }
+    out
 }
 
 fn constant_names(file: &File, members: &[Node]) -> Vec<String> {
