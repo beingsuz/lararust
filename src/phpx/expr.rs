@@ -446,7 +446,7 @@ fn array(scope: &Scope, node: Node) -> String {
         let pushes: String = items
             .iter()
             .map(|i| match i.strip_prefix("php_rt::Spread") {
-                Some(spread) => format!("__a.spread({spread})?; "),
+                Some(spread) => format!("__a.spread({spread}).await?; "),
                 None => format!("__a.entry{i}; "),
             })
             .collect();
@@ -932,7 +932,7 @@ fn vec_args(values: &[String]) -> String {
     let mut body = String::from("{ let mut __args: Vec<php_rt::Value> = Vec::new(); ");
     for value in values {
         match value.strip_prefix(SPREAD) {
-            Some(spread) => body.push_str(&format!("__args.extend(php_rt::spread_args(&{spread})?); ")),
+            Some(spread) => body.push_str(&format!("__args.extend(php_rt::spread_args(&{spread}).await?); ")),
             None => body.push_str(&format!("__args.push({value}); ")),
         }
     }
