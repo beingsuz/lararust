@@ -534,7 +534,6 @@ fn property_name(scope: &Scope, node: Node) -> String {
 }
 
 fn arguments<'t>(scope: &Scope, node: Option<Node<'t>>) -> (Vec<String>, Vec<Node<'t>>, bool) {
-    let file = scope.file;
     let mut values = Vec::new();
     let mut nodes = Vec::new();
     let mut flagged = false;
@@ -1157,6 +1156,25 @@ fn static_path(scope: &Scope, node: Node) -> Option<String> {
             Some(dir)
         }
         "parenthesized_expression" => static_path(scope, node.named_child(0)?),
+        "function_call_expression" => {
+            let name = file.text(node.child_by_field_name("function")?).trim_start_matches('\\').to_ascii_lowercase();
+            let prefix = match name.as_str() {
+                "base_path" => "",
+                "app_path" => "app/",
+                "database_path" => "database/",
+                "resource_path" => "resources/",
+                "config_path" => "config/",
+                "public_path" => "public/",
+                _ => return None,
+            };
+            let args = node.child_by_field_name("arguments")?;
+            let argument = args.named_children(&mut args.walk()).find(|a| a.kind() == "argument");
+            let rest = match argument {
+                Some(a) => static_path(scope, a.named_child(0)?)?,
+                None => String::new(),
+            };
+            Some(format!("{prefix}{}", rest.trim_start_matches('/')))
+        }
         "binary_expression" if node.child_by_field_name("operator").is_some_and(|o| file.text(o) == ".") => {
             let left = static_path(scope, node.child_by_field_name("left")?)?;
             let right = static_path(scope, node.child_by_field_name("right")?)?;
@@ -1183,7 +1201,8 @@ fn normalize_path(path: &str) -> String {
 fn require(scope: &Scope, node: Node) -> String {
     let file = scope.file;
     let Some(target) = node.named_child(0).and_then(|t| static_path(scope, t)) else {
-        return file.unsupported(node, "require with a dynamic path");
+        let path = node.named_child(0).map(|t| expr(scope, t)).unwrap_or_else(|| NULL.into());
+        return format!("{}::require_file(&{path}.to_php_string()).await?", file.host);
     };
     let path = normalize_path(&target);
     format!("file_{}(vec![]).await?", super::rust_ident(&path))

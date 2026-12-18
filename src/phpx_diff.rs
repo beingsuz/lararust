@@ -95,10 +95,14 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
     let mut cases = Vec::new();
     let mut registrations = String::new();
     let mut unsupported = Vec::new();
+    let mut traits = phpx::Traits::new();
+    for file in &files {
+        phpx::collect_traits(&std::fs::read_to_string(file)?, &mut traits);
+    }
     for file in &files {
         let source = std::fs::read_to_string(file)?;
         let id = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let translated = phpx::translate(&source, &phpx::Options { host: "__host".into(), file_id: id.clone() });
+        let translated = phpx::translate(&source, &phpx::Options { host: "__host".into(), file_id: id.clone(), traits: traits.clone() });
         unsupported.extend(translated.unsupported.iter().map(|u| format!("{id}: {u}")));
         let module = phpx::rust_ident(&id);
         let _ = writeln!(code, "pub mod {module} {{\nuse super::__host;\n");

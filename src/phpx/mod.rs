@@ -10,15 +10,123 @@ use tree_sitter::{Node, Parser};
 
 pub use class::ClassOut;
 
+#[derive(Debug, Clone, Default)]
+pub struct TraitSource {
+    pub body: String,
+    pub uses: BTreeMap<String, String>,
+}
+
+pub type Traits = BTreeMap<String, TraitSource>;
+
 pub struct Options {
     pub host: String,
     pub file_id: String,
+    pub traits: Traits,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { host: "__host".into(), file_id: "file".into() }
+        Self { host: "__host".into(), file_id: "file".into(), traits: Traits::new() }
     }
+}
+
+fn parse(source: &str) -> tree_sitter::Tree {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_php::LANGUAGE_PHP.into())
+        .expect("php grammar");
+    parser.parse(source, None).expect("parse")
+}
+
+fn scan<'s>(source: &'s str) -> File<'s> {
+    File {
+        src: source.as_bytes(),
+        host: String::new(),
+        namespace: RefCell::new(String::new()),
+        uses: RefCell::new(BTreeMap::new()),
+        unsupported: RefCell::new(Vec::new()),
+        anonymous: RefCell::new(Vec::new()),
+        functions: RefCell::new(Vec::new()),
+        pending_uses: RefCell::new(BTreeMap::new()),
+        file_id: String::new(),
+    }
+}
+
+fn walk_declarations<'t>(file: &File, node: Node<'t>, found: &mut Vec<Node<'t>>, kind: &str) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
+            "namespace_definition" => {
+                if let Some(name) = child.child_by_field_name("name") {
+                    *file.namespace.borrow_mut() = file.text(name).to_owned();
+                }
+                if let Some(body) = child.child_by_field_name("body") {
+                    walk_declarations(file, body, found, kind);
+                }
+            }
+            "namespace_use_declaration" => file.collect_uses(child),
+            k if k == kind => found.push(child),
+            _ => {}
+        }
+    }
+}
+
+pub fn collect_traits(source: &str, into: &mut Traits) {
+    let tree = parse(source);
+    let file = scan(source);
+    let mut found = Vec::new();
+    walk_declarations(&file, tree.root_node(), &mut found, "trait_declaration");
+    for node in found {
+        let Some(name) = node.child_by_field_name("name") else { continue };
+        let Some(body) = node.child_by_field_name("body") else { continue };
+        let text = file.text(body);
+        let inner = text.strip_prefix('{').and_then(|t| t.strip_suffix('}')).unwrap_or(text);
+        let namespace = file.namespace.borrow().clone();
+        let fqcn = if namespace.is_empty() { file.text(name).to_owned() } else { format!("{namespace}\\{}", file.text(name)) };
+        let mut uses = file.uses.borrow().clone();
+        uses.insert(file.text(name).to_ascii_lowercase(), fqcn.clone());
+        into.insert(fqcn.to_ascii_lowercase(), TraitSource { body: inner.to_owned(), uses });
+    }
+}
+
+fn inline_traits(source: &str, traits: &Traits, merged_uses: &mut BTreeMap<String, String>) -> Option<String> {
+    let tree = parse(source);
+    let file = scan(source);
+    let mut classes = Vec::new();
+    walk_declarations(&file, tree.root_node(), &mut classes, "class_declaration");
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for class in classes {
+        let Some(body) = class.child_by_field_name("body") else { continue };
+        for member in body.named_children(&mut body.walk()).filter(|m| m.kind() == "use_declaration") {
+            let mut replacement = String::new();
+            let mut all_known = true;
+            for name in member.named_children(&mut member.walk()).filter(|n| matches!(n.kind(), "name" | "qualified_name")) {
+                let fqcn = file.resolve(file.text(name));
+                match traits.get(&fqcn.to_ascii_lowercase()) {
+                    Some(source) => {
+                        replacement.push_str(&source.body);
+                        replacement.push('\n');
+                        for (alias, full) in &source.uses {
+                            merged_uses.entry(alias.clone()).or_insert_with(|| full.clone());
+                        }
+                    }
+                    None => all_known = false,
+                }
+            }
+            if all_known && !replacement.is_empty() {
+                edits.push((member.start_byte(), member.end_byte(), replacement));
+            }
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let mut out = source.to_owned();
+    edits.sort_by(|a, b| b.0.cmp(&a.0));
+    for (start, end, text) in edits {
+        out.replace_range(start..end, &text);
+    }
+    Some(out)
 }
 
 #[derive(Debug, Default)]
@@ -31,11 +139,16 @@ pub struct FileOut {
 }
 
 pub fn translate(source: &str, options: &Options) -> FileOut {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_php::LANGUAGE_PHP.into())
-        .expect("php grammar");
-    let tree = parser.parse(source, None).expect("parse");
+    let mut merged_uses = BTreeMap::new();
+    let mut expanded = source.to_owned();
+    for _ in 0..8 {
+        match inline_traits(&expanded, &options.traits, &mut merged_uses) {
+            Some(next) => expanded = next,
+            None => break,
+        }
+    }
+    let source = expanded.as_str();
+    let tree = parse(source);
     let file = File {
         src: source.as_bytes(),
         host: options.host.clone(),
@@ -44,10 +157,12 @@ pub fn translate(source: &str, options: &Options) -> FileOut {
         unsupported: RefCell::new(Vec::new()),
         anonymous: RefCell::new(Vec::new()),
         functions: RefCell::new(Vec::new()),
+        pending_uses: RefCell::new(BTreeMap::new()),
         file_id: options.file_id.clone(),
     };
     let mut classes = Vec::new();
     let mut statements = Vec::new();
+    file.pending_uses.replace(merged_uses);
     file.visit_top(tree.root_node(), &mut classes, &mut statements);
     let mut main = (!statements.is_empty()).then(|| file.main(&statements));
     let functions: Vec<(String, String, String)> = file.functions.take();
@@ -73,6 +188,7 @@ pub(crate) struct File<'s> {
     pub unsupported: RefCell<Vec<String>>,
     pub anonymous: RefCell<Vec<ClassOut>>,
     pub functions: RefCell<Vec<(String, String, String)>>,
+    pub pending_uses: RefCell<BTreeMap<String, String>>,
     pub file_id: String,
 }
 
@@ -84,8 +200,8 @@ impl<'s> File<'s> {
         name
     }
 
-    fn function(&self, node: Node) {
-        let Some(name) = node.child_by_field_name("name").map(|n| self.text(n).to_owned()) else { return };
+    pub fn function(&self, node: Node) -> (String, String) {
+        let name = node.child_by_field_name("name").map(|n| self.text(n).to_owned()).unwrap_or_default();
         let namespace = self.namespace.borrow().clone();
         let qualified = if namespace.is_empty() { name.clone() } else { format!("{namespace}\\{name}") };
         let ident = format!("fn_{}", rust_ident(&qualified.to_ascii_lowercase()));
@@ -105,7 +221,8 @@ impl<'s> File<'s> {
             code.push_str(&stmt::block_inner(&scope, body, "        "));
         }
         code.push_str("        #[allow(unreachable_code)]\n        Ok(php_rt::Value::Null)\n    })\n}\n");
-        self.functions.borrow_mut().push((qualified, ident, code));
+        self.functions.borrow_mut().push((qualified.clone(), ident.clone(), code));
+        (qualified, ident)
     }
 
     fn main(&self, statements: &[Node]) -> String {
@@ -181,9 +298,18 @@ impl<'s> File<'s> {
                     }
                 }
                 "namespace_use_declaration" => self.collect_uses(child),
-                "class_declaration" | "enum_declaration" => classes.push(class::translate(self, child)),
+                "class_declaration" | "enum_declaration" => {
+                    let extra = self.pending_uses.borrow().clone();
+                    for (alias, full) in extra {
+                        self.uses.borrow_mut().entry(alias).or_insert(full);
+                    }
+                    classes.push(class::translate(self, child))
+                }
+                "trait_declaration" | "interface_declaration" => {}
                 "php_tag" | "comment" | "text_interpolation" | "declare_statement" => {}
-                "function_definition" => self.function(child),
+                "function_definition" => {
+                    self.function(child);
+                }
                 _ => statements.push(child),
             }
         }

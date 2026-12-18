@@ -120,6 +120,12 @@ enum Cmd {
     Doctor,
     #[command(about = "Translate one PHP file to Rust over php-rt and print it")]
     Translate { file: PathBuf },
+    #[command(about = "Translate every PHP file under a project and report coverage")]
+    TranslateDir {
+        root: PathBuf,
+        #[arg(long, num_args = 1.., default_values_t = vec!["app".to_owned(), "extensions".to_owned()])]
+        include: Vec<String>,
+    },
     #[command(about = "Convert a Paymenter extension folder into a Rust crate")]
     Ext {
         dir: PathBuf,
@@ -322,6 +328,38 @@ fn run(cli: Cli) -> Result<()> {
             php_url,
         } => serve(&rust_app, port, php_url)?,
         Cmd::Doctor => doctor()?,
+        Cmd::TranslateDir { root, include } => {
+            let files: Vec<PathBuf> = include
+                .iter()
+                .flat_map(|dir| walkdir::WalkDir::new(root.join(dir)).into_iter().filter_map(|e| e.ok()))
+                .map(|e| e.into_path())
+                .filter(|p| p.extension().is_some_and(|e| e == "php") && !p.to_string_lossy().ends_with(".blade.php"))
+                .collect();
+            let mut traits = phpx::Traits::new();
+            for file in &files {
+                phpx::collect_traits(&std::fs::read_to_string(file).unwrap_or_default(), &mut traits);
+            }
+            let mut clean = 0;
+            let mut constructs = std::collections::BTreeMap::<String, usize>::new();
+            for file in &files {
+                let source = std::fs::read_to_string(file)?;
+                let relative = file.strip_prefix(&root).unwrap_or(file).display().to_string();
+                let options = phpx::Options { host: "__host".into(), file_id: relative.clone(), traits: traits.clone() };
+                let translated = phpx::translate(&source, &options);
+                if translated.unsupported.is_empty() {
+                    clean += 1;
+                }
+                for item in &translated.unsupported {
+                    let kind = item.splitn(3, ": ").nth(1).unwrap_or(item).to_owned();
+                    *constructs.entry(kind).or_default() += 1;
+                    eprintln!("{relative}: {item}");
+                }
+            }
+            println!("{} files, {clean} clean, {} with gaps", files.len(), files.len() - clean);
+            for (kind, count) in constructs {
+                println!("  {count:4} {kind}");
+            }
+        }
         Cmd::Translate { file } => {
             let source = std::fs::read_to_string(&file)?;
             let translated = phpx::translate(&source, &phpx::Options::default());

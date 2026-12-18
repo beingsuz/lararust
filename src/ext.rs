@@ -54,10 +54,14 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
     let mut mains = Vec::new();
     let mut functions: Vec<(String, String)> = Vec::new();
     let mut unsupported = Vec::new();
+    let mut traits = phpx::Traits::new();
+    for file in &files {
+        phpx::collect_traits(&std::fs::read_to_string(file).unwrap_or_default(), &mut traits);
+    }
     for file in &files {
         let source = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
         let relative = file.strip_prefix(dir).unwrap_or(file).display().to_string();
-        let options = phpx::Options { host: "__host".into(), file_id: relative.clone() };
+        let options = phpx::Options { host: "__host".into(), file_id: relative.clone(), traits: traits.clone() };
         let translated = phpx::translate(&source, &options);
         unsupported.extend(translated.unsupported.into_iter().map(|u| format!("{relative}: {u}")));
         classes.extend(translated.classes);
@@ -131,7 +135,7 @@ fn lib_rs(
     let _ = writeln!(out, "pub const CLASS: &str = {:?};", main.map(|c| c.fqcn.as_str()).unwrap_or_default());
     let meta_items: Vec<String> = meta.iter().map(|(k, v)| format!("({k:?}, {v:?})")).collect();
     let _ = writeln!(out, "pub const META: &[(&str, &str)] = &[{}];\n", meta_items.join(", "));
-    out.push_str("pub fn register() {\n");
+    out.push_str("pub fn register() {\n    for (path, run) in FILES {\n        paymenter_ext::classes::register_file(path, *run);\n    }\n");
     for (qualified, ident) in functions {
         let _ = writeln!(out, "    paymenter_ext::classes::register_function({qualified:?}, {ident});");
     }

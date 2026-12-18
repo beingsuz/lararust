@@ -53,6 +53,10 @@ pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
         "try_statement" => try_statement(scope, node, indent),
         "break_statement" | "continue_statement" => jump(scope, node, indent),
         "unset_statement" => unset(scope, node, indent),
+        "function_definition" => {
+            let (qualified, ident) = file.function(node);
+            format!("{indent}{}::define_function({qualified:?}, {ident});\n", file.host)
+        }
         "function_static_declaration" => {
             let mut out = String::new();
             for declaration in node.named_children(&mut node.walk()) {
