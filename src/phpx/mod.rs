@@ -449,7 +449,7 @@ pub fn translate(source: &str, options: &Options) -> FileOut {
     };
     let mut classes = Vec::new();
     let mut statements = Vec::new();
-    file.pending_uses.replace(merged_uses);
+    let _ = merged_uses;
     file.visit_top(tree.root_node(), &mut classes, &mut statements);
     let mut main = (!statements.is_empty()).then(|| file.main(&statements));
     let mut functions: Vec<(String, String, String)> = file.functions.take();
