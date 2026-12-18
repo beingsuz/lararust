@@ -52,6 +52,125 @@ fn trace(php_app: &Path, uris: &[String]) -> Result<Vec<PathBuf>> {
     Ok(files.into_iter().map(PathBuf::from).collect())
 }
 
+const AUTOLOAD_PHP: &str = r#"<?php
+$dir = $argv[1] . '/vendor/composer/';
+echo "\n__LARARUST__" . json_encode([
+    'psr4' => require $dir . 'autoload_psr4.php',
+    'psr0' => require $dir . 'autoload_namespaces.php',
+    'classmap' => require $dir . 'autoload_classmap.php',
+]);
+"#;
+
+struct Autoload {
+    psr4: Vec<(String, Vec<PathBuf>)>,
+    psr0: Vec<(String, Vec<PathBuf>)>,
+    classmap: BTreeMap<String, PathBuf>,
+}
+
+impl Autoload {
+    fn load(php_app: &Path) -> Result<Self> {
+        let script = std::env::temp_dir().join(format!("lararust-autoload-{}.php", std::process::id()));
+        std::fs::write(&script, AUTOLOAD_PHP)?;
+        let output = Command::new(php::php_binary()).arg(&script).arg(php_app).current_dir(php_app).output()?;
+        let _ = std::fs::remove_file(&script);
+        let text = String::from_utf8_lossy(&output.stdout);
+        let payload = text.rsplit_once("__LARARUST__").map(|(_, p)| p.trim()).context("autoload maps unreadable")?;
+        let maps: serde_json::Value = serde_json::from_str(payload)?;
+        let prefixes = |key: &str| -> Vec<(String, Vec<PathBuf>)> {
+            let mut out: Vec<(String, Vec<PathBuf>)> = maps[key]
+                .as_object()
+                .map(|m| {
+                    m.iter()
+                        .map(|(prefix, dirs)| {
+                            let dirs = dirs.as_array().map(|d| d.iter().filter_map(|x| x.as_str()).map(PathBuf::from).collect()).unwrap_or_default();
+                            (prefix.to_ascii_lowercase(), dirs)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            out.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
+            out
+        };
+        let classmap = maps["classmap"]
+            .as_object()
+            .map(|m| m.iter().filter_map(|(k, v)| Some((k.to_ascii_lowercase(), PathBuf::from(v.as_str()?)))).collect())
+            .unwrap_or_default();
+        Ok(Self { psr4: prefixes("psr4"), psr0: prefixes("psr0"), classmap })
+    }
+
+    fn locate(&self, class: &str) -> Option<PathBuf> {
+        let lower = class.to_ascii_lowercase();
+        if let Some(path) = self.classmap.get(&lower) {
+            return Some(path.clone());
+        }
+        for (prefix, dirs) in &self.psr4 {
+            if let Some(rest) = class.get(prefix.len()..).filter(|_| lower.starts_with(prefix.as_str())) {
+                for dir in dirs {
+                    let path = dir.join(format!("{}.php", rest.replace('\\', "/")));
+                    if path.is_file() {
+                        return Some(path);
+                    }
+                }
+            }
+        }
+        for (prefix, dirs) in &self.psr0 {
+            if lower.starts_with(prefix.as_str()) {
+                for dir in dirs {
+                    let path = dir.join(format!("{}.php", class.replace(['\\', '_'], "/")));
+                    if path.is_file() {
+                        return Some(path);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+fn dev_packages(php_app: &Path) -> Vec<PathBuf> {
+    let manifest: serde_json::Value = std::fs::read(php_app.join("composer.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    manifest["require-dev"]
+        .as_object()
+        .map(|m| m.keys().filter(|k| k.contains('/')).map(|k| php_app.join("vendor").join(k)).collect())
+        .unwrap_or_default()
+}
+
+fn production_file(php_app: &Path, dev: &[PathBuf], path: &Path) -> bool {
+    let vendor = php_app.join("vendor");
+    if !path.starts_with(&vendor) {
+        return true;
+    }
+    let relative = path.strip_prefix(&vendor).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    !dev.iter().any(|d| path.starts_with(d))
+        && !relative.split('/').any(|part| matches!(part, "Testing" | "tests" | "Tests" | "test" | "Test"))
+}
+
+fn close_over_references(php_app: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
+    let autoload = Autoload::load(php_app)?;
+    let dev = dev_packages(php_app);
+    let mut seen = BTreeSet::new();
+    let mut queue: Vec<PathBuf> = files.iter().cloned().collect();
+    while let Some(file) = queue.pop() {
+        let source = String::from_utf8_lossy(&std::fs::read(&file).unwrap_or_default()).into_owned();
+        for class in phpx::referenced_classes(&source) {
+            if !seen.insert(class.to_ascii_lowercase()) {
+                continue;
+            }
+            if let Some(path) = autoload.locate(&class)
+                && path.starts_with(php_app)
+                && production_file(php_app, &dev, &path)
+                && files.insert(path.clone())
+            {
+                queue.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     walkdir::WalkDir::new(dir)
         .into_iter()
@@ -90,6 +209,9 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     }
     files.insert(php_app.join("public/index.php"));
     files.retain(|p| p.exists());
+    let before = files.len();
+    close_over_references(&php_app, &mut files)?;
+    println!("Added {} files reachable through class references", files.len() - before);
     let mut traits = phpx::Traits::new();
     for file in &files {
         phpx::collect_traits(&String::from_utf8_lossy(&std::fs::read(file).unwrap_or_default()), &mut traits);

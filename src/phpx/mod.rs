@@ -74,6 +74,60 @@ fn walk_declarations<'t>(file: &File, node: Node<'t>, found: &mut Vec<Node<'t>>,
     }
 }
 
+pub fn referenced_classes(source: &str) -> BTreeSet<String> {
+    let tree = parse(source);
+    let file = scan(source);
+    let mut out = BTreeSet::new();
+    collect_references(&file, tree.root_node(), &mut out);
+    out
+}
+
+fn collect_references(file: &File, node: Node, out: &mut BTreeSet<String>) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
+            "namespace_definition" => {
+                if let Some(name) = child.child_by_field_name("name") {
+                    *file.namespace.borrow_mut() = file.text(name).to_owned();
+                }
+                if let Some(body) = child.child_by_field_name("body") {
+                    collect_references(file, body, out);
+                }
+                continue;
+            }
+            "namespace_use_declaration" => {
+                file.collect_uses(child);
+                continue;
+            }
+            "name" | "qualified_name" => {
+                let parent = child.parent().map(|p| p.kind()).unwrap_or_default();
+                if matches!(
+                    parent,
+                    "object_creation_expression"
+                        | "scoped_call_expression"
+                        | "class_constant_access_expression"
+                        | "scoped_property_access_expression"
+                        | "base_clause"
+                        | "class_interface_clause"
+                        | "use_declaration"
+                        | "named_type"
+                        | "type_list"
+                        | "binary_expression"
+                        | "attribute"
+                        | "catch_clause"
+                ) {
+                    let text = file.text(child);
+                    if !matches!(text.to_ascii_lowercase().as_str(), "self" | "static" | "parent") {
+                        out.insert(file.resolve(text));
+                    }
+                }
+            }
+            _ => {}
+        }
+        collect_references(file, child, out);
+    }
+}
+
 pub fn collect_traits(source: &str, into: &mut Traits) {
     let tree = parse(source);
     let file = scan(source);
