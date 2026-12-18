@@ -148,14 +148,21 @@ impl Value {
         match self {
             Value::Array(a) => a.get(&key).cloned().unwrap_or_default(),
             Value::Str(s) => {
+                let integral = match &key {
+                    Value::Int(i) => Some(*i),
+                    Value::Bool(b) => Some(i64::from(*b)),
+                    Value::Float(f) if f.fract() == 0.0 => Some(*f as i64),
+                    Value::Str(text) => text.parse::<i64>().ok().filter(|i| i.to_string() == *text),
+                    _ => None,
+                };
+                let Some(i) = integral else { return Value::Null };
                 let bytes = crate::bytes::to_bytes(s);
                 let len = bytes.len() as i64;
-                let i = key.to_int();
                 let i = if i < 0 { len + i } else { i };
                 if (0..len).contains(&i) {
                     Value::Str(crate::bytes::from_bytes(&bytes[i as usize..=i as usize]))
                 } else {
-                    Value::Str(String::new())
+                    Value::Null
                 }
             }
             Value::Object(o) => o.get(&key.to_php_string()),
