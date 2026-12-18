@@ -24,6 +24,8 @@ foreach (json_decode($uris, true) as $uri) {
 echo "\n__LARARUST__" . json_encode(get_included_files());
 "#;
 
+const CHUNK_FILES: usize = 250;
+
 const MAIN_RS: &str = include_str!("../assets/app_main.rs");
 
 pub struct Built {
@@ -291,11 +293,15 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     let mut dependencies = String::new();
     let mut registrations = String::new();
     for (package, translated) in &packages {
-        let name = crate_name(package);
-        write_package(&out.join("packages").join(&name), &name, translated, &crates)?;
-        members.push(format!("\"packages/{name}\""));
-        let _ = writeln!(dependencies, "{name} = {{ path = \"packages/{name}\" }}");
-        let _ = writeln!(registrations, "    {}::register();", name.replace('-', "_"));
+        let chunks: Vec<&[(String, phpx::FileOut)]> = translated.chunks(CHUNK_FILES).collect();
+        for (index, chunk) in chunks.iter().enumerate() {
+            let base = crate_name(package);
+            let name = if chunks.len() == 1 { base } else { format!("{base}-part{index}") };
+            write_package(&out.join("packages").join(&name), &name, chunk, &crates)?;
+            members.push(format!("\"packages/{name}\""));
+            let _ = writeln!(dependencies, "{name} = {{ path = \"packages/{name}\" }}");
+            let _ = writeln!(registrations, "    {}::register();", name.replace('-', "_"));
+        }
     }
     std::fs::create_dir_all(out.join("src"))?;
     write_if_changed(
