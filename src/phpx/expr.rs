@@ -947,7 +947,17 @@ fn own_call(scope: &Scope, method: &str, args_node: Option<Node>, values: &[Stri
     let named = argument_names(scope, args_node).iter().any(Option::is_some);
     let lower = method.to_ascii_lowercase();
     let positions = scope.ref_params.get(&lower).cloned().unwrap_or_default();
-    if positions.is_empty() || named {
+    let params = scope.params.get(&lower).cloned().unwrap_or_default();
+    let slot_nodes: Vec<(usize, Node)> = argument_names(scope, args_node)
+        .into_iter()
+        .zip(nodes.iter())
+        .enumerate()
+        .filter_map(|(i, (name, node))| match name {
+            Some(name) => params.iter().position(|(p, _)| *p == name).map(|slot| (slot, *node)),
+            None => Some((i, *node)),
+        })
+        .collect();
+    if positions.is_empty() || (named && params.is_empty()) {
         let function = method_fn(method);
         return match dispatch {
             _ if scope.privates.contains(&lower) => format!("Self::{function}(ctx.clone(), {args}).await?"),
@@ -960,7 +970,7 @@ fn own_call(scope: &Scope, method: &str, args_node: Option<Node>, values: &[Stri
     let tmp_result = scope.tmp("result");
     let mut writebacks = String::new();
     for position in positions {
-        if let Some(node) = nodes.get(position)
+        if let Some((_, node)) = slot_nodes.iter().find(|(slot, _)| *slot == position)
             && matches!(node.kind(), "variable_name" | "subscript_expression" | "member_access_expression" | "scoped_property_access_expression")
         {
             writebacks.push_str(&assign_to(scope, *node, &format!("{tmp_args}[{position}].clone()")));
