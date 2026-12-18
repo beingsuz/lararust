@@ -402,7 +402,7 @@ fn crate_name(package: &str) -> String {
 pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -> Result<Built> {
     let php_app = php_app.canonicalize()?;
     println!("Generating Laravel's caches in PHP");
-    for command in ["package:discover", "config:cache", "view:cache"] {
+    for command in ["config:clear", "package:discover", "view:cache"] {
         let _ = Command::new(php::php_binary()).arg("artisan").arg(command).current_dir(&php_app).output();
     }
     let dev = dev_packages(&php_app);

@@ -64,6 +64,10 @@ pub fn fresh_database(app: &Path, database: &Path, seed: bool) -> Result<()> {
     let _ = std::fs::remove_file(database);
     std::fs::write(database, b"")?;
     ensure_app_key(app)?;
+    artisan(app, database, &["config:clear"])?;
+    if app.join("bootstrap/cache/config.php").exists() {
+        bail!("refusing to reset a database while {} caches the app's real connection", app.join("bootstrap/cache/config.php").display());
+    }
     let mut args = vec!["migrate:fresh", "--force", "--no-interaction"];
     if seed && app.join("database/seeders/DatabaseSeeder.php").exists() {
         args.push("--seed");
