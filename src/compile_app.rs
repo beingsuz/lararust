@@ -81,10 +81,12 @@ echo "\n__LARARUST__" . json_encode([
     'psr4' => require $dir . 'autoload_psr4.php',
     'psr0' => require $dir . 'autoload_namespaces.php',
     'classmap' => require $dir . 'autoload_classmap.php',
+    'files' => file_exists($dir . 'autoload_files.php') ? array_values(require $dir . 'autoload_files.php') : [],
 ]);
 "#;
 
 struct Autoload {
+    files: Vec<PathBuf>,
     psr4: Vec<(String, Vec<PathBuf>)>,
     psr0: Vec<(String, Vec<PathBuf>)>,
     classmap: BTreeMap<String, PathBuf>,
@@ -118,7 +120,8 @@ impl Autoload {
             .as_object()
             .map(|m| m.iter().filter_map(|(k, v)| Some((k.to_ascii_lowercase(), PathBuf::from(v.as_str()?)))).collect())
             .unwrap_or_default();
-        Ok(Self { psr4: prefixes("psr4"), psr0: prefixes("psr0"), classmap })
+        let files = maps["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(PathBuf::from)).collect();
+        Ok(Self { files, psr4: prefixes("psr4"), psr0: prefixes("psr0"), classmap })
     }
 
     fn locate(&self, class: &str) -> Option<PathBuf> {
@@ -221,9 +224,26 @@ fn production_file(php_app: &Path, dev: &[PathBuf], path: &Path) -> bool {
         && !relative.split('/').any(|part| matches!(part, "Testing" | "tests" | "Tests" | "test" | "Test"))
 }
 
-fn close_over_references(php_app: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
+fn close_over_references(php_app: &Path, files: &mut BTreeSet<PathBuf>) -> Result<Vec<String>> {
     let autoload = Autoload::load(php_app)?;
     let dev = dev_packages(php_app);
+    let stubbed: Vec<String> = autoload
+        .files
+        .iter()
+        .filter_map(|file| {
+            let absolute = std::path::absolute(file).ok()?;
+            let normalized: PathBuf = absolute.components().fold(PathBuf::new(), |mut path, part| {
+                match part {
+                    std::path::Component::ParentDir => {
+                        path.pop();
+                    }
+                    other => path.push(other),
+                }
+                path
+            });
+            dev.iter().any(|d| normalized.starts_with(d)).then(|| normalized.strip_prefix(php_app).ok().map(|r| r.display().to_string())).flatten()
+        })
+        .collect();
     let mut seen = BTreeSet::new();
     let mut queue: Vec<PathBuf> = files.iter().cloned().collect();
     while let Some(file) = queue.pop() {
@@ -261,7 +281,7 @@ fn close_over_references(php_app: &Path, files: &mut BTreeSet<PathBuf>) -> Resul
             }
         }
     }
-    Ok(())
+    Ok(stubbed)
 }
 
 const INLINE_LITERAL_LIMIT: usize = 16_384;
@@ -364,7 +384,7 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     files.retain(|p| p.exists());
     let before = files.len();
     let unused_maps = ["autoload_classmap.php", "autoload_namespaces.php", "autoload_psr4.php", "autoload_files.php"];
-    close_over_references(&php_app, &mut files)?;
+    let stubbed = close_over_references(&php_app, &mut files)?;
     files.retain(|p| !(p.parent().is_some_and(|d| d.ends_with("vendor/composer")) && p.file_name().is_some_and(|n| unused_maps.iter().any(|m| n == *m))));
     println!("Added {} files reachable through class references", files.len() - before);
     let mut traits = phpx::Traits::new();
@@ -402,6 +422,9 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     let mut members = Vec::new();
     let mut dependencies = String::new();
     let mut registrations = String::new();
+    for path in &stubbed {
+        let _ = writeln!(registrations, "    paymenter_ext::classes::register_file({path:?}, paymenter_ext::classes::declarations_only);");
+    }
     for (package, translated) in &packages {
         let chunks = chunk_by_size(translated);
         for (index, chunk) in chunks.iter().enumerate() {
