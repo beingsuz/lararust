@@ -272,7 +272,82 @@ fn heredoc(scope: &Scope, node: Node) -> String {
     interpolated(scope, *body)
 }
 
+const LITERAL_THRESHOLD: usize = 128;
+
+fn literal_json(scope: &Scope, node: Node, count: &mut usize) -> Option<serde_json::Value> {
+    use serde_json::{Value as Json, json};
+    let file = scope.file;
+    Some(match node.kind() {
+        "integer" => {
+            let text = integer(file.text(node));
+            match text.strip_prefix("php_rt::Value::Int(").and_then(|t| t.strip_suffix(')')) {
+                Some(i) => Json::from(i.parse::<i64>().ok()?),
+                None => return None,
+            }
+        }
+        "float" => json!({"f": file.text(node).replace('_', "").parse::<f64>().ok()?}),
+        "boolean" => Json::Bool(file.text(node).eq_ignore_ascii_case("true")),
+        "null" => Json::Null,
+        "string" => Json::String(string_literal(file, node)),
+        "encapsed_string" if node.named_children(&mut node.walk()).all(|c| c.kind() == "string_content" || c.kind() == "escape_sequence") => {
+            Json::String(string_literal(file, node))
+        }
+        "name" if file.text(node) == "__DIR__" => {
+            let dir = std::path::Path::new(&file.file_id).parent().map(|p| p.display().to_string()).unwrap_or_default();
+            json!({"d": dir})
+        }
+        "unary_op_expression" if file.text(node).starts_with('-') => match literal_json(scope, node.named_child(0)?, count)? {
+            Json::Number(n) => Json::from(-n.as_i64()?),
+            Json::Object(map) if map.contains_key("f") => json!({"f": -map.get("f")?.as_f64()?}),
+            _ => return None,
+        },
+        "binary_expression" if node.child_by_field_name("operator").is_some_and(|o| file.text(o) == ".") => {
+            let left = literal_json(scope, node.child_by_field_name("left")?, count)?;
+            let right = literal_json(scope, node.child_by_field_name("right")?, count)?;
+            let mut parts = match left {
+                Json::Object(map) if map.contains_key("c") => map.get("c")?.as_array()?.clone(),
+                other => vec![other],
+            };
+            parts.push(right);
+            json!({"c": parts})
+        }
+        "array_creation_expression" => {
+            let mut pairs = Vec::new();
+            for element in node.named_children(&mut node.walk()) {
+                if element.kind() != "array_element_initializer" {
+                    continue;
+                }
+                let parts: Vec<Node> = element.named_children(&mut element.walk()).collect();
+                *count += 1;
+                match parts.as_slice() {
+                    [value] if value.kind() != "variadic_unpacking" => pairs.push(json!([null, literal_json(scope, *value, count)?])),
+                    [key, value] if value.kind() != "by_ref" => {
+                        let key = literal_json(scope, *key, count)?;
+                        if !matches!(key, Json::String(_) | Json::Number(_)) {
+                            return None;
+                        }
+                        pairs.push(json!([key, literal_json(scope, *value, count)?]));
+                    }
+                    _ => return None,
+                }
+            }
+            json!({"a": pairs})
+        }
+        _ => return None,
+    })
+}
+
 fn array(scope: &Scope, node: Node) -> String {
+    let mut count = 0;
+    if let Some(json) = literal_json(scope, node, &mut count)
+        && count >= LITERAL_THRESHOLD
+    {
+        let text = json.to_string();
+        let hashes = "#".repeat((1..).find(|n| !text.contains(&format!("\"{}", "#".repeat(*n)))).unwrap_or(1));
+        return format!(
+            "{{ thread_local! {{ static __LITERAL: php_rt::Value = php_rt::literal(r{hashes}\"{text}\"{hashes}); }} __LITERAL.with(|v| v.clone()) }}"
+        );
+    }
     let file = scope.file;
     let mut items = Vec::new();
     for element in node.named_children(&mut node.walk()) {

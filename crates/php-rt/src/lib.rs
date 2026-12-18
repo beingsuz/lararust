@@ -13,6 +13,7 @@ mod consts;
 mod exception;
 mod generator;
 mod iter;
+mod literal;
 mod location;
 mod callable;
 mod convert;
@@ -25,6 +26,7 @@ mod vars;
 pub mod builtins;
 
 pub use array::{Array, Key};
+pub use literal::literal;
 pub use class::{ClassDef, Ctx, Instance, MethodFn, MethodInfo, Visibility};
 pub use builder::{ArrayBuilder, spread_args};
 pub use coerce::coerce_return;
