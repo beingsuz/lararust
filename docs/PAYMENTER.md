@@ -138,3 +138,27 @@ running in PHP while the recorder captures its real production calls.
 | W3 | Tree-shaken translation of app + vendor into per-package crates; Laravel boots and serves the recorded requests | `lararust gate` on the recordings, served by the translated app | all 2603 traced files translate with no gaps and the app links; booting |
 | W4 | Livewire and Filament pages, Blade compiled to PHP then to Rust | browser flows recorded against PHP | not started |
 | W5 | Queues, scheduler, mail, console commands | recorded job and command runs | not started |
+
+## Compiling a Laravel app
+
+```sh
+export LARARUST_PHP=$PWD/tools/php/php
+lararust compile-app ~/paymenter --out /tmp/paymenter-compiled --uri / --uri /login --runtime-crates crates
+cd /tmp/paymenter-compiled && cargo build --release --jobs 3
+LARARUST_APP_ROOT=~/paymenter LARARUST_LISTEN=0.0.0.0:8080 LARARUST_WORKERS=4 target/release/php-app
+target/release/php-app artisan migrate --force
+```
+
+- `compile-app` runs `package:discover`, `config:cache` (cleared again afterwards) and `view:cache` in PHP, traces the files the given URIs load, then adds every file reachable through class references (composer PSR-4/PSR-0/classmap, skipping `require-dev` packages and vendor test directories) and through `__DIR__` path literals.
+- Each composer package becomes a crate (`packages/phpapp-*`), split into 250-file parts. Unchanged files are not rewritten, so rebuilds after a translator change only recompile the crates that changed.
+- The binary serves HTTP (static files from `public/`, everything else through `public/index.php`) and runs `artisan` commands when started as `php-app artisan ...`.
+- Large builds need memory: keep `--jobs` at 2-3 on a 64 GB machine shared with other work.
+
+## Comparing against PHP
+
+```sh
+lararust app-gate ~/paymenter --base http://127.0.0.1:8080 --uri / --uri /login --uri "POST /login email=a@b.c&password=x"
+LARARUST_GATE_USER=1 lararust app-gate ~/paymenter --base http://127.0.0.1:8080 --uri /admin --uri /account
+```
+
+`app-gate` renders each request in PHP and in the compiled app and compares status and body after masking CSRF tokens and Livewire snapshots. With `LARARUST_GATE_USER` it mints a session for that user id (and a Paymenter `user_sessions` row) and sends the same cookie to both sides, restoring the session file before every request.
