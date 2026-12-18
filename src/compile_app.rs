@@ -214,6 +214,41 @@ fn close_over_references(php_app: &Path, files: &mut BTreeSet<PathBuf>) -> Resul
     Ok(())
 }
 
+const INLINE_LITERAL_LIMIT: usize = 16_384;
+
+fn externalize_literals(lib: &str, src: &Path) -> Result<String> {
+    const OPEN: &str = "php_rt::literal(r";
+    let mut out = String::with_capacity(lib.len());
+    let mut rest = lib;
+    let mut count = 0;
+    while let Some(at) = rest.find(OPEN) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + OPEN.len()..];
+        let hashes = after.bytes().take_while(|b| *b == b'#').count();
+        let closing = format!("\"{}", "#".repeat(hashes));
+        let body_start = hashes + 1;
+        let Some(body_len) = after[body_start..].find(&closing) else {
+            out.push_str(&rest[at..]);
+            rest = "";
+            break;
+        };
+        let body = &after[body_start..body_start + body_len];
+        let consumed = at + OPEN.len() + body_start + body_len + closing.len();
+        if body.len() > INLINE_LITERAL_LIMIT {
+            std::fs::create_dir_all(src.join("literals"))?;
+            let name = format!("literals/{count}.json");
+            write_if_changed(src.join(&name), body)?;
+            let _ = write!(out, "php_rt::literal(include_str!({name:?})");
+            count += 1;
+        } else {
+            out.push_str(&rest[at..consumed]);
+        }
+        rest = &rest[consumed..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
 fn write_if_changed(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> Result<()> {
     let path = path.as_ref();
     let content = content.as_ref();
@@ -380,6 +415,7 @@ fn write_package(dir: &Path, name: &str, translated: &[(String, phpx::FileOut)],
     }
     register.push_str("}\n");
     lib.push_str(&register);
+    let lib = externalize_literals(&lib, &dir.join("src"))?;
     write_if_changed(dir.join("src/lib.rs"), lib)?;
     Ok(())
 }
