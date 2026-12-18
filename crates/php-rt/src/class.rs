@@ -646,6 +646,14 @@ pub async fn call_foreign(this: &Value, class_name: &str, method: &str, args: Ve
     hook(this.clone(), parent.to_owned(), method.to_owned(), args).await
 }
 
+pub fn null_defaults(_: usize) -> BoxFuture<'static, Result<Value>> {
+    Box::pin(async { Ok(Value::Null) })
+}
+
+pub fn no_attributes() -> BoxFuture<'static, Result<Value>> {
+    Box::pin(async { Ok(Value::from(crate::Array::new())) })
+}
+
 pub fn find_method_meta(class_name: &str, method: &str) -> Option<(&'static ClassDef, MethodMeta)> {
     let lower = method.to_ascii_lowercase();
     ancestry(class_name).into_iter().find_map(|def| (def.method_meta)(&lower).map(|meta| (def, meta)))

@@ -597,26 +597,37 @@ fn reflection_code(scope: &Scope, ident: &str, class: Node, methods: &[Node]) ->
                 ));
             }
         }
-        let function = format!("defaults_{}", rust_ident(&name.to_ascii_lowercase()));
-        let _ = writeln!(
+        let only_null = default_arms.lines().all(|arm| arm.trim_end().ends_with("=> php_rt::Value::Null,"));
+        let function = if only_null { "php_rt::class::null_defaults".to_owned() } else { format!("Self::defaults_{}", rust_ident(&name.to_ascii_lowercase())) };
+        if !only_null {
+            let function = function.trim_start_matches("Self::");
+            let _ = writeln!(
             defaults,
             "    fn {function}(index: usize) -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{\n            let ctx = php_rt::Ctx::for_static(Self::CLASS, Self::CLASS);\n            let _ = &ctx;\n            Ok(match index {{\n{default_arms}                _ => php_rt::Value::Null,\n            }})\n        }})\n    }}\n"
-        );
+            );
+        }
         let return_type = method
             .child_by_field_name("return_type")
             .map(|t| format!("Some({:?})", resolve_type(scope, file.text(t))))
             .unwrap_or_else(|| "None".into());
         let _ = writeln!(
             arms,
-            "            {:?} => Some(php_rt::class::MethodMeta {{ name: {name:?}, params: &[{}], return_type: {return_type}, defaults: Some(Self::{function}), is_abstract: {} }}),",
+            "            {:?} => Some(php_rt::class::MethodMeta {{ name: {name:?}, params: &[{}], return_type: {return_type}, defaults: Some({function}), is_abstract: {} }}),",
             name.to_ascii_lowercase(),
             params.join(", "),
             method.child_by_field_name("body").is_none()
         );
     }
     let attributes = class_attributes(scope, class);
+    let attributes_body = if attributes.trim().is_empty() {
+        "php_rt::class::no_attributes()".to_owned()
+    } else {
+        format!(
+            "Box::pin(async move {{\n            let ctx = php_rt::Ctx::for_static({ident}::CLASS, {ident}::CLASS);\n            let _ = &ctx;\n            Ok(php_rt::Value::array([{attributes}]))\n        }})"
+        )
+    };
     format!(
-        "impl {ident} {{\n    pub fn meta(name: &str) -> Option<php_rt::class::MethodMeta> {{\n        match name {{\n{arms}            _ => None,\n        }}\n    }}\n\n{defaults}    fn attributes_fn() -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{\n            let ctx = php_rt::Ctx::for_static({ident}::CLASS, {ident}::CLASS);\n            let _ = &ctx;\n            Ok(php_rt::Value::array([{attributes}]))\n        }})\n    }}\n}}\n\n"
+        "impl {ident} {{\n    pub fn meta(name: &str) -> Option<php_rt::class::MethodMeta> {{\n        match name {{\n{arms}            _ => None,\n        }}\n    }}\n\n{defaults}    fn attributes_fn() -> php_rt::BoxFuture<'static, php_rt::Result<php_rt::Value>> {{\n        {attributes_body}\n    }}\n}}\n\n"
     )
 }
 
