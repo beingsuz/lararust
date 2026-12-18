@@ -14,7 +14,9 @@ impl Error {
     }
 
     pub fn of(class: impl Into<String>, message: impl Into<String>) -> Self {
-        Self::Exception { class: class.into(), message: message.into(), code: 0, response: None, thrown: None }
+        let (class, message) = (class.into(), message.into());
+        crate::exception::trace(&class, &message);
+        Self::Exception { class, message, code: 0, response: None, thrown: None }
     }
 
     pub fn with_response(self, response: Value) -> Self {

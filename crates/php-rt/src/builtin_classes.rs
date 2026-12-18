@@ -11,6 +11,7 @@ fn this_prop(ctx: &Ctx, name: &str) -> Value {
 fn construct(ctx: Ctx, args: Vec<Value>) -> BoxFuture<'static, Result<Value>> {
     Box::pin(async move {
         crate::exception::validate_exception_args(ctx.class, &args)?;
+        crate::exception::trace(&ctx.static_class, &arg(&args, 0).to_php_string());
         put(&ctx.this, "message", Value::Str(arg(&args, 0).to_php_string()));
         put(&ctx.this, "code", Value::Int(arg(&args, 1).to_int()));
         put(&ctx.this, "previous", arg(&args, 2));
@@ -20,6 +21,7 @@ fn construct(ctx: Ctx, args: Vec<Value>) -> BoxFuture<'static, Result<Value>> {
 
 fn construct_error_exception(ctx: Ctx, args: Vec<Value>) -> BoxFuture<'static, Result<Value>> {
     Box::pin(async move {
+        crate::exception::trace(&ctx.static_class, &arg(&args, 0).to_php_string());
         put(&ctx.this, "message", Value::Str(arg(&args, 0).to_php_string()));
         put(&ctx.this, "code", Value::Int(arg(&args, 1).to_int()));
         put(&ctx.this, "severity", if args.len() > 2 { arg(&args, 2) } else { Value::Int(1) });
@@ -189,6 +191,7 @@ pub fn ensure() {
         crate::builtins::serial::register();
         crate::datetime::register();
         crate::fs::register();
+        crate::builtins::sodium::register();
     });
 }
 

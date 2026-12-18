@@ -141,3 +141,10 @@ impl Error {
         }
     }
 }
+
+pub fn trace(class: &str, message: &str) {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *TRACE.get_or_init(|| std::env::var_os("LARARUST_TRACE_EXCEPTIONS").is_some()) {
+        eprintln!("[exception] {class}: {message}");
+    }
+}
