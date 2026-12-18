@@ -56,11 +56,16 @@ impl<'f, 's> Scope<'f, 's> {
     }
 
     fn is_ref(&self, name: &str) -> bool {
-        self.refs.contains(name.trim_start_matches('$'))
+        let bare = name.trim_start_matches('$');
+        self.refs.contains(bare) || php_rt::sapi::SUPERGLOBALS.contains(&bare)
     }
 
     fn cell(name: &str) -> String {
-        format!("__ref_{}", super::rust_ident(name.trim_start_matches('$')))
+        let bare = name.trim_start_matches('$');
+        if php_rt::sapi::SUPERGLOBALS.contains(&bare) {
+            return format!("php_rt::sapi::global({bare:?})");
+        }
+        format!("__ref_{}", super::rust_ident(bare))
     }
 
     pub fn read(&self, name: &str) -> String {
@@ -88,6 +93,9 @@ impl<'f, 's> Scope<'f, 's> {
     }
 
     pub fn declare(&self, name: &str, value: &str) -> String {
+        if php_rt::sapi::SUPERGLOBALS.contains(&name.trim_start_matches('$')) {
+            return String::new();
+        }
         if self.is_ref(name) {
             format!("let mut {} = php_rt::Location::new({value});", Self::cell(name))
         } else {

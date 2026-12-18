@@ -15,7 +15,13 @@ pub fn expr(scope: &Scope, node: Node) -> String {
         "parenthesized_expression" => node.named_child(0).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into()),
         "variable_name" => {
             let name = file.text(node);
-            if name == "$this" { scope.this_value() } else { scope.read(name) }
+            if name == "$this" {
+                scope.this_value()
+            } else if php_rt::sapi::SUPERGLOBALS.contains(&name.trim_start_matches('$')) {
+                format!("php_rt::sapi::global({:?}).get()", name.trim_start_matches('$'))
+            } else {
+                scope.read(name)
+            }
         }
         "integer" => integer(file.text(node)),
         "float" => float(file.text(node)),
