@@ -151,7 +151,12 @@ impl Literal<'_> {
                 ('"', '"') | (_, '\\') | ('\'', '\'') => out.push(escaped),
                 ('"', 'x') => {
                     let hex: String = self.chars[self.at..self.at + 2].iter().collect();
-                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).unwrap_or(63)).unwrap_or('?'));
+                    let byte = u32::from_str_radix(&hex, 16).unwrap_or(63);
+                    if byte >= 0x80 {
+                        out.push_str(&php_rt::bytes::from_bytes(&[byte as u8]));
+                    } else {
+                        out.push(char::from_u32(byte).unwrap_or('?'));
+                    }
                     self.at += 2;
                 }
                 ('"', 'u') => {
@@ -329,7 +334,13 @@ pub fn show(value: &Value) -> String {
         Value::Bool(b) => if *b { "T" } else { "F" }.into(),
         Value::Int(i) => format!("i{i}"),
         Value::Float(f) => format!("f{}", var_export_float(*f)),
-        Value::Str(s) => format!("s{}:{s}", s.len()),
+        Value::Str(s) => {
+            let raw = php_rt::bytes::to_bytes(s);
+            match std::str::from_utf8(&raw) {
+                Ok(valid) => format!("s{}:{valid}", raw.len()),
+                Err(_) => format!("s{}:HEX:{}", raw.len(), raw.iter().map(|b| format!("{b:02x}")).collect::<String>()),
+            }
+        }
         Value::Array(a) => {
             let body: String = a.iter().map(|(k, v)| format!("{}=>{};", show_key(k), show(v))).collect();
             format!("a{}{{{body}}}", a.len())
@@ -354,7 +365,7 @@ pub fn show_result(result: Result<Value>) -> String {
 }
 
 const PHP_PRELUDE: &str = r#"<?php error_reporting(0);
-function S($v){ if(is_null($v))return 'N'; if(is_bool($v))return $v?'T':'F'; if(is_int($v))return 'i'.$v; if(is_float($v))return 'f'.var_export($v,true); if(is_string($v))return 's'.strlen($v).':'.$v; if(is_array($v)){$o='a'.count($v).'{';foreach($v as $k=>$x)$o.=S($k).'=>'.S($x).';';return $o.'}';} $o='o'.get_class($v).'{';foreach((array)$v as $k=>$x)$o.=S($k).'=>'.S($x).';';return $o.'}'; }
+function S($v){ if(is_null($v))return 'N'; if(is_bool($v))return $v?'T':'F'; if(is_int($v))return 'i'.$v; if(is_float($v))return 'f'.var_export($v,true); if(is_string($v))return 's'.strlen($v).':'.(mb_check_encoding($v,'UTF-8')?$v:'HEX:'.bin2hex($v)); if(is_array($v)){$o='a'.count($v).'{';foreach($v as $k=>$x)$o.=S($k).'=>'.S($x).';';return $o.'}';} $o='o'.get_class($v).'{';foreach((array)$v as $k=>$x)$o.=S($k).'=>'.S($x).';';return $o.'}'; }
 function D($f){ try { return S($f()); } catch (\Throwable $e) { return 'E:'.get_class($e).':'.$e->getMessage(); } }
 $out=[];
 "#;
