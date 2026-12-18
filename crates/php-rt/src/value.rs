@@ -381,6 +381,29 @@ impl Value {
         }
     }
 
+    pub async fn call_in(&self, method: &str, args: Vec<Value>, scope: &str) -> Result<Value> {
+        if let Value::Object(o) = self
+            && o.0.as_instance().is_some()
+            && let Some(info) = crate::class::find_method(o.class(), method)
+        {
+            let visible = match info.visibility {
+                crate::class::Visibility::Public => true,
+                crate::class::Visibility::Protected => !scope.is_empty() && (crate::class::is_a(scope, info.class) || crate::class::is_a(info.class, scope)),
+                crate::class::Visibility::Private => info.class.eq_ignore_ascii_case(scope),
+            };
+            if !visible {
+                if let Some(magic) = crate::class::find_method(o.class(), "__call") {
+                    let ctx = crate::Ctx { this: self.clone(), class: magic.class, static_class: o.class().into() };
+                    return (magic.func)(ctx, vec![Value::from(method), Value::from(args)]).await;
+                }
+                let kind = if info.visibility == crate::class::Visibility::Private { "private" } else { "protected" };
+                let from = if scope.is_empty() { "global scope".to_owned() } else { format!("scope {scope}") };
+                return Err(Error::of("Error", format!("Call to {kind} method {}::{method}() from {from}", o.class())));
+            }
+        }
+        self.call(method, args).await
+    }
+
     pub async fn call(&self, method: &str, args: Vec<Value>) -> Result<Value> {
         match self {
             Value::Object(o) => o.call(method, args).await,

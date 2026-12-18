@@ -1061,14 +1061,12 @@ fn member_call(scope: &Scope, node: Node, nullsafe: bool) -> String {
         (None, None) => "\"\"".into(),
     };
     let target = expr(scope, object);
+    let call = if file.text(object) == "$this" { format!(".call({method}, {})", vec_args(&values)) } else { format!(".call_in({method}, {}, ctx.class)", vec_args(&values)) };
     if nullsafe {
         let tmp = scope.tmp("o");
-        format!(
-            "{{ let {tmp} = {target}; if {tmp}.is_null() {{ {NULL} }} else {{ {tmp}.call({method}, {}).await? }} }}",
-            vec_args(&values)
-        )
+        format!("{{ let {tmp} = {target}; if {tmp}.is_null() {{ {NULL} }} else {{ {tmp}{call}.await? }} }}")
     } else {
-        format!("{target}.call({method}, {}).await?", vec_args(&values))
+        format!("{target}{call}.await?")
     }
 }
 
