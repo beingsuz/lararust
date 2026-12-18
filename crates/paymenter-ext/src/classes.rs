@@ -123,3 +123,19 @@ pub fn function(name: &str) -> Option<Constructor> {
         functions.get(short).copied()
     })
 }
+
+static FILES: RwLock<BTreeMap<String, Constructor>> = RwLock::new(BTreeMap::new());
+
+pub fn register_file(path: &str, run: Constructor) {
+    FILES.write().expect("files").insert(path.trim_start_matches('/').to_owned(), run);
+}
+
+pub fn file(path: &str) -> Option<Constructor> {
+    let files = FILES.read().expect("files");
+    let wanted = path.replace('\\', "/");
+    files
+        .iter()
+        .filter(|(relative, _)| wanted == **relative || wanted.ends_with(&format!("/{relative}")))
+        .max_by_key(|(relative, _)| relative.len())
+        .map(|(_, run)| *run)
+}

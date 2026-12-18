@@ -176,3 +176,14 @@ pub async fn once(this: &Value, site: &str, callback: Value) -> Result<Value> {
     ONCE.lock().expect("once").push((weak, address, site.to_owned(), value.clone()));
     Ok(value)
 }
+
+pub fn define_function(name: &str, function: crate::classes::Constructor) {
+    crate::classes::register_function(name, function);
+}
+
+pub async fn require_file(path: &str) -> Result<Value> {
+    match crate::classes::file(path) {
+        Some(run) => run(vec![]).await,
+        None => Err(Error::of("Error", format!("Failed opening required '{path}': no translated file matches"))),
+    }
+}
