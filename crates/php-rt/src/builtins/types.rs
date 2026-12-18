@@ -38,7 +38,7 @@ pub fn is_null(args: &[Value]) -> Result<Value> {
 }
 
 pub fn is_object(args: &[Value]) -> Result<Value> {
-    Ok(Value::Bool(matches!(Args::checked("is_object", args)?.get(0), Some(Value::Object(_)))))
+    Ok(Value::Bool(matches!(Args::checked("is_object", args)?.get(0), Some(Value::Object(o)) if o.class() != RESOURCE)))
 }
 
 pub fn is_scalar(args: &[Value]) -> Result<Value> {
@@ -70,6 +70,7 @@ pub fn gettype(args: &[Value]) -> Result<Value> {
         Value::Float(_) => "double",
         Value::Str(_) => "string",
         Value::Array(_) => "array",
+        Value::Object(o) if o.class() == RESOURCE => "resource",
         Value::Object(_) => "object",
     };
     Ok(Value::Str(name.into()))
@@ -77,7 +78,10 @@ pub fn gettype(args: &[Value]) -> Result<Value> {
 
 pub fn get_debug_type(args: &[Value]) -> Result<Value> {
     Ok(Value::Str(match Args::checked("get_debug_type", args)?.value(0) {
+        Value::Object(o) if o.class() == RESOURCE => "resource (stream)".to_owned(),
         Value::Object(o) => o.class().to_owned(),
         other => other.type_name().to_owned(),
     }))
 }
+
+const RESOURCE: &str = "__StreamResource";
