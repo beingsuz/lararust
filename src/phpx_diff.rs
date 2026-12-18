@@ -116,6 +116,9 @@ pub fn run(dir: &Path, runtime_crates: &Path) -> Result<(usize, usize)> {
         if let Some(main) = &translated.main {
             code.push_str(main);
         }
+        for (qualified, ident) in &translated.functions {
+            let _ = writeln!(registrations, "    paymenter_ext::classes::register_function({qualified:?}, {module}::{ident});");
+        }
         code.push_str("}\n");
     }
     for item in &unsupported {

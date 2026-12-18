@@ -116,7 +116,24 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
         out,
         "    pub async fn bare() -> php_rt::Result<std::sync::Arc<Self>> {{\n        let object = std::sync::Arc::new_cyclic(|me| Self {{ me: me.clone(), props: Default::default() }});\n        object.init_props().await?;\n        Ok(object)\n    }}\n\n    pub fn entry() -> {host}::ClassEntry {{\n        let mut entry = {host}::ClassEntry::new(Self::CLASS, Self::PARENT, |args| Box::pin(Self::create(args)));\n        entry.statics = |name| Box::pin(Self::static_default(name));\n        entry.constant = |name| Box::pin(Self::constant_opt(name));\n        entry.static_call = |method, args| Box::pin(async move {{\n            let object = Self::bare().await?;\n            php_rt::Object::call(&*object, &method, args).await\n        }});\n        entry\n    }}\n"
     );
-    out.push_str(&constants(&scope, &members));
+    let cases: Vec<(String, Option<String>)> = members
+        .iter()
+        .filter(|m| m.kind() == "enum_case")
+        .filter_map(|m| {
+            let name = file.text(m.child_by_field_name("name")?).to_owned();
+            let value = m.child_by_field_name("value").map(|v| super::expr::expr(&scope, v));
+            Some((name, value))
+        })
+        .collect();
+    let is_enum = node.kind() == "enum_declaration";
+    let case_arms: String = cases
+        .iter()
+        .map(|(name, _)| format!("            {name:?} => Self::case({name:?}).await?,\n"))
+        .collect();
+    out.push_str(&constants(&scope, &members, &case_arms));
+    if is_enum {
+        out.push_str(&enum_code(&cases, host));
+    }
     let mut method_list = Vec::new();
     for method in &methods {
         let (code, name) = method_code(&scope, *method);
@@ -124,7 +141,18 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
         method_list.push(name);
     }
     out.push_str("}\n\n");
-    out.push_str(&object_impl(&scope, &ident, &method_list));
+    let mut interfaces: Vec<String> = node
+        .named_children(&mut node.walk())
+        .filter(|c| c.kind() == "class_interface_clause")
+        .flat_map(|c| c.named_children(&mut c.walk()).map(|n| file.resolve(file.text(n))).collect::<Vec<_>>())
+        .collect();
+    if is_enum {
+        interfaces.push("UnitEnum".into());
+        if cases.iter().any(|(_, v)| v.is_some()) {
+            interfaces.push("BackedEnum".into());
+        }
+    }
+    out.push_str(&object_impl(&scope, &ident, &method_list, is_enum, &interfaces));
     ClassOut { name, fqcn, parent, meta, methods: method_list, rust: out }
 }
 
@@ -194,9 +222,20 @@ fn props_init(scope: &Scope, members: &[Node]) -> String {
     format!("    async fn init_props(&self) -> php_rt::Result<()> {{\n{body}        Ok(())\n    }}\n\n")
 }
 
-fn constants(scope: &Scope, members: &[Node]) -> String {
+fn enum_code(cases: &[(String, Option<String>)], host: &str) -> String {
+    let values: String = cases
+        .iter()
+        .map(|(name, value)| format!("            {name:?} => {},\n", value.clone().unwrap_or_else(|| "php_rt::Value::Null".into())))
+        .collect();
+    let names: String = cases.iter().map(|(name, _)| format!("{name:?}, ")).collect();
+    format!(
+        "    pub const CASES: &'static [&'static str] = &[{names}];\n\n    pub async fn case(name: &str) -> php_rt::Result<php_rt::Value> {{\n        let value = match name {{\n{values}            _ => return Ok(php_rt::Value::Null),\n        }};\n        let key = format!(\"enum:{{}}::{{name}}\", Self::CLASS);\n        let owned = name.to_owned();\n        let cell = {host}::static_var(&key, || async move {{\n            let object = Self::bare().await?;\n            php_rt::Object::set(&*object, \"name\", php_rt::Value::from(owned))?;\n            php_rt::Object::set(&*object, \"value\", value)?;\n            php_rt::Object::set(&*object, \"__enum_case\", php_rt::Value::Bool(true))?;\n            Ok(object.this())\n        }}).await?;\n        let case = cell.lock().expect(\"enum\").clone();\n        Ok(case)\n    }}\n\n    pub async fn enum_cases() -> php_rt::Result<php_rt::Value> {{\n        let mut out = Vec::new();\n        for name in Self::CASES {{\n            out.push(Self::case(name).await?);\n        }}\n        Ok(php_rt::Value::from(out))\n    }}\n\n    pub async fn enum_from(args: Vec<php_rt::Value>, lenient: bool) -> php_rt::Result<php_rt::Value> {{\n        let wanted = php_rt::arg(&args, 0);\n        for name in Self::CASES {{\n            let case = Self::case(name).await?;\n            if case.prop(\"value\").to_php_string() == wanted.to_php_string() {{\n                return Ok(case);\n            }}\n        }}\n        if lenient {{\n            return Ok(php_rt::Value::Null);\n        }}\n        let shown = match &wanted {{\n            php_rt::Value::Str(s) => format!(\"\\\"{{s}}\\\"\"),\n            other => other.to_php_string(),\n        }};\n        Err(php_rt::Error::of(\"ValueError\", format!(\"{{shown}} is not a valid backing value for enum {{}}\", Self::CLASS)))\n    }}\n\n"
+    )
+}
+
+fn constants(scope: &Scope, members: &[Node], extra_arms: &str) -> String {
     let file = scope.file;
-    let mut arms = String::new();
+    let mut arms = String::from(extra_arms);
     for member in members.iter().filter(|m| m.kind() == "const_declaration") {
         let mut cursor = member.walk();
         for element in member.named_children(&mut cursor).filter(|e| e.kind() == "const_element") {
@@ -343,9 +382,12 @@ pub fn prologue_with(
     out
 }
 
-fn object_impl(scope: &Scope, ident: &str, methods: &[String]) -> String {
+fn object_impl(scope: &Scope, ident: &str, methods: &[String], is_enum: bool, interfaces: &[String]) -> String {
     let host = &scope.file.host;
     let mut arms = String::new();
+    if is_enum {
+        arms.push_str("                \"cases\" => Self::enum_cases().await,\n                \"from\" => Self::enum_from(args, false).await,\n                \"tryfrom\" => Self::enum_from(args, true).await,\n");
+    }
     for m in methods {
         let _ = writeln!(
             arms,
@@ -359,7 +401,8 @@ fn object_impl(scope: &Scope, ident: &str, methods: &[String]) -> String {
     } else {
         format!("Err(php_rt::Error::of(\"BadMethodCallException\", format!(\"Call to undefined method {{}}::{{method}}()\", Self::CLASS)))")
     };
+    let interfaces = interfaces.iter().map(|i| format!("{i:?}")).collect::<Vec<_>>().join(", ");
     format!(
-        "impl php_rt::Object for {ident} {{\n    fn class(&self) -> &str {{\n        Self::CLASS\n    }}\n\n    fn get(&self, name: &str) -> php_rt::Value {{\n        self.props.read().expect(\"props\").get_key(&php_rt::Key::from_str(name)).cloned().unwrap_or_default()\n    }}\n\n    fn set(&self, name: &str, value: php_rt::Value) -> php_rt::Result<()> {{\n        self.props.write().expect(\"props\").insert_key(php_rt::Key::from_str(name), value);\n        Ok(())\n    }}\n\n    fn call<'a>(&'a self, method: &'a str, args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'a, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{\n            match method.to_ascii_lowercase().as_str() {{\n{arms}                _ => {fallback},\n            }}\n        }})\n    }}\n\n    fn to_array(&self) -> Option<php_rt::Value> {{\n        Some(php_rt::Value::from(self.props.read().expect(\"props\").clone()))\n    }}\n\n    fn clone_object(&self) -> Option<php_rt::Value> {{\n        let props = self.props.read().expect(\"props\").clone();\n        let copy = std::sync::Arc::new_cyclic(|me| Self {{ me: me.clone(), props: std::sync::RwLock::new(props) }});\n        Some(copy.this())\n    }}\n}}\n"
+        "impl php_rt::Object for {ident} {{\n    fn class(&self) -> &str {{\n        Self::CLASS\n    }}\n\n    fn get(&self, name: &str) -> php_rt::Value {{\n        self.props.read().expect(\"props\").get_key(&php_rt::Key::from_str(name)).cloned().unwrap_or_default()\n    }}\n\n    fn set(&self, name: &str, value: php_rt::Value) -> php_rt::Result<()> {{\n        self.props.write().expect(\"props\").insert_key(php_rt::Key::from_str(name), value);\n        Ok(())\n    }}\n\n    fn call<'a>(&'a self, method: &'a str, args: Vec<php_rt::Value>) -> php_rt::BoxFuture<'a, php_rt::Result<php_rt::Value>> {{\n        Box::pin(async move {{\n            match method.to_ascii_lowercase().as_str() {{\n{arms}                _ => {fallback},\n            }}\n        }})\n    }}\n\n    fn to_array(&self) -> Option<php_rt::Value> {{\n        Some(php_rt::Value::from(self.props.read().expect(\"props\").clone()))\n    }}\n\n    fn instance_of(&self, class: &str) -> bool {{\n        php_rt::object::same_class(Self::CLASS, class) || [{interfaces}].iter().any(|i: &&str| php_rt::object::same_class(i, class))\n    }}\n\n    fn clone_object(&self) -> Option<php_rt::Value> {{\n        let props = self.props.read().expect(\"props\").clone();\n        let copy = std::sync::Arc::new_cyclic(|me| Self {{ me: me.clone(), props: std::sync::RwLock::new(props) }});\n        Some(copy.this())\n    }}\n}}\n"
     )
 }

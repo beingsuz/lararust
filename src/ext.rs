@@ -52,6 +52,7 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
     }
     let mut classes = Vec::new();
     let mut mains = Vec::new();
+    let mut functions: Vec<(String, String)> = Vec::new();
     let mut unsupported = Vec::new();
     for file in &files {
         let source = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
@@ -60,6 +61,9 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
         let translated = phpx::translate(&source, &options);
         unsupported.extend(translated.unsupported.into_iter().map(|u| format!("{relative}: {u}")));
         classes.extend(translated.classes);
+        for (qualified, ident) in &translated.functions {
+            functions.push((qualified.clone(), ident.clone()));
+        }
         if let Some(main) = translated.main {
             mains.push((relative, main));
         }
@@ -84,7 +88,7 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
             runtime_crates.join("paymenter-ext").display().to_string()
         ),
     )?;
-    std::fs::write(out.join("src/lib.rs"), lib_rs(&classes, &mains, &meta, &kind))?;
+    std::fs::write(out.join("src/lib.rs"), lib_rs(&classes, &mains, &functions, &meta, &kind))?;
     let report = Report {
         extension: name,
         kind,
@@ -102,6 +106,7 @@ pub fn convert(dir: &Path, out: &Path, runtime_crates: &Path) -> Result<Report> 
 fn lib_rs(
     classes: &[ClassOut],
     mains: &[(String, String)],
+    functions: &[(String, String)],
     meta: &std::collections::BTreeMap<String, String>,
     kind: &str,
 ) -> String {
@@ -127,6 +132,9 @@ fn lib_rs(
     let meta_items: Vec<String> = meta.iter().map(|(k, v)| format!("({k:?}, {v:?})")).collect();
     let _ = writeln!(out, "pub const META: &[(&str, &str)] = &[{}];\n", meta_items.join(", "));
     out.push_str("pub fn register() {\n");
+    for (qualified, ident) in functions {
+        let _ = writeln!(out, "    paymenter_ext::classes::register_function({qualified:?}, {ident});");
+    }
     for class in classes {
         let ident = phpx::rust_ident(&class.name);
         let _ = writeln!(

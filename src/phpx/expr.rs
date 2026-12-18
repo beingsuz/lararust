@@ -724,7 +724,9 @@ fn function_call(scope: &Scope, node: Node) -> String {
         }
     }
     let Some((_, kind)) = REGISTRY.iter().find(|(n, _)| *n == name) else {
-        return format!("{}::function({name:?}, {}).await?", file.host, vec_args(&values));
+        let namespace = file.namespace.borrow().clone();
+        let qualified = if raw.contains('\\') || namespace.is_empty() { raw.to_owned() } else { format!("{namespace}\\{raw}") };
+        return format!("{}::function({qualified:?}, {}).await?", file.host, vec_args(&values));
     };
     let path = format!("php_rt::builtins::{name}");
     let slice = |v: &[String]| slice_args(v);
