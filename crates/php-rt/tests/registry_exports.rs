@@ -91,6 +91,8 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::closelog;
     let _ = php_rt::builtins::connection_aborted;
     let _ = php_rt::builtins::constant;
+    let _ = php_rt::builtins::convert_uudecode;
+    let _ = php_rt::builtins::convert_uuencode;
     let _ = php_rt::builtins::copy;
     let _ = php_rt::builtins::cos;
     let _ = php_rt::builtins::cosh;
