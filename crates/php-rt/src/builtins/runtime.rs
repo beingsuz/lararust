@@ -207,7 +207,7 @@ pub fn extension_loaded(args: &[Value]) -> Result<Value> {
     let name = arg(args, 0).to_php_string().to_ascii_lowercase();
     Ok(Value::Bool(matches!(
         name.as_str(),
-        "core" | "date" | "json" | "pcre" | "spl" | "standard" | "ctype" | "mbstring" | "pdo" | "pdo_sqlite"
+        "core" | "date" | "sodium" | "json" | "pcre" | "spl" | "standard" | "ctype" | "mbstring" | "pdo" | "pdo_sqlite"
             | "pdo_mysql" | "tokenizer" | "filter" | "hash" | "openssl" | "session" | "fileinfo" | "dom" | "xml"
             | "libxml" | "bcmath" | "intl" | "zip" | "curl" | "iconv" | "random" | "reflection"
     )))

@@ -57,6 +57,11 @@ mod imagesize;
 mod sysfn;
 mod textfn;
 mod mathfn;
+mod openssl_der;
+mod openssl_key;
+pub(crate) mod openssl_pkey;
+mod openssl_x509;
+pub(crate) mod sodium;
 mod request;
 mod streamio;
 mod introspect;
@@ -672,6 +677,90 @@ builtins! {
         "finfo_file" => finfo::finfo_file,
         "finfo_close" => finfo::finfo_close,
         "openssl_decrypt" => crypto::openssl_decrypt,
+        "openssl_pkey_new" => openssl_pkey::openssl_pkey_new,
+        "openssl_pkey_get_private" => openssl_pkey::openssl_pkey_get_private,
+        "openssl_pkey_get_public" => openssl_pkey::openssl_pkey_get_public,
+        "openssl_get_privatekey" => openssl_pkey::openssl_get_privatekey,
+        "openssl_get_publickey" => openssl_pkey::openssl_get_publickey,
+        "openssl_pkey_get_details" => openssl_pkey::openssl_pkey_get_details,
+        "openssl_pkey_free" => openssl_pkey::openssl_pkey_free,
+        "openssl_free_key" => openssl_pkey::openssl_free_key,
+        "openssl_pkey_export_to_file" => openssl_pkey::openssl_pkey_export_to_file,
+        "openssl_pkey_derive" => openssl_pkey::openssl_pkey_derive,
+        "openssl_verify" => openssl_pkey::openssl_verify,
+        "openssl_error_string" => openssl_pkey::openssl_error_string,
+        "openssl_digest" => openssl_pkey::openssl_digest,
+        "openssl_get_md_methods" => openssl_pkey::openssl_get_md_methods,
+        "openssl_get_cipher_methods" => openssl_pkey::openssl_get_cipher_methods,
+        "openssl_get_curve_names" => openssl_pkey::openssl_get_curve_names,
+        "openssl_x509_read" => openssl_x509::openssl_x509_read,
+        "openssl_x509_free" => openssl_x509::openssl_x509_free,
+        "openssl_x509_parse" => openssl_x509::openssl_x509_parse,
+        "openssl_x509_fingerprint" => openssl_x509::openssl_x509_fingerprint,
+        "openssl_x509_export_to_file" => openssl_x509::openssl_x509_export_to_file,
+        "openssl_x509_checkpurpose" => openssl_x509::openssl_x509_checkpurpose,
+        "openssl_x509_check_private_key" => openssl_x509::openssl_x509_check_private_key,
+        "openssl_x509_verify" => openssl_x509::openssl_x509_verify,
+        "sodium_crypto_generichash" => sodium::sodium_crypto_generichash,
+        "sodium_crypto_generichash_keygen" => sodium::sodium_crypto_generichash_keygen,
+        "sodium_crypto_kdf_keygen" => sodium::sodium_crypto_kdf_keygen,
+        "sodium_crypto_kdf_derive_from_key" => sodium::sodium_crypto_kdf_derive_from_key,
+        "sodium_crypto_sign_keypair" => sodium::sodium_crypto_sign_keypair,
+        "sodium_crypto_sign_seed_keypair" => sodium::sodium_crypto_sign_seed_keypair,
+        "sodium_crypto_sign_secretkey" => sodium::sodium_crypto_sign_secretkey,
+        "sodium_crypto_sign_publickey" => sodium::sodium_crypto_sign_publickey,
+        "sodium_crypto_sign_publickey_from_secretkey" => sodium::sodium_crypto_sign_publickey_from_secretkey,
+        "sodium_crypto_sign_keypair_from_secretkey_and_publickey" => sodium::sodium_crypto_sign_keypair_from_secretkey_and_publickey,
+        "sodium_crypto_sign_detached" => sodium::sodium_crypto_sign_detached,
+        "sodium_crypto_sign_verify_detached" => sodium::sodium_crypto_sign_verify_detached,
+        "sodium_crypto_sign" => sodium::sodium_crypto_sign,
+        "sodium_crypto_sign_open" => sodium::sodium_crypto_sign_open,
+        "sodium_crypto_sign_ed25519_pk_to_curve25519" => sodium::sodium_crypto_sign_ed25519_pk_to_curve25519,
+        "sodium_crypto_sign_ed25519_sk_to_curve25519" => sodium::sodium_crypto_sign_ed25519_sk_to_curve25519,
+        "sodium_crypto_box_keypair" => sodium::sodium_crypto_box_keypair,
+        "sodium_crypto_box_seed_keypair" => sodium::sodium_crypto_box_seed_keypair,
+        "sodium_crypto_box_secretkey" => sodium::sodium_crypto_box_secretkey,
+        "sodium_crypto_box_publickey" => sodium::sodium_crypto_box_publickey,
+        "sodium_crypto_box_publickey_from_secretkey" => sodium::sodium_crypto_box_publickey_from_secretkey,
+        "sodium_crypto_box_keypair_from_secretkey_and_publickey" => sodium::sodium_crypto_box_keypair_from_secretkey_and_publickey,
+        "sodium_crypto_scalarmult" => sodium::sodium_crypto_scalarmult,
+        "sodium_crypto_scalarmult_base" => sodium::sodium_crypto_scalarmult_base,
+        "sodium_crypto_secretbox" => sodium::sodium_crypto_secretbox,
+        "sodium_crypto_secretbox_open" => sodium::sodium_crypto_secretbox_open,
+        "sodium_crypto_secretbox_keygen" => sodium::sodium_crypto_secretbox_keygen,
+        "sodium_crypto_box" => sodium::sodium_crypto_box,
+        "sodium_crypto_box_open" => sodium::sodium_crypto_box_open,
+        "sodium_crypto_box_seal" => sodium::sodium_crypto_box_seal,
+        "sodium_crypto_box_seal_open" => sodium::sodium_crypto_box_seal_open,
+        "sodium_crypto_aead_aes256gcm_is_available" => sodium::sodium_crypto_aead_aes256gcm_is_available,
+        "sodium_crypto_aead_aes256gcm_encrypt" => sodium::sodium_crypto_aead_aes256gcm_encrypt,
+        "sodium_crypto_aead_aes256gcm_decrypt" => sodium::sodium_crypto_aead_aes256gcm_decrypt,
+        "sodium_crypto_aead_chacha20poly1305_encrypt" => sodium::sodium_crypto_aead_chacha20poly1305_encrypt,
+        "sodium_crypto_aead_chacha20poly1305_decrypt" => sodium::sodium_crypto_aead_chacha20poly1305_decrypt,
+        "sodium_crypto_aead_chacha20poly1305_ietf_encrypt" => sodium::sodium_crypto_aead_chacha20poly1305_ietf_encrypt,
+        "sodium_crypto_aead_chacha20poly1305_ietf_decrypt" => sodium::sodium_crypto_aead_chacha20poly1305_ietf_decrypt,
+        "sodium_crypto_aead_xchacha20poly1305_ietf_encrypt" => sodium::sodium_crypto_aead_xchacha20poly1305_ietf_encrypt,
+        "sodium_crypto_aead_xchacha20poly1305_ietf_decrypt" => sodium::sodium_crypto_aead_xchacha20poly1305_ietf_decrypt,
+        "sodium_crypto_aead_aes256gcm_keygen" => sodium::sodium_crypto_aead_aes256gcm_keygen,
+        "sodium_crypto_aead_chacha20poly1305_keygen" => sodium::sodium_crypto_aead_chacha20poly1305_keygen,
+        "sodium_crypto_aead_chacha20poly1305_ietf_keygen" => sodium::sodium_crypto_aead_chacha20poly1305_ietf_keygen,
+        "sodium_crypto_aead_xchacha20poly1305_ietf_keygen" => sodium::sodium_crypto_aead_xchacha20poly1305_ietf_keygen,
+        "sodium_crypto_auth" => sodium::sodium_crypto_auth,
+        "sodium_crypto_auth_verify" => sodium::sodium_crypto_auth_verify,
+        "sodium_crypto_auth_keygen" => sodium::sodium_crypto_auth_keygen,
+        "sodium_bin2hex" => sodium::sodium_bin2hex,
+        "sodium_hex2bin" => sodium::sodium_hex2bin,
+        "sodium_bin2base64" => sodium::sodium_bin2base64,
+        "sodium_base642bin" => sodium::sodium_base642bin,
+        "sodium_compare" => sodium::sodium_compare,
+        "sodium_memcmp" => sodium::sodium_memcmp,
+        "sodium_pad" => sodium::sodium_pad,
+        "sodium_unpad" => sodium::sodium_unpad,
+        "sodium_crypto_pwhash" => sodium::sodium_crypto_pwhash,
+        "sodium_crypto_pwhash_str" => sodium::sodium_crypto_pwhash_str,
+        "sodium_crypto_pwhash_str_verify" => sodium::sodium_crypto_pwhash_str_verify,
+        "sodium_crypto_stream_xchacha20" => sodium::sodium_crypto_stream_xchacha20,
+        "sodium_crypto_stream_xchacha20_xor" => sodium::sodium_crypto_stream_xchacha20_xor,
         "openssl_cipher_iv_length" => crypto::openssl_cipher_iv_length,
         "random_bytes" => crypto::random_bytes,
         "md5_file" => crypto::md5_file,
@@ -802,6 +891,9 @@ builtins! {
         "natsort" => pointer::natsort,
         "natcasesort" => pointer::natcasesort,
         "settype" => scan::settype,
+        "sodium_increment" => sodium::sodium_increment,
+        "sodium_add" => sodium::sodium_add,
+        "sodium_memzero" => sodium::sodium_memzero,
     }
     async_ref_first {
         "usort" => callback::usort,
@@ -821,6 +913,15 @@ builtins! {
         "exec" => process::exec [1, 2],
         "proc_open" => process::proc_open [2],
         "openssl_encrypt" => crypto::openssl_encrypt [5],
+        "openssl_sign" => openssl_pkey::openssl_sign [1],
+        "openssl_public_encrypt" => openssl_pkey::openssl_public_encrypt [1],
+        "openssl_private_decrypt" => openssl_pkey::openssl_private_decrypt [1],
+        "openssl_private_encrypt" => openssl_pkey::openssl_private_encrypt [1],
+        "openssl_public_decrypt" => openssl_pkey::openssl_public_decrypt [1],
+        "openssl_pkey_export" => openssl_pkey::openssl_pkey_export [1],
+        "openssl_random_pseudo_bytes" => openssl_pkey::openssl_random_pseudo_bytes [1],
+        "openssl_x509_export" => openssl_x509::openssl_x509_export [1],
+        "openssl_pkcs12_read" => openssl_x509::openssl_pkcs12_read [1],
         "curl_multi_exec" => curl_multi::curl_multi_exec [1],
         "curl_multi_info_read" => curl_multi::curl_multi_info_read [1],
         "getimagesize" => imagesize::getimagesize [1],
@@ -863,10 +964,13 @@ pub use imagesize::{getimagesize, getimagesizefromstring};
 pub use sysfn::get_included_files as get_required_files;
 pub use sysfn::passthru;
 pub fn extra_constant(name: &str) -> Option<i64> {
-    password::constant(name).or_else(|| sysfn::constant(name))
+    password::constant(name).or_else(|| sysfn::constant(name)).or_else(|| openssl_pkey::constant(name))
 }
 pub use sysfn::{hrtime, gettimeofday, getmypid, gethostname, sleep, time_nanosleep, error_log, error_clear_last, spl_autoload_functions, get_included_files, get_declared_classes, get_declared_interfaces, get_declared_traits, get_mangled_object_vars, openlog, syslog, closelog, escapeshellcmd, shell_exec, inet_pton, inet_ntop, is_uploaded_file, move_uploaded_file, mime_content_type};
 pub use textfn::similar_text;
+pub use openssl_pkey::{openssl_pkey_new, openssl_pkey_get_private, openssl_pkey_get_public, openssl_get_privatekey, openssl_get_publickey, openssl_pkey_get_details, openssl_pkey_free, openssl_free_key, openssl_pkey_export_to_file, openssl_pkey_derive, openssl_verify, openssl_error_string, openssl_digest, openssl_get_md_methods, openssl_get_cipher_methods, openssl_get_curve_names, openssl_sign, openssl_public_encrypt, openssl_private_decrypt, openssl_private_encrypt, openssl_public_decrypt, openssl_pkey_export, openssl_random_pseudo_bytes, constant as openssl_constant, string_constant as crypto_string_constant};
+pub use openssl_x509::{openssl_x509_read, openssl_x509_free, openssl_x509_parse, openssl_x509_fingerprint, openssl_x509_export_to_file, openssl_x509_checkpurpose, openssl_x509_check_private_key, openssl_x509_verify, openssl_x509_export, openssl_pkcs12_read};
+pub use sodium::{sodium_crypto_generichash, sodium_crypto_generichash_keygen, sodium_crypto_kdf_keygen, sodium_crypto_kdf_derive_from_key, sodium_crypto_sign_keypair, sodium_crypto_sign_seed_keypair, sodium_crypto_sign_secretkey, sodium_crypto_sign_publickey, sodium_crypto_sign_publickey_from_secretkey, sodium_crypto_sign_keypair_from_secretkey_and_publickey, sodium_crypto_sign_detached, sodium_crypto_sign_verify_detached, sodium_crypto_sign, sodium_crypto_sign_open, sodium_crypto_sign_ed25519_pk_to_curve25519, sodium_crypto_sign_ed25519_sk_to_curve25519, sodium_crypto_box_keypair, sodium_crypto_box_seed_keypair, sodium_crypto_box_secretkey, sodium_crypto_box_publickey, sodium_crypto_box_publickey_from_secretkey, sodium_crypto_box_keypair_from_secretkey_and_publickey, sodium_crypto_scalarmult, sodium_crypto_scalarmult_base, sodium_crypto_secretbox, sodium_crypto_secretbox_open, sodium_crypto_secretbox_keygen, sodium_crypto_box, sodium_crypto_box_open, sodium_crypto_box_seal, sodium_crypto_box_seal_open, sodium_crypto_aead_aes256gcm_is_available, sodium_crypto_aead_aes256gcm_encrypt, sodium_crypto_aead_aes256gcm_decrypt, sodium_crypto_aead_chacha20poly1305_encrypt, sodium_crypto_aead_chacha20poly1305_decrypt, sodium_crypto_aead_chacha20poly1305_ietf_encrypt, sodium_crypto_aead_chacha20poly1305_ietf_decrypt, sodium_crypto_aead_xchacha20poly1305_ietf_encrypt, sodium_crypto_aead_xchacha20poly1305_ietf_decrypt, sodium_crypto_aead_aes256gcm_keygen, sodium_crypto_aead_chacha20poly1305_keygen, sodium_crypto_aead_chacha20poly1305_ietf_keygen, sodium_crypto_aead_xchacha20poly1305_ietf_keygen, sodium_crypto_auth, sodium_crypto_auth_verify, sodium_crypto_auth_keygen, sodium_bin2hex, sodium_hex2bin, sodium_bin2base64, sodium_base642bin, sodium_compare, sodium_memcmp, sodium_pad, sodium_unpad, sodium_crypto_pwhash, sodium_crypto_pwhash_str, sodium_crypto_pwhash_str_verify, sodium_crypto_stream_xchacha20, sodium_crypto_stream_xchacha20_xor, sodium_increment, sodium_add, sodium_memzero};
 pub use request::{apache_request_headers, get_headers, getallheaders, request_parse_body};
 pub use crate::fs::directory::dir;
 pub use hashing::hash_update_stream;

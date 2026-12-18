@@ -35,6 +35,21 @@ brotli-decompressor = "5"
 thiserror = "2"
 whirlpool = "0.11.0"
 xxhash-rust = { version = "0.8.21", features = ["xxh32", "xxh64", "xxh3"] }
+rsa = { version = "0.10.0", default-features = false, features = ["std", "encoding", "hazmat"] }
+p256 = { version = "0.14.0", default-features = false, features = ["std", "ecdsa", "ecdh", "pem", "pkcs8"] }
+p384 = { version = "0.14.0", default-features = false, features = ["std", "ecdsa", "ecdh", "pem", "pkcs8"] }
+p521 = { version = "0.14.1", default-features = false, features = ["std", "ecdsa", "ecdh", "pem", "pkcs8"] }
+pkcs8 = { version = "0.11.0", features = ["std", "pem", "encryption", "3des", "sha1-insecure"] }
+des = "0.9.0"
+crypto-bigint = { version = "0.7.12", default-features = false, features = ["alloc"] }
+blake2 = "0.11.0"
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
+curve25519-dalek = { version = "5.1.0", default-features = false, features = ["alloc", "precomputed-tables"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
+chacha20 = { version = "0.10.2", features = ["legacy"] }
+salsa20 = "0.11.0"
+poly1305 = "0.9.1"
+rand_core = "0.10.1"
 
 [dev-dependencies]
 futures = "0.3.34"
