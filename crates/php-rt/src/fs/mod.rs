@@ -1,4 +1,5 @@
 pub mod constants;
+pub mod directory;
 pub mod args;
 pub mod csv;
 pub mod funcs;
@@ -17,6 +18,7 @@ pub fn register() {
     spl_iter::register();
     spl_file::register();
     spl_dir::register();
+    directory::register();
     crate::spl::register();
 }
 

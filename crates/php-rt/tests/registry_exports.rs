@@ -155,6 +155,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::define;
     let _ = php_rt::builtins::defined;
     let _ = php_rt::builtins::deg2rad;
+    let _ = php_rt::builtins::dir;
     let _ = php_rt::builtins::dirname;
     let _ = php_rt::builtins::disk_free_space;
     let _ = php_rt::builtins::disk_total_space;
