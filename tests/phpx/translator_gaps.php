@@ -67,6 +67,7 @@ class TranslatorGaps
             $this->staticReferences(),
             iterator_to_array((static fn () => yield from ['a' => 1, 'b' => 2])()),
             $this->globals(),
+            $this->destructureArrayAccess(),
             ChildCalled::who(),
         ];
     }
@@ -279,6 +280,16 @@ class TranslatorGaps
     {
         global $lararustOther;
         return $lararustOther;
+    }
+
+    public function destructureArrayAccess()
+    {
+        $bag = new GapBag();
+        $bag[] = 'first';
+        $bag[] = 'second';
+        [$a, $b] = $bag;
+        ['0' => $c] = $bag;
+        return [$a, $b, $c];
     }
 }
 

@@ -688,7 +688,7 @@ fn destructure(scope: &Scope, left: Node, value: &str) -> String {
         }
         if children.get(i).is_some_and(|n| !n.is_named() && scope.file.text(*n) == "=>") {
             if let Some(target) = children[i + 1..].iter().find(|n| n.is_named() && n.kind() != "comment") {
-                out.push_str(&assign_to(scope, *target, &format!("{tmp}.index({})", expr(scope, element))));
+                out.push_str(&assign_to(scope, *target, &format!("{tmp}.fetch_index({}).await?", expr(scope, element))));
                 out.push(' ');
                 i = children.iter().position(|n| n.id() == target.id()).map_or(children.len(), |p| p + 1);
             }
@@ -701,9 +701,9 @@ fn destructure(scope: &Scope, left: Node, value: &str) -> String {
         };
         match target.as_slice() {
             [target] => {
-                out.push_str(&assign_to(scope, *target, &format!("{tmp}.index({position})")));
+                out.push_str(&assign_to(scope, *target, &format!("{tmp}.fetch_index({position}).await?")));
             }
-            [key, target] => out.push_str(&assign_to(scope, *target, &format!("{tmp}.index({})", expr(scope, *key)))),
+            [key, target] => out.push_str(&assign_to(scope, *target, &format!("{tmp}.fetch_index({}).await?", expr(scope, *key)))),
             _ => {}
         }
         out.push(' ');
