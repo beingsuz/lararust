@@ -192,6 +192,7 @@ pub fn ensure() {
         register_iterators();
         crate::weak::register();
         crate::fiber::register();
+        crate::named::register();
         crate::builtins::serial::register();
         crate::datetime::register();
         crate::fs::register();

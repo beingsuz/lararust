@@ -407,6 +407,17 @@ fn ordered_args(params: &[ParamMeta], items: &Array) -> Option<Vec<(usize, Optio
     for (index, param) in params.iter().enumerate() {
         if param.variadic {
             out.extend(positional.by_ref().map(|v| (index, Some(v))));
+            let mut extra = Array::new();
+            for (key, value) in items.iter() {
+                if let Key::Str(name) = key
+                    && !params.iter().any(|p| p.name == name.as_str())
+                {
+                    extra.insert(Value::from(key.clone()), value.clone());
+                }
+            }
+            if !extra.is_empty() {
+                out.push((index, Some(crate::named::sentinel(extra))));
+            }
             break;
         }
         let named = items.get_key(&Key::Str(param.name.to_owned())).cloned();
@@ -445,6 +456,37 @@ pub async fn order_named(class_name: &str, method: &str, args: Value) -> Result<
     }
 }
 
+type FunctionMeta = (&'static [ParamMeta], crate::class::Defaults);
+
+static FUNCTION_META: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<String, FunctionMeta>>> =
+    std::sync::LazyLock::new(Default::default);
+
+pub fn register_function_meta(name: &str, params: &'static [ParamMeta], defaults: crate::class::Defaults) {
+    FUNCTION_META.write().expect("function meta").insert(name.trim_start_matches('\\').to_ascii_lowercase(), (params, defaults));
+}
+
+fn function_meta(name: &str) -> Option<FunctionMeta> {
+    let lower = name.trim_start_matches('\\').to_ascii_lowercase();
+    let registry = FUNCTION_META.read().expect("function meta");
+    registry.get(&lower).copied().or_else(|| lower.rsplit_once('\\').and_then(|(_, bare)| registry.get(bare).copied()))
+}
+
+pub async fn order_named_function(name: &str, args: Value) -> Result<Vec<Value>> {
+    let Some(items) = args.as_array() else { return Ok(Vec::new()) };
+    match function_meta(name) {
+        Some((params, defaults)) => {
+            if !params.iter().any(|p| p.variadic)
+                && let Some(Key::Str(unknown)) = items.keys().find(|k| matches!(k, Key::Str(name) if !params.iter().any(|p| p.name == name.as_str())))
+            {
+                return Err(crate::Error::of("Error", format!("Unknown named parameter ${unknown}")));
+            }
+            let routine = Routine { params, defaults: Some(defaults), ..Routine::empty() };
+            resolve_args(&routine, items).await
+        }
+        None => Ok(items.values().cloned().collect()),
+    }
+}
+
 pub async fn instantiate_named(class_name: &str, args: Value) -> Result<Value> {
     let def = crate::class::class(class_name).ok_or_else(|| crate::Error::of("Error", format!("Class \"{class_name}\" not found")))?;
     new_with_named(def, args).await
@@ -466,18 +508,22 @@ struct Routine {
     method: Option<(&'static ClassDef, MethodMeta)>,
     closure: Option<Value>,
     scope: Option<&'static ClassDef>,
+    defaults: Option<crate::class::Defaults>,
 }
 
 impl Routine {
     fn method(owner: &'static ClassDef, meta: MethodMeta) -> Self {
-        Self { params: meta.params, return_type: meta.return_type, method: Some((owner, meta)), closure: None, scope: Some(owner) }
+        Self { params: meta.params, return_type: meta.return_type, method: Some((owner, meta)), closure: None, scope: Some(owner), defaults: None }
     }
 
     fn empty() -> Self {
-        Self { params: &[], return_type: None, method: None, closure: None, scope: None }
+        Self { params: &[], return_type: None, method: None, closure: None, scope: None, defaults: None }
     }
 
     async fn default(&self, index: usize) -> Result<Value> {
+        if let Some(defaults) = self.defaults {
+            return defaults(index).await;
+        }
         if let Some((_, meta)) = &self.method {
             return match meta.defaults {
                 Some(defaults) => defaults(index).await,
@@ -533,6 +579,7 @@ fn closure_routine(closure: &Value) -> Routine {
         method: None,
         closure: Some(closure.clone()),
         scope: class(bound.ctx().class),
+        defaults: None,
     }
 }
 

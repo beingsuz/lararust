@@ -366,6 +366,7 @@ pub async fn instantiate(name: &str, args: Vec<Value>) -> Result<Value> {
     if let Some(constructor) = find_method(def.name, "__construct") {
         let Value::Object(o) = &object else { unreachable!() };
         let ctx = Ctx { this: object.clone(), class: constructor.class, static_class: Arc::from(o.class()) };
+        let args = crate::named::resolve_method(def.name, "__construct", args).await?;
         (constructor.func)(ctx, args).await?;
     } else if let Some(result) = call_foreign(&object, def.name, "__construct", args).await {
         result?;
@@ -424,6 +425,7 @@ pub async fn call_static(class_name: &str, method: &str, args: Vec<Value>) -> Re
     crate::exception::trace_call(class_name, method, &args);
     let def = class(class_name).ok_or_else(|| Error::of("Error", format!("Class \"{class_name}\" not found")))?;
     if let Some(info) = find_method(def.name, method) {
+        let args = crate::named::resolve_method(def.name, method, args).await?;
         return (info.func)(Ctx::for_static(info.class, def.name), args).await;
     }
     if let Some(magic) = find_method(def.name, "__callstatic") {
@@ -446,6 +448,7 @@ pub async fn call_in(ctx: &Ctx, from_class: &str, method: &str, args: Vec<Value>
         return Err(Error::of("Error", format!("Call to undefined method {from_class}::{method}()")));
     };
     let ctx = Ctx { this: if info.is_static { Value::Null } else { ctx.this.clone() }, class: info.class, static_class: ctx.static_class.clone() };
+    let args = crate::named::resolve_method(from_class, method, args).await?;
     (info.func)(ctx, args).await
 }
 
@@ -565,6 +568,7 @@ impl Object for Instance {
         Box::pin(async move {
             if let Some(info) = find_method(self.def.name, method) {
                 let ctx = if info.is_static { Ctx::for_static(info.class, self.def.name) } else { self.ctx(&info) };
+                let args = crate::named::resolve_method(self.def.name, method, args).await?;
                 return (info.func)(ctx, args).await;
             }
             if let Some(result) = call_foreign(&self.value(), self.def.name, method, args.clone()).await {

@@ -41,7 +41,12 @@ impl ArrayBuilder {
 
 pub async fn spread_args(value: &Value) -> Result<Vec<Value>> {
     match value {
-        Value::Array(items) => Ok(items.values().cloned().collect()),
+        Value::Array(items) if items.is_list() => Ok(items.values().cloned().collect()),
+        Value::Array(items) => {
+            let (mut positional, named) = crate::named::split_spread(items);
+            positional.extend(named);
+            Ok(positional)
+        }
         Value::Object(o) if o.instance_of("Traversable") => {
             let mut iter = crate::Iter::new(value.clone());
             let mut out = Vec::new();
