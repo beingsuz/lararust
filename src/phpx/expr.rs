@@ -1147,6 +1147,9 @@ fn function_call(scope: &Scope, node: Node) -> String {
                 vec_args(&args)
             );
         }
+        if let Some(named) = named_arguments(scope, args_node) {
+            return format!("php_rt::invoke(&{}, php_rt::named::from_array({named})).await?", expr(scope, function));
+        }
         return format!("php_rt::invoke(&{}, {}).await?", expr(scope, function), vec_args(&values));
     }
     let written = file.text(function);
