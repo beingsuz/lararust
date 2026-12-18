@@ -32,7 +32,20 @@ fn php_responses(php_app: &Path, uris: &[String]) -> Result<Value> {
 }
 
 fn rust_response(base: &str, uri: &str) -> (Value, String) {
-    let response = ureq::get(&format!("{base}{uri}")).set("Host", "localhost").call();
+    let parts: Vec<&str> = uri.splitn(3, ' ').collect();
+    let (method, path, body) = match parts.as_slice() {
+        [method, path, rest @ ..] if method.chars().all(|c| c.is_ascii_uppercase()) => (*method, *path, rest.first().copied().unwrap_or_default()),
+        _ => ("GET", uri, ""),
+    };
+    let request = ureq::request(method, &format!("{base}{path}")).set("Host", "localhost");
+    let trimmed = body.trim_start();
+    let response = if body.is_empty() {
+        request.call()
+    } else if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        request.set("Content-Type", "application/json").set("Accept", "application/json").send_string(body)
+    } else {
+        request.set("Content-Type", "application/x-www-form-urlencoded").send_string(body)
+    };
     match response {
         Ok(r) => (Value::from(r.status()), r.into_string().unwrap_or_default()),
         Err(ureq::Error::Status(code, r)) => (Value::from(code), r.into_string().unwrap_or_default()),
