@@ -6,7 +6,11 @@ before it serves traffic.
 
 Decisions (2026-12-17):
 
-- UI: rewrite as Inertia + React (the stack laravel-rust ships). No Livewire or Filament emulation.
+- UI (revised 2026-12-17): translate the whole stack instead of rewriting it. Paymenter's own code and
+  the vendor code it runs on (Laravel, Livewire, Filament, Blade) compile to Rust with `phpx` over a
+  PHP-compatible runtime, so the existing client area, admin panel and every future release convert
+  automatically. Measured: typical requests load 1,547 classes (289k lines of PHP); `phpx` translates
+  100% of Paymenter's own files in v1.0.0, v1.4.5 and current, and 99.6% of all 21,104 vendor files.
 - Extensions: native. Converted extensions compile into the main binary; the app swaps to the new
   binary after the gate passes. Same trust level as PHP extensions today.
 - Base: this fork of lararust. Paymenter-specific work lives behind `lararust paymenter ...` and in
@@ -124,3 +128,13 @@ running in PHP while the recorder captures its real production calls.
 - Rust build per upload takes minutes; incremental builds and a warm `target/` cache are required.
 - Session/cookie compatibility between PHP and Rust while both serve the same users.
 - Paymenter upstream keeps changing; conversion is re-run per Paymenter release, not a one-off.
+
+## Whole-stack compilation (milestones)
+
+| Milestone | Output | Gate |
+|---|---|---|
+| W1 | Object model: class table with inheritance, interfaces, late static binding, magic methods (`__get`, `__set`, `__call`, `__callStatic`, `__toString`, `__invoke`, `__clone`), ArrayAccess/Countable/IteratorAggregate, closure binding | `phpx-diff` cases; all extension gates stay green |
+| W2 | Runtime classes and extensions Laravel boots on: Exception hierarchy, Closure, SPL, Reflection, DateTime, PDO over the app database, filesystem, sessions, `mbstring`/`ctype`/`iconv`/`openssl` subsets | per-extension differential tests against PHP |
+| W3 | Tree-shaken translation of app + vendor into per-package crates; Laravel boots and serves the recorded requests | `lararust gate` on the recordings, served by the translated app |
+| W4 | Livewire and Filament pages, Blade compiled to PHP then to Rust | browser flows recorded against PHP |
+| W5 | Queues, scheduler, mail, console commands | recorded job and command runs |
