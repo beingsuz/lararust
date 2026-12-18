@@ -153,7 +153,7 @@ impl Autoload {
     }
 }
 
-fn dev_packages(php_app: &Path) -> Vec<PathBuf> {
+pub(crate) fn dev_packages(php_app: &Path) -> Vec<PathBuf> {
     let manifest: serde_json::Value = std::fs::read(php_app.join("composer.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -194,7 +194,7 @@ if (file_exists($services) && $dropped) {
 }
 "#;
 
-struct ManifestGuard {
+pub(crate) struct ManifestGuard {
     saved: Vec<(PathBuf, Vec<u8>)>,
 }
 
@@ -206,7 +206,7 @@ impl Drop for ManifestGuard {
     }
 }
 
-fn drop_dev_providers(php_app: &Path, dev: &[PathBuf]) -> ManifestGuard {
+pub(crate) fn drop_dev_providers(php_app: &Path, dev: &[PathBuf]) -> ManifestGuard {
     let path = php_app.join("bootstrap/cache/packages.php");
     let original = std::fs::read(&path).ok();
     let services = php_app.join("bootstrap/cache/services.php");

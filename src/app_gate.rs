@@ -97,6 +97,8 @@ fn excerpt(text: &str, at: usize) -> String {
 }
 
 pub fn run(php_app: &Path, base: &str, uris: &[String]) -> Result<Outcome> {
+    let dev = crate::compile_app::dev_packages(php_app);
+    let _manifest = crate::compile_app::drop_dev_providers(php_app, &dev);
     let mut matched = 0;
     for uri in uris {
         let recorded = php_responses(php_app, std::slice::from_ref(uri))?;
