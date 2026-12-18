@@ -208,6 +208,14 @@ fn settings(options: &Array) -> Settings {
     }
 }
 
+fn ignore_errors_option() -> Array {
+    let mut http = Array::new();
+    http.insert(Value::from("ignore_errors"), Value::Bool(true));
+    let mut outer = Array::new();
+    outer.insert(Value::from("http"), Value::from(http));
+    outer
+}
+
 fn has_header(headers: &[String], name: &str) -> bool {
     headers.iter().any(|h| h.split(':').next().is_some_and(|n| n.trim().eq_ignore_ascii_case(name)))
 }
@@ -272,11 +280,25 @@ fn line_text(line: &[u8]) -> String {
 }
 
 pub fn open(func: &str, path: &str, mode: &str, context: Option<&Value>) -> Result<Stream> {
+    open_with(func, path, mode, options_of(context), false)
+}
+
+pub fn response_headers(func: &str, url: &str, context: Option<&Value>) -> Result<Vec<String>> {
+    let mut options = options_of(context);
+    merge(&mut options, &ignore_errors_option());
+    let stream = open_with(func, url, "r", options, true)?;
+    let Value::Array(lines) = stream.extra.iter().find(|(k, _)| *k == "wrapper_data").map(|(_, v)| v.clone()).unwrap_or_default() else {
+        return Ok(Vec::new());
+    };
+    Ok(lines.values().map(Value::to_php_string).collect())
+}
+
+fn open_with(func: &str, path: &str, mode: &str, options: Array, headers_only: bool) -> Result<Stream> {
     let fail = |reason: &str| warning(format!("{func}({path}): Failed to open stream: {reason}"));
     if mode.contains(['w', 'a', 'x', 'c', '+']) {
         return Err(fail("HTTP wrapper does not support writeable connections"));
     }
-    let s = settings(&options_of(context));
+    let s = settings(&options);
     let mut url = Url::parse(path).map_err(|_| fail("operation failed"))?;
     let mut method = s.method.clone();
     let mut content = s.content.clone();
@@ -345,6 +367,10 @@ pub fn open(func: &str, path: &str, mode: &str, context: Option<&Value>) -> Resu
         if head.status >= 400 && !s.ignore_errors {
             let status = String::from_utf8_lossy(head.status_line()).into_owned();
             return Err(fail(&format!("HTTP request failed! {status}")));
+        }
+        if headers_only {
+            let wrapper_data: Vec<Value> = lines.iter().map(|l| Value::Str(l.clone())).collect();
+            return Ok(Stream::remote(Vec::new(), mode, path, Value::from(wrapper_data)));
         }
         let mut body = Body::new(wire::framing(&head, "GET"));
         let mut data = Vec::new();

@@ -28,6 +28,9 @@ fn ini_default(name: &str) -> Option<&'static str> {
         "output_buffering" => "0",
         "mbstring.func_overload" | "auto_detect_line_endings" => "0",
         "include_path" => ".:/usr/share/php",
+        "max_input_vars" => "1000",
+        "max_file_uploads" => "20",
+        "max_multipart_body_parts" => "-1",
         _ => return None,
     })
 }
@@ -161,6 +164,7 @@ pub fn reset() {
     REPORTING.with(|r| *r.borrow_mut() = 32767);
     super::mt::reset();
     super::process::reset();
+    super::request::cleanup_uploads();
 }
 
 pub fn header(args: &[Value]) -> Result<Value> {

@@ -646,7 +646,7 @@ pub fn sys_get_temp_dir(_: &[Value]) -> Result<Value> {
     Ok(Value::from(if trimmed.is_empty() { "/" } else { trimmed }))
 }
 
-fn create_unique(dir: &str, prefix: &str) -> std::io::Result<(String, std::fs::File)> {
+pub(crate) fn create_unique(dir: &str, prefix: &str) -> std::io::Result<(String, std::fs::File)> {
     use std::os::unix::fs::OpenOptionsExt;
     loop {
         let candidate = format!("{}/{prefix}{}", dir.trim_end_matches('/'), random_suffix());

@@ -5,6 +5,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::acosh;
     let _ = php_rt::builtins::addcslashes;
     let _ = php_rt::builtins::addslashes;
+    let _ = php_rt::builtins::apache_request_headers;
     let _ = php_rt::builtins::array_all;
     let _ = php_rt::builtins::array_any;
     let _ = php_rt::builtins::array_change_key_case;
@@ -232,6 +233,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::get_declared_traits;
     let _ = php_rt::builtins::get_defined_constants;
     let _ = php_rt::builtins::get_defined_functions;
+    let _ = php_rt::builtins::get_headers;
     let _ = php_rt::builtins::get_include_path;
     let _ = php_rt::builtins::get_included_files;
     let _ = php_rt::builtins::get_mangled_object_vars;
@@ -240,6 +242,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::get_required_files;
     let _ = php_rt::builtins::get_resource_id;
     let _ = php_rt::builtins::get_resource_type;
+    let _ = php_rt::builtins::getallheaders;
     let _ = php_rt::builtins::getcwd;
     let _ = php_rt::builtins::getenv;
     let _ = php_rt::builtins::gethostname;
@@ -468,6 +471,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::realpath;
     let _ = php_rt::builtins::register_shutdown_function;
     let _ = php_rt::builtins::rename;
+    let _ = php_rt::builtins::request_parse_body;
     let _ = php_rt::builtins::reset;
     let _ = php_rt::builtins::restore_error_handler;
     let _ = php_rt::builtins::restore_exception_handler;
