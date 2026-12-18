@@ -75,8 +75,10 @@ fn crate_name(package: &str) -> String {
 
 pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -> Result<Built> {
     let php_app = php_app.canonicalize()?;
-    println!("Compiling Blade views in PHP");
-    let _ = php::artisan(&php_app, &std::env::temp_dir().join("lararust-views.sqlite"), &["view:cache"]);
+    println!("Generating Laravel's caches in PHP");
+    for command in ["package:discover", "config:cache", "view:cache"] {
+        let _ = Command::new(php::php_binary()).arg("artisan").arg(command).current_dir(&php_app).output();
+    }
     println!("Tracing the files real requests load");
     let traced = trace(&php_app, uris)?;
     let mut files: BTreeSet<PathBuf> = traced.into_iter().filter(|p| p.starts_with(&php_app)).collect();
@@ -85,7 +87,7 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
         files.extend(walk(&root).into_iter().filter(|p| !p.to_string_lossy().ends_with(".blade.php")));
     }
     files.insert(php_app.join("public/index.php"));
-    files.retain(|p| p.exists() && !p.starts_with(php_app.join("bootstrap/cache")));
+    files.retain(|p| p.exists());
     let mut traits = phpx::Traits::new();
     for file in &files {
         phpx::collect_traits(&String::from_utf8_lossy(&std::fs::read(file).unwrap_or_default()), &mut traits);
