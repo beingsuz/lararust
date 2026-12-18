@@ -354,7 +354,7 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     let traced = trace(&php_app, uris);
     let _ = Command::new(php::php_binary()).arg("artisan").arg("config:clear").current_dir(&php_app).output();
     let traced = traced?;
-    let mut files: BTreeSet<PathBuf> = traced.into_iter().filter(|p| p.starts_with(&php_app) && production_file(&php_app, &dev, p)).collect();
+    let mut files: BTreeSet<PathBuf> = traced.into_iter().filter(|p| p.starts_with(&php_app) && !dev.iter().any(|d| p.starts_with(d))).collect();
     for dir in ["app", "config", "routes", "bootstrap", "lang", "extensions", "storage/framework/views", "themes"] {
         let root = php_app.join(dir);
         files.extend(walk(&root).into_iter().filter(|p| !p.to_string_lossy().ends_with(".blade.php")));
