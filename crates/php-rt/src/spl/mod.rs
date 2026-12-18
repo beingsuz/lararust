@@ -1,4 +1,5 @@
 mod dll;
+mod heap;
 mod storage;
 
 use std::any::Any;
@@ -120,5 +121,6 @@ pub fn register() {
     insert_class(&SPL_SUBJECT);
     insert_class(&SPL_OBSERVER);
     dll::register();
+    heap::register();
     storage::register();
 }
