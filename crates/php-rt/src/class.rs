@@ -689,6 +689,24 @@ pub fn declared_props(target: &Value) -> Option<Value> {
     Some(Value::from(out))
 }
 
+pub fn cast_object(value: Value) -> Value {
+    if matches!(value, Value::Object(_)) {
+        return value;
+    }
+    let Some(def) = class("stdClass") else { return value };
+    let Ok(object) = block_on(bare(def)) else { return value };
+    match value {
+        Value::Array(items) => {
+            for (key, item) in items.iter() {
+                put(&object, &key.to_string(), item.clone());
+            }
+        }
+        Value::Null => {}
+        scalar => put(&object, "scalar", scalar),
+    }
+    object
+}
+
 pub fn declares_private(class_name: &str, name: &str) -> bool {
     class(class_name).is_some_and(|def| def.property_visibility.iter().any(|(n, v)| *n == name && *v == Visibility::Private))
 }

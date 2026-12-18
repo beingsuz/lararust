@@ -171,6 +171,8 @@ subclass!(ARITHMETIC, "ArithmeticError", "Error");
 subclass!(DIVISION_BY_ZERO, "DivisionByZeroError", "ArithmeticError");
 subclass!(UNHANDLED_MATCH, "UnhandledMatchError", "Error");
 
+static STD_CLASS: ClassDef = ClassDef::new("stdClass");
+
 static ONCE: Once = Once::new();
 
 pub fn ensure() {
@@ -180,7 +182,7 @@ pub fn ensure() {
             &JSON_SERIALIZABLE, &UNIT_ENUM, &BACKED_ENUM, &EXCEPTION, &ERROR, &ERROR_EXCEPTION, &LOGIC,
             &BAD_FUNCTION_CALL, &BAD_METHOD_CALL, &DOMAIN, &INVALID_ARGUMENT, &LENGTH, &OUT_OF_RANGE, &RUNTIME,
             &OUT_OF_BOUNDS, &OVERFLOW, &RANGE, &UNDERFLOW, &UNEXPECTED_VALUE, &JSON, &REQUEST_PARSE_BODY, &TYPE_ERROR,
-            &ARGUMENT_COUNT, &VALUE_ERROR, &ARITHMETIC, &DIVISION_BY_ZERO, &UNHANDLED_MATCH,
+            &ARGUMENT_COUNT, &VALUE_ERROR, &ARITHMETIC, &DIVISION_BY_ZERO, &UNHANDLED_MATCH, &STD_CLASS,
         ] {
             insert_class(def);
         }

@@ -119,7 +119,7 @@ pub fn instance_of(value: &Value, class: &str) -> bool {
 }
 
 pub fn to_object(value: Value) -> Value {
-    value
+    php_rt::class::cast_object(value)
 }
 
 pub async fn function(name: &str, args: Vec<Value>) -> Result<Value> {
