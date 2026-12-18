@@ -245,7 +245,10 @@ pub fn sscanf(args: &[Value]) -> Result<Value> {
             b'c' => {
                 let count = if spec.width == usize::MAX { 1 } else { spec.width };
                 let end = (si + count).min(input.len());
-                let taken = input[si..end].to_vec();
+                let mut taken = input[si..end].to_vec();
+                if taken.len() == 1 && is_space(taken[0]) {
+                    taken.clear();
+                }
                 si = end;
                 Some(text(taken))
             }
