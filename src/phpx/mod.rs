@@ -203,7 +203,21 @@ pub fn collect_traits(source: &str, into: &mut Traits) {
     for node in found {
         let Some(name) = node.child_by_field_name("name") else { continue };
         let Some(body) = node.child_by_field_name("body") else { continue };
-        let text = file.text(body);
+        let mut qualified = file.text(body).to_owned();
+        let mut edits = Vec::new();
+        for member in body.named_children(&mut body.walk()).filter(|m| m.kind() == "use_declaration") {
+            for used in member.named_children(&mut member.walk()).filter(|n| matches!(n.kind(), "name" | "qualified_name")) {
+                let written = file.text(used);
+                if !written.starts_with('\\') {
+                    edits.push((used.start_byte() - body.start_byte(), used.end_byte() - body.start_byte(), format!("\\{}", file.resolve(written))));
+                }
+            }
+        }
+        edits.sort_by(|a, b| b.0.cmp(&a.0));
+        for (start, end, replacement) in edits {
+            qualified.replace_range(start..end, &replacement);
+        }
+        let text = qualified.as_str();
         let inner = text.strip_prefix('{').and_then(|t| t.strip_suffix('}')).unwrap_or(text);
         let namespace = file.namespace.borrow().clone();
         let fqcn = if namespace.is_empty() { file.text(name).to_owned() } else { format!("{namespace}\\{}", file.text(name)) };
