@@ -131,7 +131,6 @@ fn inline_traits(source: &str, traits: &Traits, merged_uses: &mut BTreeMap<Strin
 
 #[derive(Debug, Default)]
 pub struct FileOut {
-    pub namespace: String,
     pub classes: Vec<ClassOut>,
     pub main: Option<String>,
     pub functions: Vec<(String, String)>,
@@ -172,7 +171,6 @@ pub fn translate(source: &str, options: &Options) -> FileOut {
     }
     classes.extend(file.anonymous.take());
     FileOut {
-        namespace: file.namespace.take(),
         classes,
         main,
         functions: functions.into_iter().map(|(n, i, _)| (n, i)).collect(),

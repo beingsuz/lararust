@@ -436,7 +436,7 @@ fn unset(scope: &Scope, node: Node, indent: &str) -> String {
                     post.reverse();
                     let _ = writeln!(
                         out,
-                        "{indent}{{ let {key_tmp} = {}; {} {target}.array_mut()?.remove(&{key_tmp}); {} }}",
+                        "{indent}{{ let {key_tmp} = {}; {} php_rt::unset_index({target}, {key_tmp})?; {} }}",
                         expr(scope, *key),
                         pre.join(" "),
                         post.join(" ")

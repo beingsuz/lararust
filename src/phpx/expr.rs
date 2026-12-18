@@ -32,6 +32,11 @@ pub fn expr(scope: &Scope, node: Node) -> String {
         "assignment_expression" => assignment(scope, node),
         "augmented_assignment_expression" => augmented(scope, node),
         "update_expression" => update(scope, node),
+        "function_call_expression" | "member_call_expression" | "nullsafe_member_call_expression" | "scoped_call_expression"
+            if is_first_class(node) =>
+        {
+            first_class(scope, node)
+        }
         "function_call_expression" => function_call(scope, node),
         "member_call_expression" => member_call(scope, node, false),
         "nullsafe_member_call_expression" => member_call(scope, node, true),
@@ -460,10 +465,23 @@ pub fn assign_to(scope: &Scope, left: Node, value: &str) -> String {
         "subscript_expression" => {
             let mut pre = Vec::new();
             let mut post = Vec::new();
-            let target = place(scope, left, &mut pre, &mut post);
+            let parts: Vec<Node> = left.named_children(&mut left.walk()).collect();
+            let Some(base) = parts.first() else {
+                return format!("{};", file.unsupported(left, "assignment target"));
+            };
             let tmp = scope.tmp("v");
+            let key = match parts.get(1) {
+                Some(key) => format!("Some({})", expr(scope, *key)),
+                None => "None".to_owned(),
+            };
+            let key_tmp = scope.tmp("key");
+            let target = place(scope, *base, &mut pre, &mut post);
             post.reverse();
-            format!("{{ let {tmp} = {value}; {} *{target} = {tmp}; {} }}", pre.join(" "), post.join(" "))
+            format!(
+                "{{ let {tmp} = {value}; let {key_tmp} = {key}; {} php_rt::set_index({target}, {key_tmp}, {tmp})?; {} }}",
+                pre.join(" "),
+                post.join(" ")
+            )
         }
         "scoped_property_access_expression" => {
             let (class, name) = static_target(scope, left);
@@ -1153,10 +1171,16 @@ fn closure(scope: &Scope, node: Node) -> String {
         ),
         None => "Ok(php_rt::Value::Null)\n".into(),
     };
-    let constructor = if has_ref_params && node.kind() != "arrow_function" { "closure_ref" } else { "closure" };
-    format!(
-        "{{ {outer_captures}let ctx = {}; php_rt::Value::{constructor}(move |args: Vec<php_rt::Value>| {{ {inner_captures}let ctx = ctx.clone(); async move {{\nlet _ = &ctx;\n{rebind}{prologue}{body_code}}} }}) }}",
+    let constructor = if has_ref_params && node.kind() != "arrow_function" { "closure_ref_ctx" } else { "closure_ctx" };
+    let is_static = node.child_by_field_name("static_modifier").is_some()
+        || node.named_children(&mut node.walk()).any(|c| c.kind() == "static_modifier");
+    let bound = if is_static {
+        "php_rt::Ctx { this: php_rt::Value::Null, class: ctx.class, static_class: ctx.static_class.clone() }".to_owned()
+    } else {
         scope.arc()
+    };
+    format!(
+        "{{ {outer_captures}php_rt::Value::{constructor}({bound}, {is_static}, move |ctx: php_rt::Ctx, args: Vec<php_rt::Value>| {{ {inner_captures}async move {{\nlet _ = &ctx;\n{rebind}{prologue}{body_code}}} }}) }}"
     )
 }
 
@@ -1322,4 +1346,56 @@ fn reference_assignment(scope: &Scope, node: Node) -> String {
     };
     let cell = scope.location(file.text(left));
     format!("{{ {cell} = {target}; {cell}.get() }}")
+}
+
+fn is_first_class(node: Node) -> bool {
+    node.child_by_field_name("arguments").is_some_and(|args| {
+        let children: Vec<Node> = args.named_children(&mut args.walk()).collect();
+        children.len() == 1 && children[0].kind() == "variadic_placeholder"
+    })
+}
+
+fn first_class(scope: &Scope, node: Node) -> String {
+    let file = scope.file;
+    let host = &file.host;
+    let target = scope.tmp("target");
+    let (setup, call) = match node.kind() {
+        "function_call_expression" => {
+            let Some(function) = node.child_by_field_name("function") else {
+                return file.unsupported(node, "first-class callable");
+            };
+            if matches!(function.kind(), "name" | "qualified_name") {
+                let raw = file.text(function).trim_start_matches('\\').to_owned();
+                (String::new(), format!("{host}::function({raw:?}, args).await"))
+            } else {
+                (format!("let {target} = {};", expr(scope, function)), format!("php_rt::invoke(&{target}, args).await"))
+            }
+        }
+        "scoped_call_expression" => {
+            let (Some(class), Some(name)) = (node.child_by_field_name("scope"), node.child_by_field_name("name")) else {
+                return file.unsupported(node, "first-class callable");
+            };
+            let class_expr = match file.text(class).to_ascii_lowercase().as_str() {
+                "static" => "ctx.static_class.to_string()".to_owned(),
+                _ => format!("{:?}.to_owned()", resolve_class(scope, file.text(class))),
+            };
+            (
+                format!("let {target} = {class_expr};"),
+                format!("{host}::scoped_call(&ctx, &{target}, {:?}, args).await", file.text(name)),
+            )
+        }
+        _ => {
+            let (Some(object), Some(name)) = (node.child_by_field_name("object"), node.child_by_field_name("name")) else {
+                return file.unsupported(node, "first-class callable");
+            };
+            (
+                format!("let {target} = {};", expr(scope, object)),
+                format!("{target}.call({:?}, args).await", file.text(name)),
+            )
+        }
+    };
+    let rebind = if setup.is_empty() { String::new() } else { format!("let {target} = {target}.clone(); ") };
+    format!(
+        "{{ {setup} php_rt::Value::closure_ctx(ctx.clone(), false, move |ctx: php_rt::Ctx, args: Vec<php_rt::Value>| {{ let _ = &ctx; {rebind}async move {{ {call} }} }}) }}"
+    )
 }
