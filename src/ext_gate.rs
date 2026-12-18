@@ -95,21 +95,27 @@ pub fn changes(before: &db::Snapshot, database: &Path, ignore: &[String]) -> Res
     Ok(serde_json::to_value(changes)?)
 }
 
-pub fn diff(path: &str, php: &Value, rust: &Value, out: &mut Vec<String>) {
+pub fn differences(path: &str, php: &Value, rust: &Value, out: &mut Vec<(String, Value, Value)>) {
     match (php, rust) {
         (Value::Object(a), Value::Object(b)) => {
             for key in a.keys().chain(b.keys().filter(|k| !a.contains_key(*k))) {
-                diff(&format!("{path}.{key}"), a.get(key).unwrap_or(&Value::Null), b.get(key).unwrap_or(&Value::Null), out);
+                differences(&format!("{path}.{key}"), a.get(key).unwrap_or(&Value::Null), b.get(key).unwrap_or(&Value::Null), out);
             }
         }
         (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
             for (i, (x, y)) in a.iter().zip(b).enumerate() {
-                diff(&format!("{path}[{i}]"), x, y, out);
+                differences(&format!("{path}[{i}]"), x, y, out);
             }
         }
-        _ if php != rust => out.push(format!("{path}: php={php} rust={rust}")),
+        _ if php != rust => out.push((path.to_owned(), php.clone(), rust.clone())),
         _ => {}
     }
+}
+
+pub fn diff(path: &str, php: &Value, rust: &Value, out: &mut Vec<String>) {
+    let mut found = Vec::new();
+    differences(path, php, rust, &mut found);
+    out.extend(found.into_iter().map(|(path, php, rust)| format!("{path}: php={php} rust={rust}")));
 }
 
 pub struct Harness {

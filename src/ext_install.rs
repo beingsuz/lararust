@@ -141,6 +141,11 @@ fn write_registry_crate(rust_app: &Path, registry: &Registry, runtime_crates: &P
     Ok(())
 }
 
+pub fn store(rust_app: &Path, registry: &Registry, runtime_crates: &Path) -> Result<()> {
+    save(rust_app, registry)?;
+    write_registry_crate(rust_app, registry, runtime_crates)
+}
+
 pub struct Install {
     pub name: String,
     pub status: ExtensionStatus,
@@ -215,8 +220,7 @@ fn install_from(scratch: &Path, zip_path: &Path, php_app: &Path, rust_app: &Path
     }
     let mut registry = load(rust_app)?;
     registry.insert(name.clone(), status.clone());
-    save(rust_app, &registry)?;
-    write_registry_crate(rust_app, &registry, runtime_crates)?;
+    store(rust_app, &registry, runtime_crates)?;
     integrate(rust_app, runtime_crates)?;
     Ok(Install { name, status })
 }
