@@ -452,7 +452,12 @@ pub async fn order_named(class_name: &str, method: &str, args: Value) -> Result<
             }
             resolve_args(&Routine::method(owner, meta), items).await
         }
-        None => Ok(items.values().cloned().collect()),
+        None if items.is_list() => Ok(items.values().cloned().collect()),
+        None => {
+            let (mut positional, named) = crate::named::split_spread(items);
+            positional.extend(named);
+            Ok(positional)
+        }
     }
 }
 

@@ -413,7 +413,7 @@ impl Value {
             if !visible {
                 if let Some(magic) = crate::class::find_method(o.class(), "__call") {
                     let ctx = crate::Ctx { this: self.clone(), class: magic.class, static_class: o.class().into() };
-                    return (magic.func)(ctx, vec![Value::from(method), Value::from(args)]).await;
+                    return (magic.func)(ctx, vec![Value::from(method), crate::named::args_array(args)]).await;
                 }
                 let kind = if info.visibility == crate::class::Visibility::Private { "private" } else { "protected" };
                 let from = if scope.is_empty() { "global scope".to_owned() } else { format!("scope {scope}") };

@@ -462,7 +462,7 @@ pub async fn call_static(class_name: &str, method: &str, args: Vec<Value>) -> Re
     }
     if let Some(magic) = find_method(def.name, "__callstatic") {
         let ctx = Ctx::for_static(magic.class, def.name);
-        return (magic.func)(ctx, vec![Value::from(method), Value::from(args)]).await;
+        return (magic.func)(ctx, vec![Value::from(method), crate::named::args_array(args)]).await;
     }
     Err(Error::of("Error", format!("Call to undefined method {}::{method}()", def.name)))
 }
@@ -475,7 +475,7 @@ pub async fn call_in(ctx: &Ctx, from_class: &str, method: &str, args: Vec<Value>
         let magic_name = if matches!(ctx.this, Value::Object(_)) { "__call" } else { "__callstatic" };
         if let Some(magic) = find_method(from_class, magic_name) {
             let magic_ctx = Ctx { this: if magic.is_static { Value::Null } else { ctx.this.clone() }, class: magic.class, static_class: ctx.static_class.clone() };
-            return (magic.func)(magic_ctx, vec![Value::from(method), Value::from(args)]).await;
+            return (magic.func)(magic_ctx, vec![Value::from(method), crate::named::args_array(args)]).await;
         }
         return Err(Error::of("Error", format!("Call to undefined method {from_class}::{method}()")));
     };
@@ -607,7 +607,7 @@ impl Object for Instance {
                 return result;
             }
             if let Some(magic) = find_method(self.def.name, "__call") {
-                return (magic.func)(self.ctx(&magic), vec![Value::from(method), Value::from(args)]).await;
+                return (magic.func)(self.ctx(&magic), vec![Value::from(method), crate::named::args_array(args)]).await;
             }
             Err(Error::of("Error", format!("Call to undefined method {}::{method}()", self.def.name)))
         })
