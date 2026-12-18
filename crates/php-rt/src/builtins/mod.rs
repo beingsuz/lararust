@@ -46,6 +46,7 @@ mod hashing;
 mod password;
 mod pointer;
 mod dump;
+mod streamfn;
 mod imagesize;
 mod sysfn;
 mod textfn;
@@ -611,6 +612,12 @@ builtins! {
         "var_dump" => dump::var_dump,
         "printf" => dump::printf,
         "vprintf" => dump::vprintf,
+        "stream_get_line" => streamfn::stream_get_line,
+        "stream_set_blocking" => streamfn::stream_set_blocking,
+        "stream_set_timeout" => streamfn::stream_set_timeout,
+        "stream_set_write_buffer" => streamfn::stream_set_write_buffer,
+        "stream_set_read_buffer" => streamfn::stream_set_read_buffer,
+        "stream_set_chunk_size" => streamfn::stream_set_chunk_size,
         "get_required_files" => sysfn::get_included_files,
         "hrtime" => sysfn::hrtime,
         "gettimeofday" => sysfn::gettimeofday,
@@ -755,6 +762,7 @@ pub use runtime::{ini_get, ini_set, getenv, putenv, set_error_handler, set_excep
 pub use objects::{get_class, get_parent_class, method_exists, property_exists, class_exists, interface_exists, enum_exists, is_a, is_subclass_of, get_object_vars, spl_object_id, spl_object_hash, class_implements};
 pub use pointer::{current, current as pos, key, next, prev, natsort, natcasesort};
 pub use dump::{var_dump, printf, vprintf};
+pub use streamfn::{stream_get_line, stream_set_blocking, stream_set_timeout, stream_set_write_buffer, stream_set_read_buffer, stream_set_chunk_size};
 pub use imagesize::{getimagesize, getimagesizefromstring};
 pub use sysfn::get_included_files as get_required_files;
 pub use sysfn::passthru;
