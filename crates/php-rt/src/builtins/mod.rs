@@ -1,4 +1,5 @@
 mod args;
+mod classes_info;
 pub mod mt;
 mod finfo;
 mod diag;
@@ -429,6 +430,12 @@ builtins! {
         "str_getcsv" => crate::fs::funcs::str_getcsv,
         "fputcsv" => crate::fs::funcs::fputcsv,
         "is_writeable" => crate::fs::funcs::is_writable,
+        "class_alias" => classes_info::class_alias,
+        "class_parents" => classes_info::class_parents,
+        "class_uses" => classes_info::class_uses,
+        "trait_exists" => classes_info::trait_exists,
+        "get_class_methods" => classes_info::get_class_methods,
+        "get_class_vars" => classes_info::get_class_vars,
         "mt_srand" => mt::mt_srand,
         "srand" => mt::mt_srand,
         "mt_getrandmax" => mt::mt_getrandmax,
@@ -646,3 +653,4 @@ pub use crate::fs::funcs::{fopen, fclose, fread, fwrite, fputs, fgets, fgetc, fe
 pub use crypto::{openssl_encrypt, openssl_decrypt, openssl_cipher_iv_length, random_bytes, md5_file, hash_file};
 pub use finfo::{finfo_open, finfo_file, finfo_close};
 pub use mt::{mt_srand, mt_srand as srand, mt_getrandmax, mt_getrandmax as getrandmax};
+pub use classes_info::{class_alias, class_parents, class_uses, trait_exists, get_class_methods, get_class_vars};

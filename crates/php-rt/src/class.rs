@@ -132,6 +132,28 @@ pub(crate) fn insert_class(def: &'static ClassDef) {
     CLASSES.write().expect("classes").get_or_insert_with(HashMap::new).insert(key(def.name), def);
 }
 
+pub fn alias_class(original: &str, alias: &str) -> bool {
+    let Some(def) = class(original) else { return false };
+    let mut classes = CLASSES.write().expect("classes");
+    let map = classes.get_or_insert_with(HashMap::new);
+    if map.contains_key(&key(alias)) {
+        return false;
+    }
+    map.insert(key(alias), def);
+    true
+}
+
+pub fn registered_classes() -> Vec<&'static ClassDef> {
+    crate::builtin_classes::ensure();
+    let mut seen = Vec::new();
+    for def in CLASSES.read().expect("classes").iter().flat_map(|m| m.values()) {
+        if !seen.iter().any(|known: &&'static ClassDef| std::ptr::eq(*known, *def)) {
+            seen.push(*def);
+        }
+    }
+    seen
+}
+
 pub fn class(name: &str) -> Option<&'static ClassDef> {
     crate::builtin_classes::ensure();
     CLASSES.read().expect("classes").as_ref().and_then(|m| m.get(&key(name)).copied())
@@ -158,6 +180,11 @@ pub fn find_method(class_name: &str, method: &str) -> Option<MethodInfo> {
 pub fn is_a(class_name: &str, ancestor: &str) -> bool {
     if same_class(class_name, ancestor) {
         return true;
+    }
+    if let Some(def) = class(ancestor)
+        && !same_class(def.name, ancestor)
+    {
+        return is_a(class_name, def.name);
     }
     let mut pending: Vec<String> = vec![class_name.to_owned()];
     let mut seen = 0;
