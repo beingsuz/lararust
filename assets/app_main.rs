@@ -93,6 +93,118 @@ fn static_file(root: &str, path: &str) -> Option<std::path::PathBuf> {
     (resolved.starts_with(public.canonicalize().ok()?) && resolved.is_file()).then_some(resolved)
 }
 
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn disposition_param(header: &str, name: &str) -> Option<String> {
+    header.split(';').map(str::trim).find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim().trim_matches('"').to_owned())
+    })
+}
+
+fn encode_component(text: &str) -> String {
+    php_rt::builtins::urlencode(&[Value::from(text)]).map(|v| v.to_php_string()).unwrap_or_default()
+}
+
+fn multipart(content_type: &str, raw: &[u8], uploads: &mut Vec<std::path::PathBuf>) -> (Value, Value) {
+    let Some(boundary) = disposition_param(content_type, "boundary") else {
+        return (Value::from(Array::new()), Value::from(Array::new()));
+    };
+    let delimiter = format!("--{boundary}").into_bytes();
+    let mut fields = Vec::new();
+    let mut files = Vec::new();
+    let mut rest = raw;
+    while let Some(start) = find(rest, &delimiter) {
+        rest = &rest[start + delimiter.len()..];
+        if rest.starts_with(b"--") {
+            break;
+        }
+        let rest_part = rest.strip_prefix(b"\r\n").unwrap_or(rest);
+        let Some(header_end) = find(rest_part, b"\r\n\r\n") else { break };
+        let headers = String::from_utf8_lossy(&rest_part[..header_end]).into_owned();
+        let content_start = header_end + 4;
+        let Some(next) = find(&rest_part[content_start..], &delimiter) else { break };
+        let content = &rest_part[content_start..content_start + next.saturating_sub(2)];
+        rest = &rest_part[content_start + next..];
+        let disposition = headers
+            .lines()
+            .find(|l| l.to_ascii_lowercase().starts_with("content-disposition"))
+            .unwrap_or_default()
+            .to_owned();
+        let part_type = headers
+            .lines()
+            .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("content-type")).map(|(_, v)| v.trim().to_owned()))
+            .unwrap_or_default();
+        let Some(name) = disposition_param(&disposition, "name") else { continue };
+        match disposition_param(&disposition, "filename") {
+            None => fields.push(format!("{}={}", encode_component(&name), encode_component(&String::from_utf8_lossy(content)))),
+            Some(filename) => {
+                let (base, suffix) = match name.find('[') {
+                    Some(at) => (name[..at].to_owned(), name[at..].to_owned()),
+                    None => (name.clone(), String::new()),
+                };
+                let (tmp, error) = if filename.is_empty() {
+                    (String::new(), 4)
+                } else {
+                    let path = std::env::temp_dir().join(format!("php{:016x}", rand_suffix()));
+                    match std::fs::write(&path, content) {
+                        Ok(()) => {
+                            uploads.push(path.clone());
+                            (path.display().to_string(), 0)
+                        }
+                        Err(_) => (String::new(), 7),
+                    }
+                };
+                let size = if error == 0 { content.len() } else { 0 };
+                let short = filename.rsplit(['/', '\\']).next().unwrap_or(&filename).to_owned();
+                for (key, value) in [
+                    ("name", short),
+                    ("full_path", filename.clone()),
+                    ("type", part_type.clone()),
+                    ("tmp_name", tmp),
+                    ("error", error.to_string()),
+                    ("size", size.to_string()),
+                ] {
+                    files.push(format!("{}={}", encode_component(&format!("{base}[{key}]{suffix}")), encode_component(&value)));
+                }
+            }
+        }
+    }
+    let mut parsed_files = query_array(&files.join("&"));
+    if let Value::Array(entries) = &mut parsed_files {
+        let normalized: Vec<(Key, Value)> = entries
+            .iter()
+            .map(|(key, entry)| {
+                let mut entry = entry.clone();
+                if let Value::Array(fields) = &mut entry {
+                    let fields = Arc::make_mut(fields);
+                    for numeric in ["error", "size"] {
+                        if let Some(Value::Str(n)) = fields.get_key(&Key::from_str(numeric)).cloned() {
+                            fields.insert_key(Key::from_str(numeric), Value::Int(n.parse().unwrap_or(0)));
+                        }
+                    }
+                }
+                (key.clone(), entry)
+            })
+            .collect();
+        let mut out = Array::new();
+        for (key, entry) in normalized {
+            out.insert_key(key, entry);
+        }
+        parsed_files = Value::from(out);
+    }
+    (query_array(&fields.join("&")), parsed_files)
+}
+
+fn rand_suffix() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+    hasher.finish()
+}
+
 async fn handle(mut request: tiny_http::Request, root: Arc<String>) {
     php_rt::class::reset_request_state();
     let url = request.url().to_owned();
@@ -107,19 +219,29 @@ async fn handle(mut request: tiny_http::Request, root: Arc<String>) {
         let _ = request.respond(response);
         return;
     }
-    let mut body = String::new();
-    let _ = request.as_reader().read_to_string(&mut body);
-    let is_form = request
+    let mut raw = Vec::new();
+    let _ = request.as_reader().read_to_end(&mut raw);
+    let content_type = request
         .headers()
         .iter()
-        .any(|h| h.field.equiv("Content-Type") && h.value.as_str().starts_with("application/x-www-form-urlencoded"));
+        .find(|h| h.field.equiv("Content-Type"))
+        .map(|h| h.value.as_str().to_owned())
+        .unwrap_or_default();
     let get = query_array(query);
-    let post = if is_form { query_array(&body) } else { Value::from(Array::new()) };
+    let mut uploads = Vec::new();
+    let (post, files) = if content_type.starts_with("application/x-www-form-urlencoded") {
+        (query_array(&String::from_utf8_lossy(&raw)), Value::from(Array::new()))
+    } else if content_type.starts_with("multipart/form-data") {
+        multipart(&content_type, &raw, &mut uploads)
+    } else {
+        (Value::from(Array::new()), Value::from(Array::new()))
+    };
+    let body = if content_type.starts_with("multipart/form-data") { String::new() } else { php_rt::bytes::from_bytes(&raw) };
     php_rt::sapi::set_global("_SERVER", server_vars(&request, &root, query, path));
     php_rt::sapi::set_global("_GET", get.clone());
     php_rt::sapi::set_global("_POST", post.clone());
     php_rt::sapi::set_global("_COOKIE", cookies(&request));
-    php_rt::sapi::set_global("_FILES", Value::from(Array::new()));
+    php_rt::sapi::set_global("_FILES", files);
     php_rt::sapi::set_global("_REQUEST", get.add(&post).unwrap_or_default());
     php_rt::sapi::set_global("_ENV", Value::from(Array::new()));
     php_rt::sapi::set_input(body);
@@ -130,6 +252,9 @@ async fn handle(mut request: tiny_http::Request, root: Arc<String>) {
         php_rt::sapi::set_status(500);
         php_rt::sapi::write(&format!("{}: {}", error.class(), error.message()));
         eprintln!("uncaught {}: {}", error.class(), error.message());
+    }
+    for upload in uploads {
+        let _ = std::fs::remove_file(upload);
     }
     let mut response = tiny_http::Response::from_data(php_rt::sapi::take_output_bytes()).with_status_code(php_rt::sapi::status());
     for (name, value) in php_rt::sapi::headers() {
