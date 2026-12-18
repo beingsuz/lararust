@@ -131,7 +131,7 @@ async fn handle(mut request: tiny_http::Request, root: Arc<String>) {
         php_rt::sapi::write(&format!("{}: {}", error.class(), error.message()));
         eprintln!("uncaught {}: {}", error.class(), error.message());
     }
-    let mut response = tiny_http::Response::from_string(php_rt::sapi::take_output()).with_status_code(php_rt::sapi::status());
+    let mut response = tiny_http::Response::from_data(php_rt::sapi::take_output_bytes()).with_status_code(php_rt::sapi::status());
     for (name, value) in php_rt::sapi::headers() {
         if let Ok(header) = tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()) {
             response.add_header(header);
