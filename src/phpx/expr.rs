@@ -9,7 +9,60 @@ use super::{File, method_fn};
 
 const NULL: &str = "php_rt::Value::Null";
 
+thread_local! {
+    static NULLSAFE_LABELS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn chain_receiver(node: Node) -> Option<Node> {
+    match node.kind() {
+        "member_call_expression" | "nullsafe_member_call_expression" | "member_access_expression" | "nullsafe_member_access_expression" => {
+            node.child_by_field_name("object")
+        }
+        "subscript_expression" => node.named_child(0),
+        _ => None,
+    }
+}
+
+fn chain_has_nullsafe(node: Node) -> bool {
+    let mut current = chain_receiver(node);
+    while let Some(link) = current {
+        if link.kind().starts_with("nullsafe_") {
+            return true;
+        }
+        current = chain_receiver(link);
+    }
+    false
+}
+
+fn is_chain_root(node: Node) -> bool {
+    node.parent().is_none_or(|parent| chain_receiver(parent).is_none_or(|receiver| receiver.id() != node.id()))
+}
+
+fn nullsafe_exit() -> String {
+    NULLSAFE_LABELS.with(|labels| match labels.borrow().last() {
+        Some(label) if !label.is_empty() => format!("break '{label} php_rt::Value::Null"),
+        _ => NULL.into(),
+    })
+}
+
 pub fn expr(scope: &Scope, node: Node) -> String {
+    if chain_receiver(node).is_some() && is_chain_root(node) && chain_has_nullsafe(node) {
+        let label = scope.tmp("nullsafe");
+        NULLSAFE_LABELS.with(|labels| labels.borrow_mut().push(label.clone()));
+        let inner = expr_kind(scope, node);
+        NULLSAFE_LABELS.with(|labels| labels.borrow_mut().pop());
+        return format!("{{ '{label}: {{ {inner} }} }}");
+    }
+    if chain_receiver(node).is_some() && is_chain_root(node) {
+        NULLSAFE_LABELS.with(|labels| labels.borrow_mut().push(String::new()));
+        let inner = expr_kind(scope, node);
+        NULLSAFE_LABELS.with(|labels| labels.borrow_mut().pop());
+        return inner;
+    }
+    expr_kind(scope, node)
+}
+
+fn expr_kind(scope: &Scope, node: Node) -> String {
     let file = scope.file;
     match node.kind() {
         "parenthesized_expression" => inner(node).map(|n| expr(scope, n)).unwrap_or_else(|| NULL.into()),
@@ -1328,7 +1381,7 @@ fn member_call(scope: &Scope, node: Node, nullsafe: bool) -> String {
             "{{ let {tmp} = {target}; let __named = php_rt::reflection::order_named(&{tmp}.object().map(|o| o.class().to_owned()).unwrap_or_default(), &{method}, {named}).await?; {tmp}.call_in(&{method}, __named, ctx.class).await? }}"
         );
         return if nullsafe {
-            format!("{{ let __probe = {target}; if __probe.is_null() {{ {NULL} }} else {call} }}")
+            format!("{{ let __probe = {target}; if __probe.is_null() {{ {} }} else {call} }}", nullsafe_exit())
         } else {
             call
         };
@@ -1343,7 +1396,7 @@ fn member_call(scope: &Scope, node: Node, nullsafe: bool) -> String {
     let call = if file.text(object) == "$this" { format!(".call({method}, {})", vec_args(&values)) } else { format!(".call_in({method}, {}, ctx.class)", vec_args(&values)) };
     if nullsafe {
         let tmp = scope.tmp("o");
-        format!("{{ let {tmp} = {target}; if {tmp}.is_null() {{ {NULL} }} else {{ {tmp}{call}.await? }} }}")
+        format!("{{ let {tmp} = {target}; if {tmp}.is_null() {{ {} }} else {{ {tmp}{call}.await? }} }}", nullsafe_exit())
     } else {
         format!("{target}{call}.await?")
     }
@@ -1362,7 +1415,7 @@ fn member_access(scope: &Scope, node: Node, nullsafe: bool) -> String {
     };
     if nullsafe {
         let tmp = scope.tmp("o");
-        format!("{{ let {tmp} = {object}; if {tmp}.is_null() {{ {NULL} }} else {{ {tmp}{quiet}.await? }} }}")
+        format!("{{ let {tmp} = {object}; if {tmp}.is_null() {{ {} }} else {{ {tmp}{quiet}.await? }} }}", nullsafe_exit())
     } else if scope.quiet {
         format!("{object}{quiet}.await?")
     } else {
