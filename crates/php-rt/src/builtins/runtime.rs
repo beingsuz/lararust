@@ -275,11 +275,11 @@ pub fn autoload(name: &str) -> bool {
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'\\' || b >= 0x80) {
         return false;
     }
-    let lower = name.to_ascii_lowercase();
+    let exact = name.to_owned();
     let loaders = AUTOLOADERS.with(|loaders| loaders.borrow().clone());
     if loaders.is_empty()
-        || AUTOLOAD_MISSES.with(|misses| misses.borrow().contains(&lower))
-        || !AUTOLOADING.with(|loading| loading.borrow_mut().insert(lower.clone()))
+        || AUTOLOAD_MISSES.with(|misses| misses.borrow().contains(&exact))
+        || !AUTOLOADING.with(|loading| loading.borrow_mut().insert(exact.clone()))
     {
         return false;
     }
@@ -291,9 +291,9 @@ pub fn autoload(name: &str) -> bool {
             break;
         }
     }
-    AUTOLOADING.with(|loading| loading.borrow_mut().remove(&lower));
+    AUTOLOADING.with(|loading| loading.borrow_mut().remove(&exact));
     if !found {
-        AUTOLOAD_MISSES.with(|misses| misses.borrow_mut().insert(lower));
+        AUTOLOAD_MISSES.with(|misses| misses.borrow_mut().insert(exact));
     }
     found
 }

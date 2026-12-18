@@ -22,11 +22,12 @@ class AutoloadAlias
             }
         };
         spl_autoload_register($loader);
+        $probe = class_exists('shopcartalias');
         $items = \ShopCartAlias::items();
         $exists = class_exists('NoSuchThingAnywhere');
         $again = \ShopCartAlias::items();
         $funcs = count(spl_autoload_functions()) >= 1;
         spl_autoload_unregister($loader);
-        return [$items, $exists, $again, $funcs, in_array('ShopCartAlias', $log), in_array('NoSuchThingAnywhere', $log)];
+        return [$probe, $items, $exists, $again, $funcs, in_array('ShopCartAlias', $log), in_array('NoSuchThingAnywhere', $log)];
     }
 }
