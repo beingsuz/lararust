@@ -368,6 +368,7 @@ pub use array::array_is_list;
 pub use array::array_key_exists;
 pub use array::array_key_first;
 pub use callback::{iterator_count, iterator_to_array};
+pub use runtime::{ini_get, ini_set, getenv, putenv, set_error_handler, set_exception_handler, restore_error_handler, restore_exception_handler, register_shutdown_function, error_reporting, define, defined, header, header_remove, headers_sent, headers_list, http_response_code, php_sapi_name, phpversion, extension_loaded, function_exists, spl_autoload_register, memory_get_usage, gc_collect_cycles, set_time_limit, version_compare, memory_get_usage as memory_get_peak_usage, constant_fn as constant};
 pub use objects::{get_class, get_parent_class, method_exists, property_exists, class_exists, interface_exists, enum_exists, is_a, is_subclass_of, get_object_vars, spl_object_id, spl_object_hash, class_implements};
 pub use array_ref::{current, current as pos, key};
 pub use array::array_key_last;
