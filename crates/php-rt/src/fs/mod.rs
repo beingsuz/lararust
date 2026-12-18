@@ -23,10 +23,7 @@ pub fn warning(message: impl Into<String>) -> Error {
 }
 
 pub fn text(bytes: Vec<u8>) -> String {
-    match String::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
-    }
+    crate::bytes::from_vec(bytes)
 }
 
 #[allow(dead_code)]

@@ -1,10 +1,7 @@
 use crate::Value;
 
 pub fn bytes_to_string(bytes: Vec<u8>) -> String {
-    match String::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
-    }
+    crate::bytes::from_vec(bytes)
 }
 
 pub fn str_value(bytes: Vec<u8>) -> Value {

@@ -83,7 +83,7 @@ pub fn hexdec(args: &[Value]) -> Result<Value> {
 pub fn chr(args: &[Value]) -> Result<Value> {
     let a = arity("chr", args, 1, 1)?;
     let byte = a.int(0, "codepoint")?.rem_euclid(256) as u8;
-    Ok(Value::Str(char::from(byte).to_string()))
+    Ok(Value::Str(crate::bytes::from_bytes(&[byte])))
 }
 
 pub fn ord(args: &[Value]) -> Result<Value> {

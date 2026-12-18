@@ -106,7 +106,7 @@ impl<'a> A<'a> {
     }
 
     pub fn bytes(&self, i: usize, name: &str) -> Result<Vec<u8>> {
-        Ok(self.string(i, name)?.into_bytes())
+        Ok(crate::bytes::into_bytes(self.string(i, name)?))
     }
 }
 

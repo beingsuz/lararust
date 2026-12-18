@@ -208,6 +208,14 @@ impl<'a> Args<'a> {
         if self.list.get(i).is_none() { Ok(default.into()) } else { self.string(i, name) }
     }
 
+    pub fn bytes(&self, i: usize, name: &str) -> Result<Vec<u8>> {
+        self.string(i, name).map(crate::bytes::into_bytes)
+    }
+
+    pub fn bytes_or(&self, i: usize, name: &str, default: &str) -> Result<Vec<u8>> {
+        self.string_or(i, name, default).map(crate::bytes::into_bytes)
+    }
+
     pub fn int(&self, i: usize, name: &str) -> Result<i64> {
         match self.list.get(i) {
             None | Some(Value::Null) => Ok(0),

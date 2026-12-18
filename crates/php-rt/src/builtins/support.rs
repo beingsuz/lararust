@@ -34,7 +34,7 @@ pub fn float(a: &Args, i: usize, name: &str) -> Result<f64> {
 }
 
 pub fn bytes(a: &Args, i: usize, name: &str) -> Result<Vec<u8>> {
-    Ok(a.string(i, name)?.into_bytes())
+    Ok(crate::bytes::into_bytes(a.string(i, name)?))
 }
 
 pub fn value_error(message: impl Into<String>) -> Error {
