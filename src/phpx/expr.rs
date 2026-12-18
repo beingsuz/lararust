@@ -99,10 +99,12 @@ pub fn expr(scope: &Scope, node: Node) -> String {
             format!("{value}.clone_value().await?")
         }
         "error_suppression_expression" => {
-            let inner = node.named_child(0).map(|n| expr(&scope.quietly(), n)).unwrap_or_else(|| NULL.into());
+            let operand = node.named_child(0);
+            let inner = operand.map(|n| expr(&scope.quietly(), n)).unwrap_or_else(|| NULL.into());
+            let failed = if operand.is_some_and(|n| n.kind() == "function_call_expression") { "php_rt::Value::Bool(false)" } else { NULL };
             let tmp = scope.tmp("quiet");
             format!(
-                "{{ let {tmp}: php_rt::Result<php_rt::Value> = async {{ Ok({inner}) }}.await; match {tmp} {{ Ok(v) => v, Err(e) if e.class() == \"ErrorException\" => php_rt::Value::Null, Err(e) => return Err(e) }} }}"
+                "{{ let {tmp}: php_rt::Result<php_rt::Value> = async {{ Ok({inner}) }}.await; match {tmp} {{ Ok(v) => v, Err(e) if e.class() == \"ErrorException\" => {failed}, Err(e) => return Err(e) }} }}"
             )
         }
         "subscript_expression" => {

@@ -57,6 +57,7 @@ class TranslatorGaps
             $this->testGotoForward(),
             $this->testGeneratorClosure(),
             $this->testThisOffsetSet(),
+            [@file_get_contents('/nonexistent/lararust'), @file('/nonexistent/lararust')],
         ];
     }
 
