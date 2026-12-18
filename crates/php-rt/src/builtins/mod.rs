@@ -28,6 +28,7 @@ mod sort;
 mod string;
 mod types;
 mod util;
+mod binary;
 mod preg2;
 mod filter;
 mod url;
@@ -225,6 +226,11 @@ builtins! {
         "hexdec" => math2::hexdec,
         "chr" => math2::chr,
         "ord" => math2::ord,
+        "pack" => binary::pack,
+        "unpack" => binary::unpack,
+        "mb_strlen" => binary::mb_strlen,
+        "mb_substr" => binary::mb_substr,
+        "mb_check_encoding" => binary::mb_check_encoding,
         "is_countable" => math2::is_countable,
         "is_iterable" => math2::is_iterable,
         "sizeof" => array::sizeof,
