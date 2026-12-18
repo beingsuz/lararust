@@ -1155,7 +1155,7 @@ fn closure(scope: &Scope, node: Node) -> String {
     if let Some(body) = body {
         super::scope::by_ref_captures(file, body, &mut inner_refs);
     }
-    inner_refs.extend(captures.iter().filter(|c| scope.refs.contains(*c)).cloned());
+    inner_refs.extend(captures.iter().filter(|c| scope.refs.contains(*c) || by_ref_names.contains(*c)).cloned());
     inner_scope.refs = inner_refs;
     let outer_captures: String = captures
         .iter()
@@ -1175,7 +1175,11 @@ fn closure(scope: &Scope, node: Node) -> String {
         .iter()
         .map(|c| {
             if scope.refs.contains(c) || scope.dynamic && by_ref_names.contains(c) {
-                format!("{}\n", inner_scope.rebind(c, &format!("__cap_{}", super::rust_ident(c))))
+                if inner_scope.dynamic {
+                    format!("{}\n", inner_scope.rebind(c, &format!("__cap_{}", super::rust_ident(c))))
+                } else {
+                    format!("let mut __ref_{0} = __cap_{0};\n", super::rust_ident(c))
+                }
             } else {
                 format!("{}\n", inner_scope.declare(c, &format!("__cap_{}", super::rust_ident(c))))
             }

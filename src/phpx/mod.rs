@@ -4,7 +4,7 @@ mod scope;
 mod stmt;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tree_sitter::{Node, Parser};
 
@@ -91,6 +91,85 @@ pub fn collect_traits(source: &str, into: &mut Traits) {
     }
 }
 
+fn member_name(file: &File, member: Node) -> Option<String> {
+    match member.kind() {
+        "method_declaration" => member.child_by_field_name("name").map(|n| file.text(n).to_ascii_lowercase()),
+        "property_declaration" => member
+            .named_children(&mut member.walk())
+            .find(|c| c.kind() == "property_element")
+            .and_then(|e| e.child_by_field_name("name"))
+            .map(|n| format!("${}", file.text(n).trim_start_matches('$'))),
+        _ => None,
+    }
+}
+
+struct TraitRules {
+    excluded: BTreeSet<(String, String)>,
+    aliases: Vec<(Option<String>, String, String)>,
+}
+
+fn trait_rules(file: &File, declaration: Node) -> TraitRules {
+    let mut rules = TraitRules { excluded: BTreeSet::new(), aliases: Vec::new() };
+    let Some(list) = declaration.named_children(&mut declaration.walk()).find(|c| c.kind() == "use_list") else {
+        return rules;
+    };
+    for clause in list.named_children(&mut list.walk()) {
+        let text = file.text(clause).trim().trim_end_matches(';').to_owned();
+        if let Some((left, right)) = text.split_once(" insteadof ") {
+            let method = left.rsplit("::").next().unwrap_or(left).trim().to_ascii_lowercase();
+            for loser in right.split(',') {
+                rules.excluded.insert((file.resolve(loser.trim()).to_ascii_lowercase(), method.clone()));
+            }
+        } else if let Some((left, right)) = text.split_once(" as ") {
+            let (owner, method) = match left.split_once("::") {
+                Some((owner, method)) => (Some(file.resolve(owner.trim()).to_ascii_lowercase()), method.trim().to_owned()),
+                None => (None, left.trim().to_owned()),
+            };
+            let alias = right.split_whitespace().last().unwrap_or("").to_owned();
+            if !alias.is_empty() && !matches!(alias.as_str(), "public" | "protected" | "private") {
+                rules.aliases.push((owner, method.to_ascii_lowercase(), alias));
+            }
+        }
+    }
+    rules
+}
+
+fn filtered_trait_body(source: &TraitSource, fqcn: &str, taken: &mut BTreeSet<String>, rules: &TraitRules) -> String {
+    let wrapped = format!("<?php class __Trait {{{}}}", source.body);
+    let tree = parse(&wrapped);
+    let file = scan(&wrapped);
+    let mut classes = Vec::new();
+    walk_declarations(&file, tree.root_node(), &mut classes, "class_declaration");
+    let Some(body) = classes.first().and_then(|c| c.child_by_field_name("body")) else {
+        return source.body.clone();
+    };
+    let mut out = String::new();
+    let mut aliased = String::new();
+    for member in body.named_children(&mut body.walk()) {
+        let text = file.text(member);
+        if let Some(name) = member_name(&file, member) {
+            for (owner, method, alias) in &rules.aliases {
+                if *method == name && owner.as_deref().is_none_or(|o| o.eq_ignore_ascii_case(fqcn)) && !taken.contains(&alias.to_ascii_lowercase()) {
+                    if let Some(name_node) = member.child_by_field_name("name") {
+                        let start = name_node.start_byte() - member.start_byte();
+                        let end = name_node.end_byte() - member.start_byte();
+                        aliased.push_str(&format!("{}{alias}{}\n", &text[..start], &text[end..]));
+                        taken.insert(alias.to_ascii_lowercase());
+                    }
+                }
+            }
+            if taken.contains(&name) || rules.excluded.contains(&(fqcn.to_ascii_lowercase(), name.clone())) {
+                continue;
+            }
+            taken.insert(name);
+        }
+        out.push_str(text);
+        out.push('\n');
+    }
+    out.push_str(&aliased);
+    out
+}
+
 fn inline_traits(source: &str, traits: &Traits, merged_uses: &mut BTreeMap<String, String>) -> Option<String> {
     let tree = parse(source);
     let file = scan(source);
@@ -99,16 +178,22 @@ fn inline_traits(source: &str, traits: &Traits, merged_uses: &mut BTreeMap<Strin
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     for class in classes {
         let Some(body) = class.child_by_field_name("body") else { continue };
+        let mut taken: BTreeSet<String> = body
+            .named_children(&mut body.walk())
+            .filter(|m| m.kind() != "use_declaration")
+            .filter_map(|m| member_name(&file, m))
+            .collect();
         for member in body.named_children(&mut body.walk()).filter(|m| m.kind() == "use_declaration") {
+            let rules = trait_rules(&file, member);
             let mut replacement = String::new();
             let mut all_known = true;
             for name in member.named_children(&mut member.walk()).filter(|n| matches!(n.kind(), "name" | "qualified_name")) {
                 let fqcn = file.resolve(file.text(name));
                 match traits.get(&fqcn.to_ascii_lowercase()) {
-                    Some(source) => {
-                        replacement.push_str(&source.body);
+                    Some(trait_source) => {
+                        replacement.push_str(&filtered_trait_body(trait_source, &fqcn, &mut taken, &rules));
                         replacement.push('\n');
-                        for (alias, full) in &source.uses {
+                        for (alias, full) in &trait_source.uses {
                             merged_uses.entry(alias.clone()).or_insert_with(|| full.clone());
                         }
                     }
