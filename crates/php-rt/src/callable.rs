@@ -36,6 +36,29 @@ fn ref_closure_of(callable: &Value) -> Option<Arc<RefClosureFn>> {
     registry.iter().find(|(a, _)| *a == address).and_then(|(_, weak)| weak.upgrade())
 }
 
+pub async fn invoke_refs(callable: &Value, args: Vec<Value>) -> Result<(Value, Vec<Value>, Vec<bool>)> {
+    if let Value::Object(o) = callable {
+        let object = o.0.clone();
+        if let Some(bound) = object.as_bound_closure() {
+            let mut mask = Vec::with_capacity(args.len());
+            if let Some(signature) = bound.signature() {
+                for index in 0..args.len() {
+                    let param = signature.params.get(index).or_else(|| signature.params.last().filter(|p| p.variadic));
+                    mask.push(param.is_some_and(|p| p.by_ref));
+                }
+            }
+            if !mask.iter().any(|by_ref| *by_ref) {
+                let (value, _) = bound.invoke_with_refs(args.clone()).await?;
+                return Ok((value, args, mask));
+            }
+            let (value, updated) = bound.invoke_with_refs(args).await?;
+            return Ok((value, updated, mask));
+        }
+    }
+    let value = invoke(callable, args.clone()).await?;
+    Ok((value, args, Vec::new()))
+}
+
 pub async fn invoke_ref(callable: &Value, args: Vec<Value>) -> Result<(Value, Vec<Value>)> {
     if let Value::Object(o) = callable {
         let object = o.0.clone();

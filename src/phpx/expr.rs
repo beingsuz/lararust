@@ -1054,6 +1054,36 @@ fn function_call(scope: &Scope, node: Node) -> String {
         arguments(scope, args_node)
     };
     if !matches!(function.kind(), "name" | "qualified_name") {
+        let leading = values.iter().take_while(|v| !v.starts_with(SPREAD)).count();
+        if nodes.iter().take(leading).any(|n| is_place(scope, *n)) {
+            let quiet = scope.quietly();
+            let args: Vec<String> = values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| match nodes.get(index) {
+                    Some(node) if index < leading && is_place(scope, *node) => expr(&quiet, *node),
+                    _ => value.clone(),
+                })
+                .collect();
+            let result = scope.tmp("ref_result");
+            let updated = scope.tmp("ref_args");
+            let mask = scope.tmp("ref_mask");
+            let mut writes = String::new();
+            for (index, node) in nodes.iter().enumerate().take(leading) {
+                if is_place(scope, *node) {
+                    let _ = write!(
+                        writes,
+                        "if {mask}.get({index}).copied().unwrap_or(false) {{ {} }} ",
+                        assign_to(scope, *node, &format!("{updated}[{index}].clone()"))
+                    );
+                }
+            }
+            return format!(
+                "{{ let ({result}, {updated}, {mask}) = php_rt::invoke_refs(&{}, {}).await?; {writes}{result} }}",
+                expr(scope, function),
+                vec_args(&args)
+            );
+        }
         return format!("php_rt::invoke(&{}, {}).await?", expr(scope, function), vec_args(&values));
     }
     let written = file.text(function);
