@@ -4,7 +4,7 @@ mod process;
 mod classes_info;
 pub mod mt;
 mod finfo;
-mod diag;
+pub(crate) mod diag;
 pub mod crypto;
 mod array;
 mod array_ref;

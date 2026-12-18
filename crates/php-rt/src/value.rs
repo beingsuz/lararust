@@ -588,6 +588,36 @@ pub fn set_index(target: &mut Value, key: Option<Value>, value: Value) -> Result
         let object = o.clone();
         return crate::class::block_on(object.call("offsetSet", vec![key.unwrap_or_default(), value])).map(|_| ());
     }
+    if let Value::Str(text) = target
+        && !text.is_empty()
+    {
+        let Some(key) = key else {
+            return Err(Error::of("Error", "[] operator not supported for strings"));
+        };
+        let mut bytes = crate::bytes::to_bytes(text).into_owned();
+        let offset = key.to_int();
+        let position = if offset < 0 { bytes.len() as i64 + offset } else { offset };
+        if position < 0 {
+            return Err(Error::of("Error", format!("Illegal string offset {offset}")));
+        }
+        let replacement = value.to_php_string();
+        let replacement = crate::bytes::to_bytes(&replacement);
+        let Some(&first) = replacement.first() else {
+            return Err(Error::of("Error", "Cannot assign an empty string to a string offset"));
+        };
+        let position = position as usize;
+        if position >= bytes.len() {
+            bytes.resize(position, b' ');
+            bytes.push(first);
+        } else {
+            bytes[position] = first;
+        }
+        if replacement.len() > 1 {
+            return Err(crate::builtins::diag::warning("Only the first byte will be assigned to the string offset"));
+        }
+        *target = Value::Str(crate::bytes::from_bytes(&bytes));
+        return Ok(());
+    }
     match key {
         Some(key) => *target.index_mut(key)? = value,
         None => *target.push_mut()? = value,
