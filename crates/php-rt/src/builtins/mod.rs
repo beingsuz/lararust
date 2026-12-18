@@ -1,6 +1,7 @@
 mod args;
 mod array;
 mod array_ref;
+mod objects;
 mod callback;
 mod encoding;
 mod format;
@@ -241,6 +242,19 @@ builtins! {
         "key_exists" => array::key_exists,
         "array_key_first" => array::array_key_first,
         "key" => array_ref::key,
+        "get_class" => objects::get_class,
+        "get_parent_class" => objects::get_parent_class,
+        "method_exists" => objects::method_exists,
+        "property_exists" => objects::property_exists,
+        "class_exists" => objects::class_exists,
+        "interface_exists" => objects::interface_exists,
+        "enum_exists" => objects::enum_exists,
+        "is_a" => objects::is_a,
+        "is_subclass_of" => objects::is_subclass_of,
+        "get_object_vars" => objects::get_object_vars,
+        "spl_object_id" => objects::spl_object_id,
+        "spl_object_hash" => objects::spl_object_hash,
+        "class_implements" => objects::class_implements,
         "current" => array_ref::current,
         "pos" => array_ref::current,
         "array_key_last" => array::array_key_last,
@@ -322,6 +336,7 @@ pub use array::array_flip;
 pub use array::array_is_list;
 pub use array::array_key_exists;
 pub use array::array_key_first;
+pub use objects::{get_class, get_parent_class, method_exists, property_exists, class_exists, interface_exists, enum_exists, is_a, is_subclass_of, get_object_vars, spl_object_id, spl_object_hash, class_implements};
 pub use array_ref::{current, current as pos, key};
 pub use array::array_key_last;
 pub use array::array_keys;
