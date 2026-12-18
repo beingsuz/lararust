@@ -63,6 +63,11 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
         .filter_map(|m| m.child_by_field_name("name"))
         .map(|n| file.text(n).to_ascii_lowercase())
         .collect();
+    scope.private_props = property_visibility(file, &members, &methods)
+        .into_iter()
+        .filter(|(_, v)| *v == "Private")
+        .map(|(n, _)| n)
+        .collect();
     let mut params = std::collections::BTreeMap::new();
     for method in &methods {
         let Some(name) = method.child_by_field_name("name") else { continue };
@@ -517,7 +522,11 @@ fn props_init(scope: &Scope, members: &[Node]) -> String {
                 .child_by_field_name("default_value")
                 .map(|d| super::expr::expr(scope, d))
                 .unwrap_or_else(|| "php_rt::Value::Null".into());
-            let _ = writeln!(body, "            let value = {value};\n            php_rt::class::put(&ctx.this, {name:?}, value);");
+            if scope.private_props.contains(&name) {
+                let _ = writeln!(body, "            let value = {value};\n            php_rt::class::put(&ctx.this, &php_rt::class::prop_key(&ctx.this, Self::CLASS, {name:?}), value);");
+            } else {
+                let _ = writeln!(body, "            let value = {value};\n            php_rt::class::put(&ctx.this, {name:?}, value);");
+            }
         }
     }
     format!(
@@ -696,12 +705,12 @@ pub fn prologue_with(
             };
             let _ = writeln!(out, "{indent}{}", scope.declare(&pname, &value));
             if param.kind() == "property_promotion_parameter" {
-                let _ = writeln!(
-                    out,
-                    "{indent}php_rt::class::put(&{}, {pname:?}, {});",
-                    scope.this_value(),
-                    scope.read(&pname)
-                );
+                let key = if scope.private_props.contains(pname.trim_start_matches('$')) {
+                    format!("&php_rt::class::prop_key(&{}, Self::CLASS, {:?})", scope.this_value(), pname.trim_start_matches('$'))
+                } else {
+                    format!("{pname:?}")
+                };
+                let _ = writeln!(out, "{indent}php_rt::class::put(&{}, {key}, {});", scope.this_value(), scope.read(&pname));
             }
             declared.insert(pname);
         }

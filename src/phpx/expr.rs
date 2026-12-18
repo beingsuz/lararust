@@ -787,7 +787,11 @@ fn static_target(scope: &Scope, node: Node) -> (String, String) {
 
 pub fn property_name(scope: &Scope, node: Node) -> String {
     let file = scope.file;
+    let on_this = node.child_by_field_name("object").is_some_and(|o| file.text(o) == "$this");
     match node.child_by_field_name("name") {
+        Some(name) if name.kind() == "name" && on_this && scope.private_props.contains(file.text(name)) => {
+            format!("php_rt::class::prop_key(&ctx.this, ctx.class, {:?})", file.text(name))
+        }
         Some(name) if name.kind() == "name" => format!("{:?}.to_owned()", file.text(name)),
         Some(name) => format!("{}.to_php_string()", expr(scope, name)),
         None => "String::new()".into(),
