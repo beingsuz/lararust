@@ -191,7 +191,6 @@ pub fn ensure() {
         crate::builtins::serial::register();
         crate::datetime::register();
         crate::fs::register();
-        crate::builtins::sodium::register();
     });
 }
 
