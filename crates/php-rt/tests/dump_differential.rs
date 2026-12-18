@@ -1,5 +1,7 @@
+#[allow(dead_code)]
 #[path = "fs_differential/harness.rs"]
 mod harness;
+#[allow(dead_code)]
 #[path = "serialize_differential/classes.rs"]
 mod classes;
 
@@ -123,4 +125,13 @@ fn var_dump_objects_and_enums_match_php() {
         "[[new T_Plain]]",
     ]);
     harness::compare("dump-objects", cases, PHP_CLASSES);
+}
+
+#[test]
+fn get_mangled_object_vars_matches_php() {
+    let cases = ["new D_Vis", "new D_Child", "new T_Plain", "new D_Pair(1, 2)"]
+        .iter()
+        .map(|expression| harness::case(expression, &[], &[&format!("get_mangled_object_vars({expression})"), &format!("array_keys(get_mangled_object_vars({expression}))")]))
+        .collect();
+    harness::compare("mangled", cases, PHP_CLASSES);
 }
