@@ -75,7 +75,9 @@ pub fn is_subclass_of(args: &[Value]) -> Result<Value> {
 
 pub fn get_object_vars(args: &[Value]) -> Result<Value> {
     match arg(args, 0) {
-        Value::Object(o) => Ok(o.to_array().unwrap_or_else(|| Value::from(Vec::<Value>::new()))),
+        ref value @ Value::Object(ref o) => Ok(crate::class::declared_props(value)
+            .or_else(|| o.to_array())
+            .unwrap_or_else(|| Value::from(Vec::<Value>::new()))),
         other => Err(Error::type_error(format!(
             "get_object_vars(): Argument #1 ($object) must be of type object, {} given",
             other.type_name()

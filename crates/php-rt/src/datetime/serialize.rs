@@ -15,7 +15,7 @@ fn invalid(kind: &str) -> Error {
 }
 
 fn common_properties(object: &Value, out: &mut Array, hidden: &[&str]) {
-    let Some(props) = object.object().and_then(|o| o.to_array()) else { return };
+    let Some(props) = crate::class::raw_props(object) else { return };
     for (key, value) in props.to_array().iter() {
         if let Key::Str(name) = key
             && hidden.contains(&name.as_ref())
@@ -106,7 +106,7 @@ pub async fn date_set_state(ctx: Ctx, args: Vec<Value>) -> Result<Value> {
 }
 
 pub async fn date_wakeup(ctx: Ctx, _: Vec<Value>) -> Result<Value> {
-    let data = ctx.this.object().and_then(|o| o.to_array()).unwrap_or_default();
+    let data = crate::class::raw_props(&ctx.this).unwrap_or_default();
     if !date_from_hash(&ctx.this, &data)? {
         return Err(invalid(date_kind(&ctx)));
     }

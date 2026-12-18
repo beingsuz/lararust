@@ -371,7 +371,27 @@ impl Object for Instance {
     }
 
     fn to_array(&self) -> Option<Value> {
-        Some(Value::from(self.props.read().expect("props").clone()))
+        let props = self.props.read().expect("props").clone();
+        let Some(base) = NATIVE_STATE.iter().find(|base| is_a(self.def.name, base)) else {
+            return Some(Value::from(props));
+        };
+        let mut visible = crate::Array::new();
+        for (key, value) in props.iter() {
+            if !key.to_value().to_php_string().starts_with("__") {
+                visible.insert_key(key.clone(), value.clone());
+            }
+        }
+        if matches!(*base, "DateTimeInterface" | "DateTimeZone" | "DateInterval" | "DatePeriod")
+            && let Some(serialize) = find_method(self.def.name, "__serialize")
+            && let Ok(Value::Array(state)) = block_on((serialize.func)(self.ctx(&serialize), vec![]))
+        {
+            for (key, value) in state.iter() {
+                if visible.get_key(key).is_none() {
+                    visible.insert_key(key.clone(), value.clone());
+                }
+            }
+        }
+        Some(Value::from(visible))
     }
 
     fn to_string(&self) -> Option<String> {
@@ -396,6 +416,29 @@ impl Object for Instance {
 
     fn as_instance(&self) -> Option<&Instance> {
         Some(self)
+    }
+}
+
+pub fn declared_props(target: &Value) -> Option<Value> {
+    let Value::Object(o) = target else { return None };
+    let instance = o.0.as_instance()?;
+    let props = instance.props.read().expect("props");
+    let mut out = crate::Array::new();
+    for (key, value) in props.iter() {
+        if !(NATIVE_STATE.iter().any(|base| is_a(instance.def.name, base)) && key.to_value().to_php_string().starts_with("__")) {
+            out.insert_key(key.clone(), value.clone());
+        }
+    }
+    Some(Value::from(out))
+}
+
+pub fn raw_props(target: &Value) -> Option<Value> {
+    match target {
+        Value::Object(o) => match o.0.as_instance() {
+            Some(instance) => Some(Value::from(instance.props.read().expect("props").clone())),
+            None => o.to_array(),
+        },
+        _ => None,
     }
 }
 
@@ -496,3 +539,7 @@ pub fn find_method_meta(class_name: &str, method: &str) -> Option<(&'static Clas
     let lower = method.to_ascii_lowercase();
     ancestry(class_name).into_iter().find_map(|def| (def.method_meta)(&lower).map(|meta| (def, meta)))
 }
+
+const NATIVE_STATE: &[&str] = &[
+    "DateTimeInterface", "DateTimeZone", "DateInterval", "DatePeriod", "ArrayIterator", "ArrayObject", "SplFileInfo",
+];
