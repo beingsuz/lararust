@@ -5,7 +5,7 @@ use php_rt::builtins::{Kind, REGISTRY};
 use tree_sitter::Node;
 
 use super::scope::{Scope, free_variables, locals};
-use super::{File, method_fn, var};
+use super::{File, method_fn};
 
 const NULL: &str = "php_rt::Value::Null";
 
