@@ -283,7 +283,7 @@ pub fn constant(name: &str) -> Value {
         "PHP_OS_FAMILY" => Some(Value::from("Linux")),
         "DIRECTORY_SEPARATOR" => Some(Value::from("/")),
         "PATH_SEPARATOR" => Some(Value::from(":")),
-        "PHP_SAPI" => Some(Value::from("fpm-fcgi")),
+        "PHP_SAPI" => Some(Value::from(php_rt::sapi::name())),
         "PHP_BINARY" => Some(Value::from("/usr/local/bin/php")),
         "PHP_FLOAT_MAX" => Some(Value::Float(f64::MAX)),
         "PHP_FLOAT_MIN" => Some(Value::Float(f64::MIN_POSITIVE)),

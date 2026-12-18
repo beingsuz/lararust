@@ -140,12 +140,49 @@ async fn handle(mut request: tiny_http::Request, root: Arc<String>) {
     let _ = request.respond(response);
 }
 
+fn console(root: &str, args: &[String]) -> i32 {
+    php_rt::sapi::set_cli(true);
+    php_rt::class::reset_request_state();
+    let argv = Value::from(args.iter().map(|a| Value::from(a.as_str())).collect::<Vec<_>>());
+    let mut server = Array::new();
+    for (key, value) in std::env::vars() {
+        server.insert_key(Key::from_str(&key), Value::from(value));
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    server.insert_key(Key::from_str("argv"), argv.clone());
+    server.insert_key(Key::from_str("argc"), Value::Int(args.len() as i64));
+    server.insert_key(Key::from_str("SCRIPT_NAME"), Value::from("artisan"));
+    server.insert_key(Key::from_str("SCRIPT_FILENAME"), Value::from(format!("{root}/artisan")));
+    server.insert_key(Key::from_str("PHP_SELF"), Value::from("artisan"));
+    server.insert_key(Key::from_str("REQUEST_TIME"), Value::Int(now.as_secs() as i64));
+    server.insert_key(Key::from_str("REQUEST_TIME_FLOAT"), Value::Float(now.as_secs_f64()));
+    php_rt::sapi::set_global("_SERVER", Value::from(server));
+    php_rt::sapi::set_global("argv", argv);
+    php_rt::sapi::set_global("argc", Value::Int(args.len() as i64));
+    for name in ["_GET", "_POST", "_COOKIE", "_FILES", "_REQUEST", "_ENV"] {
+        php_rt::sapi::set_global(name, Value::from(Array::new()));
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    match runtime.block_on(paymenter_ext::host::require_file("artisan")) {
+        Ok(_) => 0,
+        Err(error) if error.class() == "LararustExit" => error.message().parse().unwrap_or(0),
+        Err(error) => {
+            eprintln!("{}: {}", error.class(), error.message());
+            1
+        }
+    }
+}
+
 fn main() {
     let root = Arc::new(std::env::var("LARARUST_APP_ROOT").unwrap_or_else(|_| "__ROOT__".to_owned()));
     php_rt::sapi::set_root(&root);
     paymenter_ext::runtime::install(Arc::new(paymenter_ext::runtime::NullRuntime));
     php_pdo::register();
     register_all();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "artisan") {
+        std::process::exit(console(&root, &args));
+    }
     let address = std::env::var("LARARUST_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let workers: usize = std::env::var("LARARUST_WORKERS").ok().and_then(|w| w.parse().ok()).unwrap_or(4);
     let server = Arc::new(tiny_http::Server::http(&address).expect("listen"));

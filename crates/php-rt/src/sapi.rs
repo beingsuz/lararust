@@ -85,7 +85,28 @@ pub fn set_status(code: u16) {
     REQUEST.with(|r| r.borrow_mut().status = code);
 }
 
+static CLI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_cli(cli: bool) {
+    CLI.store(cli, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_cli() -> bool {
+    CLI.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn name() -> &'static str {
+    if is_cli() { "cli" } else { "fpm-fcgi" }
+}
+
 pub fn write(text: &str) {
+    if is_cli() {
+        use std::io::Write as _;
+        let mut stdout = std::io::stdout().lock();
+        let _ = stdout.write_all(text.as_bytes());
+        let _ = stdout.flush();
+        return;
+    }
     REQUEST.with(|r| r.borrow_mut().output.push(text.to_owned()));
 }
 

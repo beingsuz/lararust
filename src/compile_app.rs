@@ -218,6 +218,7 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
         files.extend(walk(&root).into_iter().filter(|p| !p.to_string_lossy().ends_with(".blade.php")));
     }
     files.insert(php_app.join("public/index.php"));
+    files.insert(php_app.join("artisan"));
     files.retain(|p| p.exists());
     let before = files.len();
     close_over_references(&php_app, &mut files)?;
@@ -230,7 +231,11 @@ pub fn run(php_app: &Path, out: &Path, uris: &[String], runtime_crates: &Path) -
     let mut unsupported = 0;
     for file in &files {
         let relative = file.strip_prefix(&php_app)?.display().to_string();
-        let source = String::from_utf8_lossy(&std::fs::read(file)?).into_owned();
+        let mut source = String::from_utf8_lossy(&std::fs::read(file)?).into_owned();
+        if source.starts_with("#!") {
+            let end = source.find('\n').unwrap_or(source.len());
+            source.replace_range(..end, "");
+        }
         let options = phpx::Options {
             host: "__host".into(),
             file_id: relative.clone(),

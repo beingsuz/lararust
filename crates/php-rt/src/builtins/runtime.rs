@@ -187,7 +187,7 @@ pub fn http_response_code(args: &[Value]) -> Result<Value> {
 }
 
 pub fn php_sapi_name(_: &[Value]) -> Result<Value> {
-    Ok(Value::from("fpm-fcgi"))
+    Ok(Value::from(crate::sapi::name()))
 }
 
 pub fn phpversion(_: &[Value]) -> Result<Value> {
