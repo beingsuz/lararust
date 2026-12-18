@@ -183,6 +183,10 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::htmlspecialchars_decode;
     let _ = php_rt::builtins::http_build_query;
     let _ = php_rt::builtins::http_response_code;
+    let _ = php_rt::builtins::iconv;
+    let _ = php_rt::builtins::iconv_strlen;
+    let _ = php_rt::builtins::iconv_strpos;
+    let _ = php_rt::builtins::iconv_substr;
     let _ = php_rt::builtins::ignore_user_abort;
     let _ = php_rt::builtins::implode;
     let _ = php_rt::builtins::in_array;

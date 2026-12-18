@@ -251,10 +251,18 @@ impl Encoder {
             Value::Str(s) => self.encode_string(s, out)?,
             Value::Array(a) => self.array(a, depth, out)?,
             Value::Object(o) => match o.to_array() {
-                Some(Value::Array(a)) if a.is_empty() => out.push_str("{}"),
                 Some(Value::Array(a)) => {
-                    let entries = a.iter().map(|(k, v)| (Some(k.to_string()), v.clone())).collect();
-                    self.container(entries, depth, out)?;
+                    let class_name = o.class().to_owned();
+                    let entries: Vec<(Option<String>, Value)> = a
+                        .iter()
+                        .filter(|(k, _)| crate::class::property_scope(&class_name, &k.to_string()).0 == crate::class::Visibility::Public)
+                        .map(|(k, v)| (Some(k.to_string()), v.clone()))
+                        .collect();
+                    if entries.is_empty() {
+                        out.push_str("{}");
+                    } else {
+                        self.container(entries, depth, out)?;
+                    }
                 }
                 _ => out.push_str("{}"),
             },
