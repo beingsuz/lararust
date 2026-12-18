@@ -210,6 +210,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::fputcsv;
     let _ = php_rt::builtins::fputs;
     let _ = php_rt::builtins::fread;
+    let _ = php_rt::builtins::fscanf;
     let _ = php_rt::builtins::fseek;
     let _ = php_rt::builtins::fstat;
     let _ = php_rt::builtins::ftell;
@@ -528,11 +529,14 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::stream_context_set_params;
     let _ = php_rt::builtins::stream_copy_to_stream;
     let _ = php_rt::builtins::stream_get_contents;
+    let _ = php_rt::builtins::stream_get_filters;
     let _ = php_rt::builtins::stream_get_line;
     let _ = php_rt::builtins::stream_get_meta_data;
+    let _ = php_rt::builtins::stream_get_transports;
     let _ = php_rt::builtins::stream_get_wrappers;
     let _ = php_rt::builtins::stream_isatty;
     let _ = php_rt::builtins::stream_resolve_include_path;
+    let _ = php_rt::builtins::stream_select;
     let _ = php_rt::builtins::stream_set_blocking;
     let _ = php_rt::builtins::stream_set_chunk_size;
     let _ = php_rt::builtins::stream_set_read_buffer;

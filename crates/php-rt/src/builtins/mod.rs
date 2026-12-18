@@ -57,6 +57,7 @@ mod imagesize;
 mod sysfn;
 mod textfn;
 mod mathfn;
+mod streamio;
 mod introspect;
 mod uucode;
 
@@ -214,6 +215,9 @@ builtins! {
         "array_intersect_assoc" => array2::array_intersect_assoc,
         "array_replace_recursive" => array2::array_replace_recursive,
         "sscanf" => scan::sscanf,
+        "stream_get_filters" => streamio::stream_get_filters,
+        "stream_get_transports" => streamio::stream_get_transports,
+        "fscanf" => streamio::fscanf,
         "get_defined_constants" => introspect::get_defined_constants,
         "get_defined_functions" => introspect::get_defined_functions,
         "get_include_path" => introspect::get_include_path,
@@ -816,6 +820,7 @@ builtins! {
         "getimagesizefromstring" => imagesize::getimagesizefromstring [1],
         "passthru" => sysfn::passthru [1],
         "similar_text" => textfn::similar_text [2],
+        "stream_select" => streamio::stream_select [0, 1, 2],
     }
 }
 
@@ -855,6 +860,7 @@ pub fn extra_constant(name: &str) -> Option<i64> {
 }
 pub use sysfn::{hrtime, gettimeofday, getmypid, gethostname, sleep, time_nanosleep, error_log, error_clear_last, spl_autoload_functions, get_included_files, get_declared_classes, get_declared_interfaces, get_declared_traits, get_mangled_object_vars, openlog, syslog, closelog, escapeshellcmd, shell_exec, inet_pton, inet_ntop, is_uploaded_file, move_uploaded_file, mime_content_type};
 pub use textfn::similar_text;
+pub use streamio::{fscanf, stream_get_filters, stream_get_transports, stream_select};
 pub use introspect::{get_defined_constants, get_defined_functions, get_include_path, localeconv, phpinfo, set_include_path};
 pub use uucode::{convert_uudecode, convert_uuencode};
 pub use textfn::{stripslashes, stripcslashes, chunk_split, quoted_printable_encode, quoted_printable_decode, utf8_encode, utf8_decode};

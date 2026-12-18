@@ -5,7 +5,7 @@ use super::support::{arity, value_error};
 use crate::fs::stream;
 use crate::{Error, Result, Value};
 
-fn open_stream(func: &str, args: &[Value], name: &str) -> Result<Value> {
+pub(super) fn open_stream(func: &str, args: &[Value], name: &str) -> Result<Value> {
     match args.first() {
         Some(v) if stream::resource_kind(v).is_some() => {
             if stream::is_open(v) {
