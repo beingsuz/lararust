@@ -29,6 +29,8 @@ mod string;
 mod types;
 mod util;
 mod binary;
+pub(crate) mod mbstring;
+mod mbstring_data;
 mod preg2;
 mod filter;
 mod url;
@@ -40,7 +42,8 @@ mod support;
 mod math2;
 
 pub use json::StdClass;
-pub use binary::{mb_check_encoding, mb_strlen, mb_substr, pack, unpack};
+pub use binary::{pack, unpack};
+pub use mbstring::{mb_check_encoding, mb_chr, mb_convert_case, mb_convert_encoding, mb_detect_encoding, mb_detect_order, mb_encoding_aliases, mb_internal_encoding, mb_language, mb_lcfirst, mb_list_encodings, mb_ltrim, mb_ord, mb_rtrim, mb_scrub, mb_str_pad, mb_str_split, mb_strlen, mb_stripos, mb_stristr, mb_strpos, mb_strrchr, mb_strrichr, mb_strripos, mb_strrpos, mb_strstr, mb_strtolower, mb_strtoupper, mb_strwidth, mb_substitute_character, mb_substr, mb_substr_count, mb_trim, mb_ucfirst};
 pub use crate::datetime::{checkdate, date, date_default_timezone_get, date_default_timezone_set, date_parse, date_parse_from_format, gmdate, gmmktime, mktime, strtotime, timezone_identifiers_list, timezone_name_from_abbr};
 
 use crate::{BoxFuture, Error, Result, Value};
@@ -229,9 +232,40 @@ builtins! {
         "ord" => math2::ord,
         "pack" => binary::pack,
         "unpack" => binary::unpack,
-        "mb_strlen" => binary::mb_strlen,
-        "mb_substr" => binary::mb_substr,
-        "mb_check_encoding" => binary::mb_check_encoding,
+        "mb_strlen" => mbstring::mb_strlen,
+        "mb_substr" => mbstring::mb_substr,
+        "mb_check_encoding" => mbstring::mb_check_encoding,
+        "mb_strtolower" => mbstring::mb_strtolower,
+        "mb_strtoupper" => mbstring::mb_strtoupper,
+        "mb_convert_case" => mbstring::mb_convert_case,
+        "mb_ucfirst" => mbstring::mb_ucfirst,
+        "mb_lcfirst" => mbstring::mb_lcfirst,
+        "mb_trim" => mbstring::mb_trim,
+        "mb_ltrim" => mbstring::mb_ltrim,
+        "mb_rtrim" => mbstring::mb_rtrim,
+        "mb_internal_encoding" => mbstring::mb_internal_encoding,
+        "mb_str_split" => mbstring::mb_str_split,
+        "mb_strpos" => mbstring::mb_strpos,
+        "mb_stripos" => mbstring::mb_stripos,
+        "mb_strrpos" => mbstring::mb_strrpos,
+        "mb_strripos" => mbstring::mb_strripos,
+        "mb_strstr" => mbstring::mb_strstr,
+        "mb_stristr" => mbstring::mb_stristr,
+        "mb_strrchr" => mbstring::mb_strrchr,
+        "mb_strrichr" => mbstring::mb_strrichr,
+        "mb_substr_count" => mbstring::mb_substr_count,
+        "mb_strwidth" => mbstring::mb_strwidth,
+        "mb_str_pad" => mbstring::mb_str_pad,
+        "mb_convert_encoding" => mbstring::mb_convert_encoding,
+        "mb_detect_encoding" => mbstring::mb_detect_encoding,
+        "mb_detect_order" => mbstring::mb_detect_order,
+        "mb_ord" => mbstring::mb_ord,
+        "mb_chr" => mbstring::mb_chr,
+        "mb_scrub" => mbstring::mb_scrub,
+        "mb_list_encodings" => mbstring::mb_list_encodings,
+        "mb_encoding_aliases" => mbstring::mb_encoding_aliases,
+        "mb_substitute_character" => mbstring::mb_substitute_character,
+        "mb_language" => mbstring::mb_language,
         "is_countable" => math2::is_countable,
         "is_iterable" => math2::is_iterable,
         "sizeof" => array::sizeof,
