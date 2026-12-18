@@ -298,7 +298,14 @@ class ParentCalled
 {
     public static function who()
     {
-        return [get_called_class(), static::class];
+        $method = 'name';
+        $self = new static();
+        return [get_called_class(), static::class, static::$method(), self::$method(), $self::$method()];
+    }
+
+    public static function name()
+    {
+        return 'n:' . static::class;
     }
 }
 

@@ -1242,6 +1242,22 @@ fn scoped_call(scope: &Scope, node: Node) -> String {
     let args_node = node.child_by_field_name("arguments");
     let (values, nodes, _) = arguments(scope, args_node);
     let class_text = file.text(class);
+    if name.kind() != "name" {
+        let method = format!("&{}.to_php_string()", expr(scope, name));
+        let args = vec_args(&values);
+        return match class_text.to_ascii_lowercase().as_str() {
+            "self" => format!("php_rt::class::call_in(&ctx, Self::CLASS, {method}, {args}).await?"),
+            "static" => format!("php_rt::class::call_in(&ctx, &ctx.static_class.clone(), {method}, {args}).await?"),
+            "parent" => format!("{host}::call_parent(&ctx, {:?}, {method}, {args}).await?", scope.parent.clone().unwrap_or_default()),
+            _ if matches!(class.kind(), "name" | "qualified_name" | "relative_scope") => {
+                format!("{host}::scoped_call(&ctx, {:?}, {method}, {args}).await?", resolve_class(scope, class_text))
+            }
+            _ => format!(
+                "{host}::scoped_call(&ctx, &{{ let __scope = {}; match &__scope {{ php_rt::Value::Object(o) => o.class().to_owned(), other => other.to_php_string() }} }}, {method}, {args}).await?",
+                expr(scope, class)
+            ),
+        };
+    }
     let method = file.text(name);
     match class_text.to_ascii_lowercase().as_str() {
         "self" if scope.methods.contains(&method.to_ascii_lowercase()) => {
