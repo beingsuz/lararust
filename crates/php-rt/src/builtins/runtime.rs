@@ -7,7 +7,7 @@ thread_local! {
     static INI: RefCell<BTreeMap<String, String>> = RefCell::new(BTreeMap::new());
     static ENV: RefCell<BTreeMap<String, Option<String>>> = RefCell::new(BTreeMap::new());
     static HANDLERS: RefCell<BTreeMap<&'static str, Vec<Value>>> = RefCell::new(BTreeMap::new());
-    static CONSTANTS: RefCell<BTreeMap<String, Value>> = RefCell::new(BTreeMap::new());
+    static CONSTANTS: RefCell<indexmap::IndexMap<String, Value>> = RefCell::new(indexmap::IndexMap::new());
     static REPORTING: RefCell<i64> = const { RefCell::new(32767) };
 }
 
@@ -27,6 +27,7 @@ fn ini_default(name: &str) -> Option<&'static str> {
         "error_reporting" => "32767",
         "output_buffering" => "0",
         "mbstring.func_overload" | "auto_detect_line_endings" => "0",
+        "include_path" => ".:/usr/share/php",
         _ => return None,
     })
 }
@@ -131,6 +132,10 @@ pub fn define(args: &[Value]) -> Result<Value> {
 pub fn defined(args: &[Value]) -> Result<Value> {
     let name = arg(args, 0).to_php_string();
     Ok(Value::Bool(CONSTANTS.with(|c| c.borrow().contains_key(&name)) || crate::constant(&name).is_some()))
+}
+
+pub fn user_constants() -> Vec<(String, Value)> {
+    CONSTANTS.with(|c| c.borrow().iter().map(|(k, v)| (k.clone(), v.clone())).collect())
 }
 
 pub fn user_constant(name: &str) -> Option<Value> {

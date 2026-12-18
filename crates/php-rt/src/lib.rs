@@ -39,7 +39,7 @@ pub use exception::ExceptionObject;
 pub use generator::{Generator, Yielder};
 pub use iter::Iter;
 pub use location::{Location, LocationGuard};
-pub use callable::{Closure, Resolver, arg, invoke, invoke_ref, set_function_exists, set_resolver};
+pub use callable::{Closure, Resolver, arg, invoke, invoke_ref, set_function_exists, set_function_list, set_resolver};
 pub use error::{Error, Result, throw_value, unsupported};
 pub use object::{BoxFuture, Object, ObjectRef};
 pub use value::{Value, set_index, unset_index};

@@ -228,6 +228,9 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::get_declared_classes;
     let _ = php_rt::builtins::get_declared_interfaces;
     let _ = php_rt::builtins::get_declared_traits;
+    let _ = php_rt::builtins::get_defined_constants;
+    let _ = php_rt::builtins::get_defined_functions;
+    let _ = php_rt::builtins::get_include_path;
     let _ = php_rt::builtins::get_included_files;
     let _ = php_rt::builtins::get_mangled_object_vars;
     let _ = php_rt::builtins::get_object_vars;
@@ -338,6 +341,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::lcfirst;
     let _ = php_rt::builtins::levenshtein;
     let _ = php_rt::builtins::link;
+    let _ = php_rt::builtins::localeconv;
     let _ = php_rt::builtins::log;
     let _ = php_rt::builtins::log10;
     let _ = php_rt::builtins::log1p;
@@ -421,6 +425,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::pathinfo;
     let _ = php_rt::builtins::php_sapi_name;
     let _ = php_rt::builtins::php_uname;
+    let _ = php_rt::builtins::phpinfo;
     let _ = php_rt::builtins::phpversion;
     let _ = php_rt::builtins::pi;
     let _ = php_rt::builtins::pos;
@@ -474,6 +479,7 @@ fn every_registered_builtin_is_callable_directly() {
     let _ = php_rt::builtins::session_create_id;
     let _ = php_rt::builtins::set_error_handler;
     let _ = php_rt::builtins::set_exception_handler;
+    let _ = php_rt::builtins::set_include_path;
     let _ = php_rt::builtins::set_time_limit;
     let _ = php_rt::builtins::setlocale;
     let _ = php_rt::builtins::settype;

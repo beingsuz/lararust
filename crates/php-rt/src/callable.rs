@@ -145,6 +145,16 @@ pub fn set_function_exists(check: fn(&str) -> bool) {
     *EXISTS.write().expect("exists") = Some(check);
 }
 
+static LIST: std::sync::RwLock<Option<fn() -> Vec<String>>> = std::sync::RwLock::new(None);
+
+pub fn set_function_list(list: fn() -> Vec<String>) {
+    *LIST.write().expect("list") = Some(list);
+}
+
+pub fn user_function_names() -> Vec<String> {
+    LIST.read().expect("list").map(|list| list()).unwrap_or_default()
+}
+
 pub fn user_function_exists(name: &str) -> bool {
     EXISTS.read().expect("exists").is_some_and(|check| check(name))
 }

@@ -109,6 +109,7 @@ fn resolve_callable(name: String, args: Vec<Value>) -> BoxFuture<'static, Result
 pub fn register_function(name: &str, function: Constructor) {
     php_rt::set_resolver(resolve_callable);
     php_rt::set_function_exists(|name| self::function(name).is_some());
+    php_rt::set_function_list(|| FUNCTIONS.read().expect("functions").keys().cloned().collect());
     FUNCTIONS
         .write()
         .expect("functions")
