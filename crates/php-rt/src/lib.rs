@@ -25,6 +25,7 @@ mod ops;
 mod value;
 mod vars;
 mod weak;
+mod fiber;
 
 pub mod builtins;
 pub mod bytes;
