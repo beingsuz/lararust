@@ -5,10 +5,40 @@ use crate::{base, http, orm, runtime::runtime};
 pub use crate::classes::ClassEntry;
 pub use crate::statics::{prop as static_prop, prop_cell as static_prop_cell, set_prop as static_prop_set, var as static_var};
 
+static OUTPUT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 pub fn echo(text: &str) {
+    {
+        let mut buffers = OUTPUT.lock().expect("output");
+        if let Some(top) = buffers.last_mut() {
+            top.push_str(text);
+            return;
+        }
+    }
     if let Ok(rt) = runtime() {
         rt.echo(text);
     }
+}
+
+fn output_buffering(name: &str) -> Option<Value> {
+    let mut buffers = OUTPUT.lock().expect("output");
+    Some(match name {
+        "ob_start" => {
+            buffers.push(String::new());
+            Value::Bool(true)
+        }
+        "ob_get_clean" => buffers.pop().map_or(Value::Bool(false), Value::Str),
+        "ob_get_contents" => buffers.last().cloned().map_or(Value::Bool(false), Value::Str),
+        "ob_end_clean" => Value::Bool(buffers.pop().is_some()),
+        "ob_get_level" => Value::Int(buffers.len() as i64),
+        "ob_end_flush" | "ob_get_flush" => {
+            let Some(top) = buffers.pop() else { return Some(Value::Bool(false)) };
+            drop(buffers);
+            echo(&top);
+            if name == "ob_get_flush" { Value::Str(top) } else { Value::Bool(true) }
+        }
+        _ => return None,
+    })
 }
 
 pub fn instance_of(value: &Value, class: &str) -> bool {
@@ -30,6 +60,9 @@ pub async fn function(name: &str, args: Vec<Value>) -> Result<Value> {
     let name = if name.contains('\\') { name.rsplit('\\').next().unwrap_or(name) } else { name };
     if php_rt::builtins::is_known_function(name) {
         return php_rt::builtins::dispatch(name, args).await;
+    }
+    if let Some(result) = output_buffering(name) {
+        return Ok(result);
     }
     match name {
         "abort" => {

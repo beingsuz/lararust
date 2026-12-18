@@ -78,3 +78,19 @@ pub fn runtime() -> Result<Arc<dyn Runtime>> {
         .clone()
         .ok_or_else(|| Error::of("RuntimeException", "no paymenter-ext runtime installed"))
 }
+
+pub struct NullRuntime;
+
+impl Runtime for NullRuntime {
+    fn http(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse>> {
+        Box::pin(async move { Err(Error::of("RuntimeException", format!("no HTTP in this runtime: {}", request.url))) })
+    }
+
+    fn select(&self, _: String, _: Vec<Value>) -> BoxFuture<'_, Result<Vec<Value>>> {
+        Box::pin(async { Err(Error::of("RuntimeException", "no database in this runtime")) })
+    }
+
+    fn execute(&self, _: String, _: Vec<Value>) -> BoxFuture<'_, Result<Write>> {
+        Box::pin(async { Err(Error::of("RuntimeException", "no database in this runtime")) })
+    }
+}
