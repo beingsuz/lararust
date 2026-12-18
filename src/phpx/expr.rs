@@ -129,7 +129,8 @@ pub fn expr(scope: &Scope, node: Node) -> String {
             "__LINE__" => format!("php_rt::Value::Int({})", node.start_position().row + 1),
             "__CLASS__" => format!("php_rt::Value::from({:?})", scope.class),
             "__NAMESPACE__" => format!("php_rt::Value::from({:?})", file.namespace.borrow().as_str()),
-            "__FUNCTION__" | "__METHOD__" => "php_rt::Value::from(\"\")".into(),
+            "__FUNCTION__" => format!("php_rt::Value::from({:?})", function_name(scope, node, false)),
+            "__METHOD__" => format!("php_rt::Value::from({:?})", function_name(scope, node, true)),
             text => constant(scope, text),
         },
         "require_expression" | "require_once_expression" | "include_expression" | "include_once_expression" => {
@@ -1386,6 +1387,27 @@ fn reorder_named(names: &[Option<String>], values: &[String], params: Signature)
         .zip(params)
         .map(|(slot, (_, default))| slot.clone().unwrap_or_else(|| (*default).to_owned()))
         .collect()
+}
+
+fn function_name(scope: &Scope, node: Node, method: bool) -> String {
+    let file = scope.file;
+    let mut current = node.parent();
+    while let Some(n) = current {
+        match n.kind() {
+            "anonymous_function" | "anonymous_function_creation_expression" | "arrow_function" => return "{closure}".into(),
+            "method_declaration" => {
+                let name = n.child_by_field_name("name").map(|x| file.text(x)).unwrap_or_default();
+                return if method && !scope.class.is_empty() { format!("{}::{name}", scope.class) } else { name.to_owned() };
+            }
+            "function_definition" => {
+                let name = n.child_by_field_name("name").map(|x| file.text(x)).unwrap_or_default();
+                let namespace = file.namespace.borrow();
+                return if namespace.is_empty() { name.to_owned() } else { format!("{}\\{name}", namespace.as_str()) };
+            }
+            _ => current = n.parent(),
+        }
+    }
+    String::new()
 }
 
 fn class_constant(scope: &Scope, node: Node) -> String {
