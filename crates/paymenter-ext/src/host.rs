@@ -450,9 +450,48 @@ pub async fn require_once(path: &str) -> Result<Value> {
 pub async fn require_file(path: &str) -> Result<Value> {
     match crate::classes::file(path) {
         Some(run) => run(vec![]).await,
-        None => Err(Error::of("Error", format!("Failed opening required '{path}': no translated file matches"))),
+        None => match interpretable(path) {
+            Some(found) => php_interp::run_file(&found, php_rt::VarTable::including_ctx(), php_rt::VarTable::current_or_new()).await,
+            None => Err(Error::of("Error", format!("Failed opening required '{path}': no translated file matches"))),
+        },
     }
 }
+
+fn interpretable(path: &str) -> Option<String> {
+    if php_interp::is_file(path) {
+        return Some(path.to_owned());
+    }
+    let rooted = format!("{}/{}", php_rt::sapi::root(), path.trim_start_matches('/'));
+    php_interp::is_file(&rooted).then_some(rooted)
+}
+
+pub async fn eval(ctx: &php_rt::Ctx, vars: &php_rt::VarTable, code: &str) -> Result<Value> {
+    php_interp::eval(code, ctx.clone(), vars.clone()).await
+}
+
+const INTERP_HOST: php_interp::Host = php_interp::Host {
+    function: |name, args| Box::pin(async move { function(&name, args).await }),
+    function_named: |name, args| Box::pin(async move { function_named(&name, args).await }),
+    function_refs: |name, args| Box::pin(async move { function_refs(&name, args).await }),
+    scoped_call: |ctx, class, method, args| Box::pin(async move { scoped_call(&ctx, &class, &method, args).await }),
+    scoped_call_refs: |ctx, class, method, args| Box::pin(async move { scoped_call_refs(&ctx, &class, &method, args).await }),
+    call_parent: |ctx, parent, method, args| Box::pin(async move { call_parent(&ctx, &parent, &method, args).await }),
+    class_const: |class, name| Box::pin(async move { class_const(&class, &name).await }),
+    new_object: |class, args| Box::pin(async move { new_object(&class, args).await }),
+    constant,
+    echo,
+    instance_of,
+    to_object,
+    require: |ctx, vars, path, once| {
+        Box::pin(async move {
+            if once {
+                require_once_in(&ctx, &vars, &path).await
+            } else {
+                require_file_in(&ctx, &vars, &path).await
+            }
+        })
+    },
+};
 
 fn foreign(this: Value, parent: String, method: String, args: Vec<Value>) -> php_rt::BoxFuture<'static, Option<Result<Value>>> {
     Box::pin(async move {
@@ -466,6 +505,7 @@ fn foreign(this: Value, parent: String, method: String, args: Vec<Value>) -> php
 pub fn install_hooks() {
     php_rt::class::set_foreign_hook(foreign);
     php_rt::sapi::set_output_hook(buffer_hook);
+    php_interp::set_host(INTERP_HOST);
 }
 
 pub async fn require_file_in(ctx: &php_rt::Ctx, vars: &php_rt::VarTable, path: &str) -> Result<Value> {

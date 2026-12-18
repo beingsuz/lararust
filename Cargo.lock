@@ -1270,6 +1270,7 @@ dependencies = [
  "cbc",
  "hmac",
  "laravel-rt",
+ "php-interp",
  "php-rt",
  "regex",
  "rusqlite",
