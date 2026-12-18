@@ -75,6 +75,7 @@ pub use php84::{array_all, array_any, array_find, array_find_key, json_validate,
 pub use binary::{pack, unpack};
 pub use mbstring::{mb_check_encoding, mb_chr, mb_convert_case, mb_convert_encoding, mb_detect_encoding, mb_detect_order, mb_encoding_aliases, mb_internal_encoding, mb_language, mb_lcfirst, mb_list_encodings, mb_ltrim, mb_ord, mb_rtrim, mb_scrub, mb_str_pad, mb_str_split, mb_strlen, mb_stripos, mb_stristr, mb_strpos, mb_strrchr, mb_strrichr, mb_strripos, mb_strrpos, mb_strstr, mb_strtolower, mb_strtoupper, mb_strwidth, mb_substitute_character, mb_substr, mb_substr_count, mb_trim, mb_ucfirst};
 pub use crate::dom::{libxml_clear_errors, libxml_disable_entity_loader, libxml_get_errors, libxml_get_last_error, libxml_set_streams_context, libxml_use_internal_errors};
+pub use crate::intl::{intl_error_name, intl_get_error_code, intl_get_error_message, intl_is_failure, locale_accept_from_http, locale_canonicalize, locale_compose, locale_get_default, locale_get_primary_language, locale_get_region, locale_get_script, locale_lookup, locale_parse, locale_set_default, numfmt_create, numfmt_format, numfmt_format_currency, numfmt_get_attribute, numfmt_get_error_code, numfmt_get_error_message, numfmt_get_locale, numfmt_get_pattern, numfmt_get_symbol, numfmt_get_text_attribute, numfmt_parse, numfmt_parse_currency, numfmt_set_attribute, numfmt_set_pattern, numfmt_set_symbol, numfmt_set_text_attribute};
 pub use iconv::{iconv, iconv_strlen, iconv_strpos, iconv_strrpos, iconv_substr};
 pub use crate::datetime::{checkdate, date, date_default_timezone_get, date_default_timezone_set, date_parse, date_parse_from_format, gmdate, gmmktime, mktime, strtotime, timezone_identifiers_list, timezone_name_from_abbr};
 
@@ -210,6 +211,33 @@ pub fn is_known_function(name: &str) -> bool {
 
 builtins! {
     plain {
+        "numfmt_format" => crate::intl::numfmt_format,
+        "numfmt_format_currency" => crate::intl::numfmt_format_currency,
+        "numfmt_set_attribute" => crate::intl::numfmt_set_attribute,
+        "numfmt_get_attribute" => crate::intl::numfmt_get_attribute,
+        "numfmt_set_text_attribute" => crate::intl::numfmt_set_text_attribute,
+        "numfmt_get_text_attribute" => crate::intl::numfmt_get_text_attribute,
+        "numfmt_set_symbol" => crate::intl::numfmt_set_symbol,
+        "numfmt_get_symbol" => crate::intl::numfmt_get_symbol,
+        "numfmt_set_pattern" => crate::intl::numfmt_set_pattern,
+        "numfmt_get_pattern" => crate::intl::numfmt_get_pattern,
+        "numfmt_get_locale" => crate::intl::numfmt_get_locale,
+        "numfmt_get_error_code" => crate::intl::numfmt_get_error_code,
+        "numfmt_get_error_message" => crate::intl::numfmt_get_error_message,
+        "locale_get_default" => crate::intl::locale_get_default,
+        "locale_set_default" => crate::intl::locale_set_default,
+        "locale_canonicalize" => crate::intl::locale_canonicalize,
+        "locale_get_primary_language" => crate::intl::locale_get_primary_language,
+        "locale_get_region" => crate::intl::locale_get_region,
+        "locale_get_script" => crate::intl::locale_get_script,
+        "locale_parse" => crate::intl::locale_parse,
+        "locale_compose" => crate::intl::locale_compose,
+        "locale_accept_from_http" => crate::intl::locale_accept_from_http,
+        "locale_lookup" => crate::intl::locale_lookup,
+        "intl_get_error_code" => crate::intl::intl_get_error_code,
+        "intl_get_error_message" => crate::intl::intl_get_error_message,
+        "intl_is_failure" => crate::intl::intl_is_failure,
+        "intl_error_name" => crate::intl::intl_error_name,
         "token_get_all" => tokenizer::token_get_all,
         "token_name" => tokenizer::token_name,
         "count" => array::count,
@@ -855,6 +883,7 @@ builtins! {
         "pi" => mathfn::pi,
     }
     asynchronous {
+        "numfmt_create" => crate::intl::numfmt_create,
         "defined" => runtime::defined,
         "constant" => runtime::constant_fn,
         "array_find" => php84::array_find,
@@ -920,6 +949,8 @@ builtins! {
         "preg_match_all" => preg::preg_match_all,
     }
     outs {
+        "numfmt_parse" => crate::intl::numfmt_parse [3],
+        "numfmt_parse_currency" => crate::intl::numfmt_parse_currency [2, 3],
         "exec" => process::exec [1, 2],
         "proc_open" => process::proc_open [2],
         "openssl_encrypt" => crypto::openssl_encrypt [5],
