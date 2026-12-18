@@ -319,16 +319,26 @@ fn my_date_props(this: Value) -> BoxFuture<'static, Result<()>> {
 
 static MY_DATE: ClassDef =
     ClassDef { parent: Some("DateTime"), methods: my_date_methods, init_props: Some(my_date_props), ..ClassDef::new("MyDate") };
+fn lazy_methods(name: &str) -> Option<MethodInfo> {
+    match name {
+        "__construct" => Some(MethodInfo { func: |_, _| Box::pin(async { Ok(Value::Null) }), is_static: false, visibility: Visibility::Public, class: "Lazy" }),
+        _ => None,
+    }
+}
+
+static LAZY: ClassDef = ClassDef { parent: Some("DateTime"), methods: lazy_methods, ..ClassDef::new("Lazy") };
 static MY_IMM: ClassDef = ClassDef { parent: Some("DateTimeImmutable"), methods: my_imm_methods, ..ClassDef::new("MyImm") };
 
 pub const PHP_CLASSES: &str = r#"
 class MyDate extends DateTime { public $extra = 'x'; function hello() { return 'hi ' . $this->format('Y'); } }
 class MyImm extends DateTimeImmutable { function tomorrow() { return $this->modify('+1 day'); } }
+class Lazy extends DateTime { function __construct() {} }
 "#;
 
 pub fn register() {
     php_rt::class::register_class(&MY_DATE);
     php_rt::class::register_class(&MY_IMM);
+    php_rt::class::register_class(&LAZY);
 }
 
 pub fn error(e: &Error) -> String {
