@@ -44,6 +44,8 @@ class TranslatorGaps
             $this->testForeachRefOverExpression(),
             $this->testRefIntoArrayElement(),
             $this->testArrowReturningCapturedVariable(),
+            $this->testGotoRetry(),
+            $this->testGotoForward(),
         ];
     }
 
@@ -101,5 +103,42 @@ class TranslatorGaps
         $first = fn () => $handler;
         $second = fn () => $handler . '2';
         return [$first(), $second(), $handler];
+    }
+
+    public function testGotoRetry()
+    {
+        $attempts = 0;
+        $log = [];
+        beginning:
+        $attempts++;
+        try {
+            if ($attempts < 3) {
+                throw new \RuntimeException("fail $attempts");
+            }
+            return [$attempts, $log];
+        } catch (\RuntimeException $e) {
+            $log[] = $e->getMessage();
+            goto beginning;
+        }
+    }
+
+    public function testGotoForward()
+    {
+        $out = [];
+        foreach ([1, 2, 3] as $i) {
+            if ($i === 2) {
+                goto skip;
+            }
+            $out[] = "a$i";
+            skip:
+            $out[] = "b$i";
+        }
+        for ($j = 0; $j < 2; $j++) {
+            $out[] = "j$j";
+            if ($j === 0) {
+                continue;
+            }
+        }
+        return $out;
     }
 }

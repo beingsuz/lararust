@@ -6,16 +6,78 @@ use super::expr::{assign_to, expr};
 use super::scope::Scope;
 
 pub fn block_inner(scope: &Scope, node: Node, indent: &str) -> String {
-    let mut out = String::new();
     if node.kind() == "compound_statement" || node.kind() == "colon_block" {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            out.push_str(&statement(scope, child, indent));
-        }
+        let children: Vec<Node> = node.named_children(&mut node.walk()).collect();
+        statements(scope, &children, indent)
     } else {
-        out.push_str(&statement(scope, node, indent));
+        statement(scope, node, indent)
+    }
+}
+
+fn label_name(scope: &Scope, node: Node) -> Option<String> {
+    node.named_child(0).map(|n| scope.file.text(n).to_owned())
+}
+
+fn has_goto(scope: &Scope, node: Node, name: &str) -> bool {
+    if node.kind() == "goto_statement" {
+        return label_name(scope, node).as_deref() == Some(name);
+    }
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor).any(|child| {
+        !matches!(child.kind(), "anonymous_function" | "arrow_function" | "function_definition" | "class_declaration")
+            && has_goto(scope, child, name)
+    })
+}
+
+fn statements(scope: &Scope, children: &[Node], indent: &str) -> String {
+    let mut out = String::new();
+    let mut index = 0;
+    while index < children.len() {
+        let child = children[index];
+        if child.kind() == "named_label_statement"
+            && let Some(name) = label_name(scope, child)
+            && children[index + 1..].iter().any(|c| has_goto(scope, *c, &name))
+        {
+            let inner = scope.in_goto(&name, true);
+            let label = &inner.breakables.last().expect("goto label").label;
+            let body = statements(&inner, &children[index + 1..], &deeper(indent));
+            let _ = writeln!(out, "{indent}'{label}: loop {{
+{body}{indent}    #[allow(unreachable_code)]
+{indent}    break '{label};
+{indent}}}");
+            return out;
+        }
+        let forward = children[index + 1..].iter().position(|later| {
+            later.kind() == "named_label_statement"
+                && label_name(scope, *later).is_some_and(|name| has_goto(scope, child, &name))
+        });
+        if let Some(offset) = forward
+            && let Some(name) = label_name(scope, children[index + 1 + offset])
+        {
+            let end = index + 1 + offset;
+            let inner = scope.in_goto(&name, false);
+            let label = &inner.breakables.last().expect("goto label").label;
+            let body = statements(&inner, &children[index..end], &deeper(indent));
+            let _ = writeln!(out, "{indent}'{label}: {{
+{body}{indent}}}");
+            index = end;
+            continue;
+        }
+        out.push_str(&statement(scope, child, indent));
+        index += 1;
     }
     out
+}
+
+fn goto(scope: &Scope, node: Node, indent: &str) -> String {
+    let Some(name) = label_name(scope, node) else {
+        return format!("{indent}{};\n", scope.file.unsupported(node, "goto"));
+    };
+    match scope.goto_target(&name) {
+        Some((index, true, backward)) => format!("{indent}return Ok(php_rt::Flow::Jump({}));\n", index * 2 + usize::from(backward)),
+        Some((index, false, _)) => format!("{indent}{};\n", scope.breakables[index].continue_to),
+        None => format!("{indent}{};\n", scope.file.unsupported(node, "goto into a block")),
+    }
 }
 
 fn deeper(indent: &str) -> String {
@@ -25,7 +87,8 @@ fn deeper(indent: &str) -> String {
 pub fn statement(scope: &Scope, node: Node, indent: &str) -> String {
     let file = scope.file;
     match node.kind() {
-        "comment" | "empty_statement" | "php_tag" | "php_end_tag" => String::new(),
+        "comment" | "empty_statement" | "php_tag" | "php_end_tag" | "named_label_statement" => String::new(),
+        "goto_statement" => goto(scope, node, indent),
         "compound_statement" => format!("{indent}{{\n{}{indent}}}\n", block_inner(scope, node, &deeper(indent))),
         "expression_statement" => {
             let Some(inner) = node.named_child(0) else { return String::new() };

@@ -11,6 +11,7 @@ pub struct Breakable {
     pub label: String,
     pub continue_to: String,
     pub before_break: String,
+    pub goto: Option<(String, bool)>,
 }
 
 #[derive(Clone)]
@@ -176,8 +177,27 @@ impl<'f, 's> Scope<'f, 's> {
 
     pub fn in_breakable(&self, label: &str, continue_to: &str) -> Self {
         let mut s = self.clone();
-        s.breakables.push(Breakable { label: label.into(), continue_to: continue_to.into(), before_break: String::new() });
+        s.breakables.push(Breakable { label: label.into(), continue_to: continue_to.into(), before_break: String::new(), goto: None });
         s
+    }
+
+    pub fn in_goto(&self, name: &str, backward: bool) -> Self {
+        let mut s = self.clone();
+        let label = format!("goto_{}", super::rust_ident(name));
+        s.breakables.push(Breakable {
+            label: label.clone(),
+            continue_to: format!("{} '{label}", if backward { "continue" } else { "break" }),
+            before_break: String::new(),
+            goto: Some((name.to_owned(), backward)),
+        });
+        s
+    }
+
+    pub fn goto_target(&self, name: &str) -> Option<(usize, bool, bool)> {
+        let index = self.breakables.iter().rposition(|b| b.goto.as_ref().is_some_and(|(n, _)| n == name))?;
+        let backward = self.breakables[index].goto.as_ref().is_some_and(|(_, b)| *b);
+        let boundary = self.try_boundaries.last().copied().unwrap_or(0);
+        Some((index, index < boundary, backward))
     }
 
     pub fn in_breakable_with(&self, label: &str, continue_to: &str, before_break: &str) -> Self {
@@ -186,12 +206,20 @@ impl<'f, 's> Scope<'f, 's> {
             label: label.into(),
             continue_to: continue_to.into(),
             before_break: before_break.into(),
+            goto: None,
         });
         s
     }
 
     pub fn jump_index(&self, levels: usize) -> Option<(usize, bool)> {
-        let index = self.breakables.len().checked_sub(levels)?;
+        let index = self
+            .breakables
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, b)| b.goto.is_none())
+            .nth(levels.checked_sub(1)?)
+            .map(|(i, _)| i)?;
         let boundary = self.try_boundaries.last().copied().unwrap_or(0);
         Some((index, index < boundary))
     }
