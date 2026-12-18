@@ -42,7 +42,7 @@ pub use location::{Location, LocationGuard};
 pub use callable::{Closure, Resolver, arg, invoke, invoke_ref, set_function_exists, set_function_list, set_resolver};
 pub use error::{Error, Result, throw_value, unsupported};
 pub use object::{BoxFuture, Object, ObjectRef};
-pub use value::{Value, set_index, unset_index};
+pub use value::{Value, dim_slot, dim_take, set_index, unset_index};
 pub use vars::VarTable;
 
 #[macro_export]

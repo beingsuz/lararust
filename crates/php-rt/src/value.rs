@@ -595,6 +595,23 @@ pub fn set_index(target: &mut Value, key: Option<Value>, value: Value) -> Result
     Ok(())
 }
 
+pub fn dim_take(target: &mut Value, key: &Value) -> Result<Option<Value>> {
+    match target {
+        Value::Object(o) => {
+            let object = o.clone();
+            crate::class::block_on(object.call("offsetGet", vec![key.clone()])).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+pub fn dim_slot<'a>(target: &'a mut Value, key: Value, slot: &'a mut Option<Value>) -> Result<&'a mut Value> {
+    match slot {
+        Some(value) => Ok(value),
+        None => target.index_mut(key),
+    }
+}
+
 pub fn unset_index(target: &mut Value, key: Value) -> Result<()> {
     match target {
         Value::Object(o) => {

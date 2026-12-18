@@ -732,8 +732,10 @@ pub fn place(scope: &Scope, node: Node, pre: &mut Vec<String>, post: &mut Vec<St
             match parts.get(1) {
                 Some(key) => {
                     let tmp = scope.tmp("k");
-                    pre.push(format!("let {tmp} = {};", expr(scope, *key)));
-                    format!("{base}.index_mut({tmp}.clone())?")
+                    let slot = scope.tmp("slot");
+                    pre.push(format!("let {tmp} = {}; let mut {slot} = php_rt::dim_take({base}, &{tmp})?;", expr(scope, *key)));
+                    post.push(format!("if let Some(__written) = {slot}.take() {{ php_rt::set_index({base}, Some({tmp}.clone()), __written)?; }}"));
+                    format!("php_rt::dim_slot({base}, {tmp}.clone(), &mut {slot})?")
                 }
                 None => format!("{base}.push_mut()?"),
             }
