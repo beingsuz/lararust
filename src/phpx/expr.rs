@@ -946,13 +946,26 @@ fn function_call(scope: &Scope, node: Node) -> String {
             let target = place(scope, *first, &mut pre, &mut post);
             post.reverse();
             let tmp = scope.tmp("r");
-            let wait = if matches!(kind, Kind::AsyncRefFirst) { ".await" } else { "" };
-            format!(
-                "{{ {} let {tmp} = {path}({target}, {}){wait}?; {} {tmp} }}",
-                pre.join(" "),
-                slice(&values[1..]),
-                post.join(" ")
-            )
+            let rest = scope.tmp("args");
+            let rest_value = if values[1..].iter().any(|v| v.starts_with(SPREAD)) {
+                vec_args(&values[1..])
+            } else {
+                format!("[{}]", values[1..].join(", "))
+            };
+            if matches!(kind, Kind::AsyncRefFirst) {
+                let held = scope.tmp("held");
+                format!(
+                    "{{ let {rest} = {rest_value}; {} let mut {held} = std::mem::take({target}); let {tmp} = {path}(&mut {held}, &{rest}).await; *{target} = {held}; let {tmp} = {tmp}?; {} {tmp} }}",
+                    pre.join(" "),
+                    post.join(" ")
+                )
+            } else {
+                format!(
+                    "{{ let {rest} = {rest_value}; {} let {tmp} = {path}({target}, &{rest})?; {} {tmp} }}",
+                    pre.join(" "),
+                    post.join(" ")
+                )
+            }
         }
         Kind::OutSecond => match nodes.get(1) {
             Some(target_node) => {

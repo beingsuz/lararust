@@ -58,6 +58,7 @@ class TranslatorGaps
             $this->testGeneratorClosure(),
             $this->testThisOffsetSet(),
             [@file_get_contents('/nonexistent/lararust'), @file('/nonexistent/lararust')],
+            $this->testRefBuiltins(),
         ];
     }
 
@@ -173,5 +174,15 @@ class TranslatorGaps
     {
         $bag = new GapBag();
         return $bag->fill(['a' => 1, 'b' => 2]);
+    }
+
+    public function testRefBuiltins()
+    {
+        $middlewares = ['a', 'b', 'c'];
+        array_splice($middlewares, 1, 0, $middlewares[2]);
+        $files = ['b' => 2, 'a' => 1, 'c' => 3];
+        $name = 'files';
+        usort($$name, fn ($x, $y) => $y <=> $x);
+        return [$middlewares, $files];
     }
 }
