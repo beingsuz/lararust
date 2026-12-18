@@ -26,6 +26,7 @@ macro_rules! method {
 fn pdo_methods(name: &str) -> Option<MethodInfo> {
     match name {
         "__construct" => method!("PDO", pdo::construct),
+        "connect" => method!(static "PDO", connect),
         "prepare" => method!("PDO", pdo::prepare),
         "query" => method!("PDO", pdo::query),
         "exec" => method!("PDO", pdo::exec),
@@ -91,6 +92,28 @@ fn init_exception(this: Value) -> BoxFuture<'static, Result<()>> {
 
 static PDO: ClassDef = ClassDef { methods: pdo_methods, constants: pdo_constants, ..ClassDef::new("PDO") };
 
+fn sqlite_constants(name: String) -> BoxFuture<'static, Result<Option<Value>>> {
+    Box::pin(async move { Ok(consts::lookup(&format!("SQLITE_{name}")).or_else(|| consts::lookup(&name))) })
+}
+
+fn mysql_constants(name: String) -> BoxFuture<'static, Result<Option<Value>>> {
+    Box::pin(async move { Ok(consts::lookup(&format!("MYSQL_{name}")).or_else(|| consts::lookup(&name))) })
+}
+
+static PDO_SQLITE: ClassDef = ClassDef { parent: Some("PDO"), constants: sqlite_constants, ..ClassDef::new("Pdo\\Sqlite") };
+
+static PDO_MYSQL: ClassDef = ClassDef { parent: Some("PDO"), constants: mysql_constants, ..ClassDef::new("Pdo\\Mysql") };
+
+async fn connect(_: php_rt::Ctx, args: Vec<Value>) -> Result<Value> {
+    let dsn = php_rt::arg(&args, 0).to_php_string();
+    let class = match dsn.split_once(':').map(|(driver, _)| driver.to_ascii_lowercase()) {
+        Some(driver) if driver == "sqlite" => "Pdo\\Sqlite",
+        Some(driver) if driver == "mysql" => "Pdo\\Mysql",
+        _ => "PDO",
+    };
+    php_rt::class::instantiate(class, args).await
+}
+
 static PDO_STATEMENT: ClassDef =
     ClassDef { interfaces: &["IteratorAggregate"], methods: statement_methods, ..ClassDef::new("PDOStatement") };
 
@@ -104,7 +127,7 @@ static ONCE: Once = Once::new();
 
 pub fn register() {
     ONCE.call_once(|| {
-        for def in [&PDO, &PDO_STATEMENT, &PDO_EXCEPTION, &INTERNAL_ITERATOR] {
+        for def in [&PDO, &PDO_SQLITE, &PDO_MYSQL, &PDO_STATEMENT, &PDO_EXCEPTION, &INTERNAL_ITERATOR] {
             register_class(def);
         }
     });
