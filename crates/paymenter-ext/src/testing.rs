@@ -30,8 +30,8 @@ fn from_sql(value: ValueRef) -> Value {
         ValueRef::Null => Value::Null,
         ValueRef::Integer(i) => Value::Int(i),
         ValueRef::Real(f) => Value::Float(f),
-        ValueRef::Text(t) => Value::Str(String::from_utf8_lossy(t).into_owned()),
-        ValueRef::Blob(b) => Value::Str(String::from_utf8_lossy(b).into_owned()),
+        ValueRef::Text(t) => Value::Str(php_rt::bytes::from_bytes(t)),
+        ValueRef::Blob(b) => Value::Str(php_rt::bytes::from_bytes(b)),
     }
 }
 

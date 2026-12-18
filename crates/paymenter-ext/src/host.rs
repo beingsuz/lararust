@@ -14,7 +14,7 @@ pub fn echo(text: &str) {
         let mut buffers = buffers.borrow_mut();
         match buffers.last_mut() {
             Some(top) => {
-                top.push_str(text);
+                php_rt::bytes::push(top, text);
                 true
             }
             None => false,
@@ -42,7 +42,7 @@ fn buffer_status(buffers: &[String], full: bool) -> php_rt::Array {
         status.insert(Value::from("level"), Value::Int(level as i64));
         status.insert(Value::from("chunk_size"), Value::Int(0));
         status.insert(Value::from("buffer_size"), Value::Int(16384));
-        status.insert(Value::from("buffer_used"), Value::Int(buffers[level].len() as i64));
+        status.insert(Value::from("buffer_used"), Value::Int(php_rt::bytes::byte_len(&buffers[level]) as i64));
         Value::from(status)
     };
     let mut out = php_rt::Array::new();
@@ -71,7 +71,7 @@ fn output_buffering_in(buffers: &mut Vec<String>, name: &str, full: bool) -> Opt
         "ob_flush" => {
             let Some(top) = buffers.pop() else { return Some(Value::Bool(false)) };
             match buffers.last_mut() {
-                Some(outer) => outer.push_str(&top),
+                Some(outer) => php_rt::bytes::push(outer, &top),
                 None => php_rt::sapi::write(&top),
             }
             buffers.push(String::new());
@@ -81,7 +81,7 @@ fn output_buffering_in(buffers: &mut Vec<String>, name: &str, full: bool) -> Opt
         "ob_end_flush" | "ob_get_flush" => {
             let Some(top) = buffers.pop() else { return Some(Value::Bool(false)) };
             match buffers.last_mut() {
-                Some(outer) => outer.push_str(&top),
+                Some(outer) => php_rt::bytes::push(outer, &top),
                 None => php_rt::sapi::write(&top),
             }
             if name == "ob_get_flush" { Value::Str(top) } else { Value::Bool(true) }

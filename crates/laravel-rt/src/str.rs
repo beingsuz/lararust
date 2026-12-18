@@ -478,5 +478,5 @@ fn base64_decode(s: &str) -> String {
         .with_decode_allow_trailing_bits(true);
     let engine = GeneralPurpose::new(&STANDARD, config);
     let bytes = engine.decode(cleaned.as_bytes()).unwrap_or_default();
-    String::from_utf8_lossy(&bytes).into_owned()
+    php_rt::bytes::from_vec(bytes)
 }

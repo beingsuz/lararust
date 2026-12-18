@@ -34,7 +34,7 @@ fn mac(iv: &str, value: &str, key: &[u8]) -> Result<String> {
 
 fn serialized(value: &Value) -> String {
     let text = value.to_php_string();
-    format!("s:{}:\"{}\";", text.len(), text)
+    format!("s:{}:\"{}\";", php_rt::bytes::byte_len(&text), text)
 }
 
 fn unserialized(text: &str) -> Value {
@@ -52,7 +52,7 @@ pub async fn encrypt(value: &Value, serialize: bool) -> Result<Value> {
     let plain = if serialize { serialized(value) } else { value.to_php_string() };
     let encryptor = cbc::Encryptor::<Aes256>::new_from_slices(&key, &iv_bytes)
         .map_err(|_| Error::of("RuntimeException", "Unsupported cipher or incorrect key length."))?;
-    let cipher = encryptor.encrypt_padded_vec::<Pkcs7>(plain.as_bytes());
+    let cipher = encryptor.encrypt_padded_vec::<Pkcs7>(&php_rt::bytes::to_bytes(&plain));
     let value = STANDARD.encode(cipher);
     let iv = STANDARD.encode(&iv_bytes);
     let mac = mac(&iv, &value, &key)?;
@@ -82,7 +82,7 @@ pub async fn decrypt(payload: &Value, unserialize: bool) -> Result<Value> {
     let plain = decryptor
         .decrypt_padded_vec::<Pkcs7>(&cipher)
         .map_err(|_| Error::of(DECRYPT, "Could not decrypt the data."))?;
-    let text = String::from_utf8_lossy(&plain).into_owned();
+    let text = php_rt::bytes::from_vec(plain);
     Ok(if unserialize { unserialized(&text) } else { Value::Str(text) })
 }
 
