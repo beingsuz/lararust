@@ -45,6 +45,24 @@ fn weak(value: &Value, name: &str) -> Option<Value> {
     }
 }
 
+pub fn coerce_param(value: Value, spec: &str) -> Value {
+    if !matches!(value, Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_)) {
+        return value;
+    }
+    let names: Vec<String> = spec.split('|').map(|part| part.trim().trim_start_matches('?').to_ascii_lowercase()).collect();
+    if names.iter().any(|n| fits(&value, n)) {
+        return value;
+    }
+    for preferred in ["int", "float", "string", "bool"] {
+        if names.iter().any(|n| n == preferred)
+            && let Some(coerced) = weak(&value, preferred)
+        {
+            return coerced;
+        }
+    }
+    value
+}
+
 pub fn coerce_return(outcome: Result<Value>, spec: &str, function: &str) -> Result<Value> {
     let value = outcome?;
     let mut names: Vec<String> = Vec::new();

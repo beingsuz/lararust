@@ -12,7 +12,7 @@ pub mod class;
 pub mod fs;
 pub mod net;
 pub mod spl;
-mod coerce;
+pub mod coerce;
 mod consts;
 mod exception;
 mod generator;
