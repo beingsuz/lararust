@@ -893,7 +893,8 @@ pub fn find_method_meta(class_name: &str, method: &str) -> Option<(&'static Clas
 
 const NATIVE_STATE: &[&str] = &[
     "DateTimeInterface", "DateTimeZone", "DateInterval", "DatePeriod", "ArrayIterator", "ArrayObject", "SplFileInfo",
-    "SplObjectStorage", "SplDoublyLinkedList", "SplHeap", "SplPriorityQueue", "SplFixedArray", "InternalIterator",
+    "SplObjectStorage", "SplDoublyLinkedList", "SplHeap", "SplPriorityQueue", "SplFixedArray", "InternalIterator", "DOMNode",
+    "DOMNodeList", "DOMNamedNodeMap", "DOMXPath",
 ];
 
 pub fn scope_name(value: &Value) -> String {
