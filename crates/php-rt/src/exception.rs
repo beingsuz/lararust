@@ -180,7 +180,7 @@ pub fn trace(class: &str, message: &str) {
 
 pub fn trace_call(class: &str, method: &str, args: &[crate::Value]) {
     static FILTER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    let Some(filter) = FILTER.get_or_init(|| std::env::var("LARARUST_TRACE_CALLS").ok().map(|f| f.to_ascii_lowercase())) else { return };
+    let Some(filter) = FILTER.get_or_init(|| std::env::var("LARARUST_TRACE_CALLS").ok().filter(|f| !f.is_empty()).map(|f| f.to_ascii_lowercase())) else { return };
     let label = format!("{class}::{method}");
     if !label.to_ascii_lowercase().contains(filter.as_str()) {
         return;

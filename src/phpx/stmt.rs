@@ -625,13 +625,18 @@ fn unset(scope: &Scope, node: Node, indent: &str) -> String {
                     let mut post = Vec::new();
                     let target = super::expr::place(scope, *base, &mut pre, &mut post);
                     post.reverse();
-                    let _ = writeln!(
-                        out,
-                        "{indent}{{ let {key_tmp} = {}; {} php_rt::unset_index({target}, {key_tmp})?; {} }}",
+                    let unset_code = format!(
+                        "{{ let {key_tmp} = {}; {} php_rt::unset_index({target}, {key_tmp})?; {} }}",
                         expr(scope, *key),
                         pre.join(" "),
                         post.join(" ")
                     );
+                    if base.kind() == "subscript_expression" {
+                        let probe = expr(&scope.quietly(), *base);
+                        let _ = writeln!(out, "{indent}if !{probe}.is_null() {unset_code}");
+                    } else {
+                        let _ = writeln!(out, "{indent}{unset_code}");
+                    }
                 }
             }
             "member_access_expression" | "nullsafe_member_access_expression" => {
