@@ -122,7 +122,7 @@ impl ClassDef {
 static CLASSES: RwLock<Option<HashMap<String, &'static ClassDef>>> = RwLock::new(None);
 
 fn key(name: &str) -> String {
-    name.trim_start_matches('\\').to_ascii_lowercase()
+    lowercase(name.trim_start_matches('\\')).into_owned()
 }
 
 pub fn register_class(def: &'static ClassDef) {
@@ -208,8 +208,16 @@ fn compute_ancestry(name: &str) -> Vec<&'static ClassDef> {
     out
 }
 
+fn lowercase(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(text.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
 pub fn find_method(class_name: &str, method: &str) -> Option<MethodInfo> {
-    let lower = method.to_ascii_lowercase();
+    let lower = lowercase(method);
     ancestry(class_name).into_iter().find_map(|def| (def.methods)(&lower))
 }
 
