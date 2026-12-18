@@ -70,15 +70,15 @@ pub fn uniqid(args: &[Value]) -> Result<Value> {
 }
 
 pub fn time(_args: &[Value]) -> Result<Value> {
-    Ok(Value::Int(now().as_secs() as i64))
+    Ok(Value::Int(crate::clock::now().0))
 }
 
 pub fn microtime(args: &[Value]) -> Result<Value> {
-    let elapsed = now();
+    let (secs, micros) = crate::clock::now();
     if Args::checked("microtime", args)?.bool_or(0, "as_float", false)? {
-        return Ok(Value::Float(elapsed.as_secs_f64()));
+        return Ok(Value::Float(secs as f64 + f64::from(micros) / 1_000_000.0));
     }
-    Ok(Value::Str(format!("{:.8} {}", f64::from(elapsed.subsec_micros()) / 1_000_000.0, elapsed.as_secs())))
+    Ok(Value::Str(format!("{:.8} {}", f64::from(micros) / 1_000_000.0, secs)))
 }
 
 pub fn str_shuffle(args: &[Value]) -> Result<Value> {
