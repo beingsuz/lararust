@@ -327,6 +327,9 @@ pub fn constant(name: &str) -> Value {
         "MB_CASE_TITLE" => Some(Value::Int(2)),
         "LIBXML_NOERROR" => Some(Value::Int(32)),
         "STDIN" | "STDOUT" | "STDERR" => Some(Value::from(bare.to_ascii_lowercase())),
+        "PASSWORD_DEFAULT" | "PASSWORD_BCRYPT" | "PASSWORD_ARGON2I" | "PASSWORD_ARGON2ID" | "PASSWORD_ARGON2_PROVIDER" => {
+            php_rt::builtins::password_string_constant(bare).map(Value::from)
+        }
         _ => None,
     };
     if let Some(value) = builtin {
