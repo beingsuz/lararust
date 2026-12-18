@@ -1,4 +1,5 @@
 mod dll;
+mod fixed;
 mod heap;
 mod storage;
 
@@ -123,4 +124,5 @@ pub fn register() {
     dll::register();
     heap::register();
     storage::register();
+    fixed::register();
 }
