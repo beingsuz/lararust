@@ -17,6 +17,11 @@ pub struct ClassOut {
     pub rust_name: String,
 }
 
+pub fn class_ident(name: &str) -> String {
+    let ident = rust_ident(name);
+    if ident.starts_with(|c: char| c.is_ascii_lowercase() || c == '_') { format!("C{ident}") } else { ident }
+}
+
 pub fn translate(file: &File, node: Node) -> ClassOut {
     let name = node
         .child_by_field_name("name")
@@ -93,7 +98,7 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
         }
     }
     scope.ref_params = std::rc::Rc::new(ref_params);
-    let ident = rust_ident(&name);
+    let ident = class_ident(&name);
     let is_enum = node.kind() == "enum_declaration";
     let is_interface = node.kind() == "interface_declaration";
     let is_abstract = node.named_children(&mut node.walk()).any(|c| c.kind() == "abstract_modifier");
@@ -209,7 +214,7 @@ pub fn translate_named(file: &File, node: Node, name: String) -> ClassOut {
         out,
         "    pub fn lookup(name: &str) -> Option<php_rt::MethodInfo> {{\n        match name {{\n{lookup_arms}            _ => None,\n        }}\n    }}\n}}\n"
     );
-    let rust_name = super::rust_ident(&name);
+    let rust_name = class_ident(&name);
     ClassOut { name, fqcn, parent, meta, methods: method_list, rust: out, rust_name }
 }
 
