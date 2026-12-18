@@ -100,6 +100,16 @@ fn collect_references(file: &File, node: Node, out: &mut BTreeSet<String>) {
                 file.collect_uses(child);
                 continue;
             }
+            "string" | "encapsed_string" if child.named_children(&mut child.walk()).all(|c| matches!(c.kind(), "string_content" | "string_value" | "escape_sequence")) => {
+                let text = expr::string_literal(file, child);
+                let trimmed = text.trim_start_matches('\\');
+                if trimmed.contains('\\')
+                    && trimmed.len() < 200
+                    && trimmed.split('\\').all(|part| !part.is_empty() && part.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                {
+                    out.insert(trimmed.to_owned());
+                }
+            }
             "name" | "qualified_name" => {
                 let parent = child.parent().map(|p| p.kind()).unwrap_or_default();
                 if matches!(
