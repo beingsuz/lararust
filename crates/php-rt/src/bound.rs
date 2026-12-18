@@ -1,18 +1,59 @@
 use std::sync::Arc;
 
-use crate::class::{ClassDef, Ctx, MethodInfo, Visibility, insert_class};
+use crate::class::{ClassDef, Ctx, MethodInfo, ParamMeta, Visibility, insert_class};
 use crate::object::BoxFuture;
 use crate::{Error, Object, ObjectRef, Result, Value, arg};
 
 type BoundFn = dyn Fn(Ctx, Vec<Value>) -> BoxFuture<'static, Result<(Value, Vec<Value>)>> + Send + Sync;
 
+pub type ClosureDefaults = Arc<dyn Fn(Ctx, usize) -> BoxFuture<'static, Result<Value>> + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub struct Signature {
+    pub params: &'static [ParamMeta],
+    pub return_type: Option<&'static str>,
+    pub defaults: Option<ClosureDefaults>,
+    pub origin: Option<Value>,
+}
+
 pub struct BoundClosure {
     function: Arc<BoundFn>,
     ctx: Ctx,
     is_static: bool,
+    signature: Option<Arc<Signature>>,
 }
 
 impl BoundClosure {
+    pub fn ctx(&self) -> &Ctx {
+        &self.ctx
+    }
+
+    pub fn is_static(&self) -> bool {
+        self.is_static
+    }
+
+    pub fn signature(&self) -> Option<&Signature> {
+        self.signature.as_deref()
+    }
+
+    pub async fn default_value(&self, index: usize) -> Result<Value> {
+        match self.signature().and_then(|s| s.defaults.clone()) {
+            Some(defaults) => defaults(self.ctx.clone(), index).await,
+            None => Ok(Value::Null),
+        }
+    }
+
+    fn with(&self, change: impl FnOnce(&mut Signature)) -> Value {
+        let mut signature = self.signature().cloned().unwrap_or_default();
+        change(&mut signature);
+        Value::Object(ObjectRef::new(BoundClosure {
+            function: self.function.clone(),
+            ctx: self.ctx.clone(),
+            is_static: self.is_static,
+            signature: Some(Arc::new(signature)),
+        }))
+    }
+
     pub async fn invoke_with_refs(&self, args: Vec<Value>) -> Result<(Value, Vec<Value>)> {
         (self.function)(self.ctx.clone(), args).await
     }
@@ -37,7 +78,12 @@ impl BoundClosure {
             _ => self.ctx.static_class.clone(),
         };
         let ctx = Ctx { this, class, static_class };
-        Ok(Value::Object(ObjectRef::new(BoundClosure { function: self.function.clone(), ctx, is_static: self.is_static })))
+        Ok(Value::Object(ObjectRef::new(BoundClosure {
+            function: self.function.clone(),
+            ctx,
+            is_static: self.is_static,
+            signature: self.signature.clone(),
+        })))
     }
 }
 
@@ -86,7 +132,7 @@ impl Value {
             let kept = args.clone();
             Box::pin(async move { Ok((f(ctx, args).await?, kept)) })
         });
-        Value::Object(ObjectRef::new(BoundClosure { function, ctx, is_static }))
+        Value::Object(ObjectRef::new(BoundClosure { function, ctx, is_static, signature: None }))
     }
 
     pub fn closure_ref_ctx<F, Fut>(ctx: Ctx, is_static: bool, f: F) -> Value
@@ -95,7 +141,37 @@ impl Value {
         Fut: std::future::Future<Output = Result<(Value, Vec<Value>)>> + Send + 'static,
     {
         let function: Arc<BoundFn> = Arc::new(move |ctx, args| Box::pin(f(ctx, args)));
-        Value::Object(ObjectRef::new(BoundClosure { function, ctx, is_static }))
+        Value::Object(ObjectRef::new(BoundClosure { function, ctx, is_static, signature: None }))
+    }
+
+    fn reshaped(self, change: impl FnOnce(&mut Signature)) -> Value {
+        match &self {
+            Value::Object(o) => match o.0.as_bound_closure() {
+                Some(bound) => bound.with(change),
+                None => self,
+            },
+            _ => self,
+        }
+    }
+
+    pub fn with_signature(self, params: &'static [ParamMeta], return_type: Option<&'static str>) -> Value {
+        self.reshaped(|s| {
+            s.params = params;
+            s.return_type = return_type;
+        })
+    }
+
+    pub fn with_defaults<F, Fut>(self, f: F) -> Value
+    where
+        F: Fn(Ctx, usize) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = Result<Value>> + Send + 'static,
+    {
+        let defaults: ClosureDefaults = Arc::new(move |ctx, index| Box::pin(f(ctx, index)));
+        self.reshaped(|s| s.defaults = Some(defaults))
+    }
+
+    pub fn with_origin(self, origin: Value) -> Value {
+        self.reshaped(|s| s.origin = Some(origin))
     }
 }
 
@@ -113,10 +189,12 @@ fn from_callable(_: Ctx, args: Vec<Value>) -> BoxFuture<'static, Result<Value>> 
         if matches!(&callable, Value::Object(o) if o.class() == "Closure") {
             return Ok(callable);
         }
-        Ok(Value::closure(move |args| {
+        let origin = callable.clone();
+        let closure = Value::closure_ctx(Ctx::for_static("", ""), false, move |_, args| {
             let callable = callable.clone();
             async move { crate::invoke(&callable, args).await }
-        }))
+        });
+        Ok(closure.with_origin(origin))
     })
 }
 
