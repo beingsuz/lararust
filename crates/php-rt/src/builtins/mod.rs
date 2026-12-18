@@ -1,4 +1,5 @@
 mod args;
+pub mod tokenizer;
 mod process;
 mod classes_info;
 pub mod mt;
@@ -208,6 +209,8 @@ pub fn is_known_function(name: &str) -> bool {
 
 builtins! {
     plain {
+        "token_get_all" => tokenizer::token_get_all,
+        "token_name" => tokenizer::token_name,
         "count" => array::count,
         "preg_grep" => preg2::preg_grep,
         "preg_last_error" => preg2::preg_last_error,
@@ -1014,6 +1017,7 @@ pub use callback::array_map;
 pub use callback::array_reduce;
 pub use callback::array_walk;
 pub use callback::call_user_func;
+pub use tokenizer::{token_get_all, token_name};
 pub use callback::call_user_func_array;
 pub use callback::uasort;
 pub use callback::uksort;

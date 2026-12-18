@@ -371,7 +371,7 @@ pub fn cases() -> Vec<Case> {
 fn absent_extension_functions_stay_undefined() {
     for name in [
         "fastcgi_finish_request", "litespeed_finish_request", "apcu_fetch", "apcu_store", "ldap_connect", "socket_create", "uopz_set_return", "intl_get_error_code",
-        "locale_get_default", "transliterator_transliterate", "token_get_all", "pcntl_signal", "pcntl_fork", "pcntl_signal_get_handler", "readline_info", "readline",
+        "locale_get_default", "transliterator_transliterate", "pcntl_signal", "pcntl_fork", "pcntl_signal_get_handler", "readline_info", "readline",
         "cli_set_process_title", "setproctitle", "sapi_windows_vt100_support",
     ] {
         assert!(!php_rt::builtins::is_known_function(name), "{name} must not exist");
