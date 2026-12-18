@@ -65,8 +65,7 @@ fn sample(field: &Value) -> Value {
 }
 
 fn discover_config(php_app: &Path, dir: &Path, class: &str, database: &Path) -> Result<Value> {
-    let script = dir.join("ext_runner.php");
-    std::fs::write(&script, include_str!("../assets/ext_runner.php"))?;
+    let script = crate::ext_gate::write_php_runner(dir)?;
     let call = dir.join("discover.json");
     std::fs::write(&call, json!({"class": class, "method": "getConfig", "args": [], "config": {}}).to_string())?;
     let output = php::command(php_app, database).arg(&script).arg(php_app).arg(&call).output()?;

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Http;
 [$script, $appPath, $callPath] = $argv;
 
 require $appPath . '/vendor/autoload.php';
+require __DIR__ . '/ext_normalize.php';
 
 $GLOBALS['lararust_rng'] = 42;
 
@@ -99,6 +100,9 @@ if ($callPath === '--config') {
 }
 
 $call = json_decode(file_get_contents($callPath), true);
+if (isset($call['seed'])) {
+    $GLOBALS['lararust_rng'] = (int) $call['seed'];
+}
 Carbon::setTestNow(Carbon::parse($call['now'] ?? '2026-01-01 00:00:00'));
 
 Illuminate\Support\Str::createUlidsUsing(function () {
@@ -144,47 +148,6 @@ function lararust_resolve($arg)
     return $arg;
 }
 
-function lararust_normalize($value)
-{
-    if ($value instanceof Model) {
-        return ['__model' => get_class($value), 'attributes' => lararust_normalize($value->attributesToArray())];
-    }
-    if ($value instanceof Collection) {
-        return lararust_normalize($value->all());
-    }
-    if ($value instanceof Carbon) {
-        return $value->toJSON();
-    }
-    if ($value instanceof Illuminate\Http\JsonResponse) {
-        return ['__json' => lararust_normalize(json_decode($value->getContent(), true)), '__status' => $value->getStatusCode()];
-    }
-    if ($value instanceof Illuminate\Http\RedirectResponse) {
-        return ['__redirect' => $value->getTargetUrl()];
-    }
-    if ($value instanceof stdClass) {
-        return ['__object' => lararust_normalize(get_object_vars($value))];
-    }
-    if ($value instanceof Illuminate\Contracts\View\View) {
-        return ['__view' => $value->name()];
-    }
-    if ($value instanceof Illuminate\Support\HtmlString) {
-        return ['__html' => $value->toHtml()];
-    }
-    if ($value instanceof BackedEnum) {
-        return $value->value;
-    }
-    if (is_array($value)) {
-        return array_map('lararust_normalize', $value);
-    }
-    if (is_object($value)) {
-        return ['__class' => get_class($value)];
-    }
-    if (is_float($value)) {
-        return ['__float' => var_export($value, true)];
-    }
-    return $value;
-}
-
 $namespace = substr($call['class'], 0, (int) strrpos($call['class'], '\\'));
 if ($namespace !== '') {
     eval('namespace ' . $namespace . '; function str_shuffle($string) { return implode(\'\', \\lararust_shuffle(str_split($string))); } function uniqid($prefix = \'\', $more_entropy = false) { return $prefix . sprintf(\'%013x\', \\lararust_next()); } function mt_rand(...$args) { return $args ? \\lararust_random_int($args[0], $args[1]) : \\lararust_next(); } function rand(...$args) { return $args ? \\lararust_random_int($args[0], $args[1]) : \\lararust_next(); } function random_int($min, $max) { return \\lararust_random_int($min, $max); }');
@@ -204,18 +167,6 @@ try {
     $out['exception'] = ['class' => get_class($e), 'message' => $e->getMessage()];
 }
 
-$out['requests'] = array_map(function ($pair) {
-    $request = $pair[0];
-    $headers = [];
-    foreach ($request->headers() as $name => $values) {
-        $lower = strtolower($name);
-        if (in_array($lower, ['user-agent', 'content-length', 'host'], true)) {
-            continue;
-        }
-        $headers[$lower] = implode(', ', $values);
-    }
-    ksort($headers);
-    return ['method' => $request->method(), 'url' => $request->url(), 'headers' => (object) $headers, 'body' => $request->body()];
-}, Http::recorded()->all());
+$out['requests'] = array_map(fn ($pair) => lararust_http_request($pair[0]), Http::recorded()->all());
 
 echo "\n__LARARUST__" . json_encode($out);
