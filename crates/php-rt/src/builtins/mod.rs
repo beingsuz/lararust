@@ -27,6 +27,7 @@ mod sort;
 mod string;
 mod types;
 mod util;
+mod scan;
 mod string2;
 mod support;
 mod math2;
@@ -167,6 +168,7 @@ pub fn is_known_function(name: &str) -> bool {
 builtins! {
     plain {
         "count" => array::count,
+        "sscanf" => scan::sscanf,
         "addcslashes" => string2::addcslashes,
         "count_chars" => string2::count_chars,
         "htmlentities" => string2::htmlentities,
@@ -544,6 +546,7 @@ builtins! {
         "array_splice" => array_ref::array_splice,
         "end" => array_ref::end,
         "reset" => array_ref::reset,
+        "settype" => scan::settype,
     }
     async_ref_first {
         "usort" => callback::usort,
@@ -567,6 +570,7 @@ builtins! {
 
 pub use math2::{sin, cos, sqrt, deg2rad, rad2deg, atan2, fmod, pow, is_finite, is_infinite, is_nan, dechex, hexdec, chr, ord, is_countable, is_iterable};
 pub use string2::{addcslashes, count_chars, htmlentities, ip2long, long2ip, levenshtein, mb_strcut, mb_strimwidth, str_word_count, strcoll, strcspn, strspn, strnatcmp, strnatcasecmp, strncmp, strncasecmp, strpbrk, strrchr, strstr, strtok, strtr, substr_compare, substr_count, substr_replace};
+pub use scan::{settype, sscanf};
 pub use array::array_chunk;
 pub use array::array_column;
 pub use array::array_combine;
