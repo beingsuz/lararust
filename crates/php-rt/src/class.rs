@@ -22,6 +22,7 @@ impl Ctx {
 }
 
 pub type MethodFn = fn(Ctx, Vec<Value>) -> BoxFuture<'static, Result<Value>>;
+pub type RefMethodFn = fn(Ctx, Vec<Value>) -> BoxFuture<'static, Result<(Value, Vec<Value>)>>;
 pub type Lookup = fn(String) -> BoxFuture<'static, Result<Option<Value>>>;
 pub type InitProps = fn(Value) -> BoxFuture<'static, Result<()>>;
 
@@ -125,6 +126,7 @@ pub struct ClassDef {
     pub init_props: Option<InitProps>,
     pub constants: Lookup,
     pub statics: Lookup,
+    pub ref_methods: Option<fn(&str) -> Option<RefMethodFn>>,
 }
 
 fn no_meta(_: &str) -> Option<MethodMeta> {
@@ -163,6 +165,7 @@ impl ClassDef {
             init_props: None,
             constants: no_lookup,
             statics: no_lookup,
+            ref_methods: None,
         }
     }
 }
@@ -789,6 +792,38 @@ pub async fn call_foreign(this: &Value, class_name: &str, method: &str, args: Ve
     let parent = foreign_parent(class_name)?;
     let hook = (*FOREIGN.read().expect("foreign"))?;
     hook(this.clone(), parent.to_owned(), method.to_owned(), args).await
+}
+
+pub fn ref_mask(class_name: &str, method: &str, count: usize) -> Vec<bool> {
+    let Some((_, meta)) = find_method_meta(class_name, method) else { return vec![false; count] };
+    (0..count)
+        .map(|i| match meta.params.get(i) {
+            Some(param) => param.by_ref,
+            None => meta.params.last().is_some_and(|p| p.variadic && p.by_ref),
+        })
+        .collect()
+}
+
+pub fn ref_entry(class_name: &str, method: &str) -> Option<RefMethodFn> {
+    let lower = lowercase(method);
+    let info = find_method(class_name, method)?;
+    let def = class(info.class)?;
+    def.ref_methods.and_then(|lookup| lookup(&lower))
+}
+
+pub async fn call_method_refs(target: &Value, method: &str, args: Vec<Value>, scope: &str) -> Result<(Value, Vec<Value>, Vec<bool>)> {
+    if let Value::Object(object) = target
+        && let Some(entry) = ref_entry(object.class(), method)
+        && let Some(info) = find_method(object.class(), method)
+    {
+        let mask = ref_mask(object.class(), method, args.len());
+        let ctx = Ctx { this: if info.is_static { Value::Null } else { target.clone() }, class: info.class, static_class: object.class().into() };
+        let (result, args) = entry(ctx, args).await?;
+        return Ok((result, args, mask));
+    }
+    let count = args.len();
+    let result = target.call_in(method, args.clone(), scope).await?;
+    Ok((result, args, vec![false; count]))
 }
 
 pub fn null_defaults(_: usize) -> BoxFuture<'static, Result<Value>> {

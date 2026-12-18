@@ -193,6 +193,29 @@ pub async fn scoped_call(ctx: &php_rt::Ctx, class: &str, method: &str, args: Vec
     static_call(class, method, args).await
 }
 
+pub async fn scoped_call_refs(ctx: &php_rt::Ctx, class: &str, method: &str, args: Vec<Value>) -> Result<(Value, Vec<Value>, Vec<bool>)> {
+    let class = class.trim_start_matches('\\');
+    let resolved = php_rt::class::class(class).and_then(|def| {
+        let entry = php_rt::class::ref_entry(def.name, method)?;
+        let info = php_rt::class::find_method(def.name, method)?;
+        Some((def, entry, info))
+    });
+    let Some((def, entry, info)) = resolved else {
+        let count = args.len();
+        let result = scoped_call(ctx, class, method, args.clone()).await?;
+        return Ok((result, args, vec![false; count]));
+    };
+    let mask = php_rt::class::ref_mask(def.name, method, args.len());
+    let inside = !info.is_static && matches!(&ctx.this, Value::Object(o) if php_rt::class::is_a(o.class(), def.name));
+    let call_ctx = if inside {
+        php_rt::Ctx { this: ctx.this.clone(), class: info.class, static_class: ctx.static_class.clone() }
+    } else {
+        php_rt::Ctx::for_static(info.class, def.name)
+    };
+    let (result, args) = entry(call_ctx, args).await?;
+    Ok((result, args, mask))
+}
+
 pub async fn call_parent(ctx: &php_rt::Ctx, parent: &str, method: &str, args: Vec<Value>) -> Result<Value> {
     if php_rt::class::class(parent).is_some() {
         if php_rt::class::find_method(parent, method).is_none() && method.eq_ignore_ascii_case("__construct") {
