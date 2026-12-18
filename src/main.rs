@@ -140,8 +140,10 @@ enum Cmd {
         php_app: PathBuf,
         #[arg(long, default_value = "http://127.0.0.1:8080")]
         base: String,
-        #[arg(long = "uri", default_values_t = vec!["/".to_owned()])]
+        #[arg(long = "uri")]
         uris: Vec<String>,
+        #[arg(long)]
+        uris_file: Option<PathBuf>,
     },
     #[command(about = "Translate every PHP file under a project and report coverage")]
     TranslateDir {
@@ -374,7 +376,13 @@ fn run(cli: Cli) -> Result<()> {
             php_url,
         } => serve(&rust_app, port, php_url)?,
         Cmd::Doctor => doctor()?,
-        Cmd::AppGate { php_app, base, uris } => {
+        Cmd::AppGate { php_app, base, mut uris, uris_file } => {
+            if let Some(file) = uris_file {
+                uris.extend(std::fs::read_to_string(file)?.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_owned));
+            }
+            if uris.is_empty() {
+                uris.push("/".to_owned());
+            }
             let outcome = app_gate::run(&php_app.canonicalize()?, &base, &uris)?;
             if outcome.matched != outcome.total {
                 anyhow::bail!("{} responses differ", outcome.total - outcome.matched);
