@@ -185,7 +185,7 @@ impl<'a> Args<'a> {
         self.list.get(i).is_some_and(|v| !v.is_null())
     }
 
-    fn mismatch(&self, i: usize, name: &str, expected: &str) -> Error {
+    pub fn mismatch(&self, i: usize, name: &str, expected: &str) -> Error {
         let given = self.list.get(i).map(given_name).unwrap_or_else(|| "null".into());
         let label = if name.is_empty() { String::new() } else { format!(" (${name})") };
         Error::type_error(format!(

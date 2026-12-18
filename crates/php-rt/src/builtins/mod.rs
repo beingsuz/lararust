@@ -27,6 +27,8 @@ mod sort;
 mod string;
 mod types;
 mod util;
+mod support;
+mod math2;
 
 pub use json::StdClass;
 pub use crate::datetime::{checkdate, date, date_default_timezone_get, date_default_timezone_set, date_parse, date_parse_from_format, gmdate, gmmktime, mktime, strtotime, timezone_identifiers_list, timezone_name_from_abbr};
@@ -164,6 +166,23 @@ pub fn is_known_function(name: &str) -> bool {
 builtins! {
     plain {
         "count" => array::count,
+        "sin" => math2::sin,
+        "cos" => math2::cos,
+        "sqrt" => math2::sqrt,
+        "deg2rad" => math2::deg2rad,
+        "rad2deg" => math2::rad2deg,
+        "atan2" => math2::atan2,
+        "fmod" => math2::fmod,
+        "pow" => math2::pow,
+        "is_finite" => math2::is_finite,
+        "is_infinite" => math2::is_infinite,
+        "is_nan" => math2::is_nan,
+        "dechex" => math2::dechex,
+        "hexdec" => math2::hexdec,
+        "chr" => math2::chr,
+        "ord" => math2::ord,
+        "is_countable" => math2::is_countable,
+        "is_iterable" => math2::is_iterable,
         "sizeof" => array::sizeof,
         "strlen" => string::strlen,
         "strtolower" => string::strtolower,
@@ -521,6 +540,7 @@ builtins! {
     }
 }
 
+pub use math2::{sin, cos, sqrt, deg2rad, rad2deg, atan2, fmod, pow, is_finite, is_infinite, is_nan, dechex, hexdec, chr, ord, is_countable, is_iterable};
 pub use array::array_chunk;
 pub use array::array_column;
 pub use array::array_combine;
