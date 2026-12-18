@@ -74,6 +74,7 @@ pub use process::stream_context_set_option as stream_context_set_options;
 pub use php84::{array_all, array_any, array_find, array_find_key, json_validate, str_decrement, str_increment};
 pub use binary::{pack, unpack};
 pub use mbstring::{mb_check_encoding, mb_chr, mb_convert_case, mb_convert_encoding, mb_detect_encoding, mb_detect_order, mb_encoding_aliases, mb_internal_encoding, mb_language, mb_lcfirst, mb_list_encodings, mb_ltrim, mb_ord, mb_rtrim, mb_scrub, mb_str_pad, mb_str_split, mb_strlen, mb_stripos, mb_stristr, mb_strpos, mb_strrchr, mb_strrichr, mb_strripos, mb_strrpos, mb_strstr, mb_strtolower, mb_strtoupper, mb_strwidth, mb_substitute_character, mb_substr, mb_substr_count, mb_trim, mb_ucfirst};
+pub use crate::dom::{libxml_clear_errors, libxml_disable_entity_loader, libxml_get_errors, libxml_get_last_error, libxml_set_streams_context, libxml_use_internal_errors};
 pub use iconv::{iconv, iconv_strlen, iconv_strpos, iconv_strrpos, iconv_substr};
 pub use crate::datetime::{checkdate, date, date_default_timezone_get, date_default_timezone_set, date_parse, date_parse_from_format, gmdate, gmmktime, mktime, strtotime, timezone_identifiers_list, timezone_name_from_abbr};
 
@@ -212,6 +213,12 @@ builtins! {
         "token_get_all" => tokenizer::token_get_all,
         "token_name" => tokenizer::token_name,
         "count" => array::count,
+        "libxml_use_internal_errors" => libxml_use_internal_errors,
+        "libxml_get_errors" => libxml_get_errors,
+        "libxml_clear_errors" => libxml_clear_errors,
+        "libxml_get_last_error" => libxml_get_last_error,
+        "libxml_disable_entity_loader" => libxml_disable_entity_loader,
+        "libxml_set_streams_context" => libxml_set_streams_context,
         "preg_grep" => preg2::preg_grep,
         "preg_last_error" => preg2::preg_last_error,
         "preg_last_error_msg" => preg2::preg_last_error_msg,

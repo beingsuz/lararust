@@ -197,6 +197,7 @@ pub fn ensure() {
         crate::datetime::register();
         crate::fs::register();
         crate::builtins::sodium::register();
+        crate::dom::register();
     });
 }
 
