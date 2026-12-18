@@ -403,8 +403,10 @@ pub fn error_get_last(_: &[Value]) -> Result<Value> {
     Ok(Value::Null)
 }
 
-pub fn debug_backtrace(_: &[Value]) -> Result<Value> {
-    Ok(Value::from(Vec::<Value>::new()))
+pub fn debug_backtrace(args: &[Value]) -> Result<Value> {
+    let options = args.first().map_or(1, Value::to_int);
+    let limit = args.get(1).map_or(0, |v| v.to_int().max(0) as usize);
+    Ok(crate::frames::backtrace(options, limit))
 }
 
 pub fn spl_autoload_unregister(args: &[Value]) -> Result<Value> {

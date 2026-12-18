@@ -808,6 +808,7 @@ fn store_static(key: String, value: Value) -> Cell {
 
 pub fn reset_request_state() {
     STATICS.with(|statics| statics.borrow_mut().clear());
+    crate::frames::reset();
     crate::sapi::reset();
     crate::builtins::runtime::reset();
     crate::builtins::mbstring::reset();

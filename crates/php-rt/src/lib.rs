@@ -27,6 +27,7 @@ mod value;
 mod vars;
 mod weak;
 mod fiber;
+pub mod frames;
 pub mod named;
 
 pub mod builtins;
