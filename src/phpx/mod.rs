@@ -129,6 +129,52 @@ fn collect_references(file: &File, node: Node, out: &mut BTreeSet<String>) {
     }
 }
 
+pub fn required_prefixes(source: &str) -> BTreeSet<String> {
+    let tree = parse(source);
+    let file = scan(source);
+    let mut out = BTreeSet::new();
+    collect_requires(&file, tree.root_node(), &mut out);
+    out
+}
+
+fn literal_prefix(file: &File, node: Node, out: &mut String) -> bool {
+    match node.kind() {
+        "parenthesized_expression" => node.named_child(0).is_some_and(|n| literal_prefix(file, n, out)),
+        "name" if file.text(node) == "__DIR__" => {
+            out.push_str("__DIR__");
+            true
+        }
+        "string" | "encapsed_string" if node.named_children(&mut node.walk()).all(|c| matches!(c.kind(), "string_content" | "string_value")) => {
+            out.push_str(&expr::string_literal(file, node));
+            true
+        }
+        "binary_expression" if node.child_by_field_name("operator").is_some_and(|o| file.text(o) == ".") => {
+            let Some(left) = node.child_by_field_name("left") else { return false };
+            if !literal_prefix(file, left, out) {
+                return false;
+            }
+            node.child_by_field_name("right").is_some_and(|r| literal_prefix(file, r, out))
+        }
+        _ => false,
+    }
+}
+
+fn collect_requires(file: &File, node: Node, out: &mut BTreeSet<String>) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if matches!(child.kind(), "require_expression" | "require_once_expression" | "include_expression" | "include_once_expression")
+            && let Some(target) = child.named_child(0)
+        {
+            let mut prefix = String::new();
+            literal_prefix(file, target, &mut prefix);
+            if prefix.starts_with("__DIR__") {
+                out.insert(prefix);
+            }
+        }
+        collect_requires(file, child, out);
+    }
+}
+
 pub fn collect_traits(source: &str, into: &mut Traits) {
     let tree = parse(source);
     let file = scan(source);

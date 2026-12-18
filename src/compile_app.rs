@@ -155,6 +155,23 @@ fn close_over_references(php_app: &Path, files: &mut BTreeSet<PathBuf>) -> Resul
     let mut queue: Vec<PathBuf> = files.iter().cloned().collect();
     while let Some(file) = queue.pop() {
         let source = String::from_utf8_lossy(&std::fs::read(&file).unwrap_or_default()).into_owned();
+        let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
+        for prefix in phpx::required_prefixes(&source) {
+            let relative = prefix.trim_start_matches("__DIR__").trim_start_matches('/');
+            let target = dir.join(relative);
+            let candidates: Vec<PathBuf> = if relative.ends_with(".php") {
+                vec![target]
+            } else {
+                let folder = if relative.is_empty() || relative.ends_with('/') { target } else { target.parent().map(Path::to_path_buf).unwrap_or_default() };
+                walk_shallow(&folder)
+            };
+            for path in candidates {
+                let Ok(path) = path.canonicalize() else { continue };
+                if path.starts_with(php_app) && path.is_file() && production_file(php_app, &dev, &path) && files.insert(path.clone()) {
+                    queue.push(path);
+                }
+            }
+        }
         for class in phpx::referenced_classes(&source) {
             if !seen.insert(class.to_ascii_lowercase()) {
                 continue;
@@ -179,6 +196,18 @@ fn write_if_changed(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> Result
     }
     std::fs::write(path, content)?;
     Ok(())
+}
+
+fn walk_shallow(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "php"))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {
