@@ -24,6 +24,7 @@ mod value;
 mod vars;
 
 pub mod builtins;
+pub mod bytes;
 
 pub use array::{Array, Key};
 pub use literal::literal;
