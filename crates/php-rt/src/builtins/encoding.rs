@@ -12,7 +12,7 @@ fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn digest_output(bytes: Vec<u8>, binary: bool) -> Value {
+pub(super) fn digest_output(bytes: Vec<u8>, binary: bool) -> Value {
     if binary { str_value(bytes) } else { Value::Str(to_hex(&bytes)) }
 }
 
@@ -34,7 +34,7 @@ pub fn crc32(args: &[Value]) -> Result<Value> {
     Ok(Value::Int(i64::from(crc32fast::hash(Args::checked("crc32", args)?.string(0, "string")?.as_bytes()))))
 }
 
-fn hash_bytes(func: &'static str, algorithm: &str, data: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn hash_bytes(func: &'static str, algorithm: &str, data: &[u8]) -> Result<Vec<u8>> {
     Ok(match algorithm.to_ascii_lowercase().as_str() {
         "md5" => digest_of::<Md5>(data),
         "sha1" => digest_of::<Sha1>(data),
