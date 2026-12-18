@@ -143,8 +143,37 @@ impl Error {
 }
 
 pub fn trace(class: &str, message: &str) {
-    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *TRACE.get_or_init(|| std::env::var_os("LARARUST_TRACE_EXCEPTIONS").is_some()) {
-        eprintln!("[exception] {class}: {message}");
+    static TRACE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    let level = *TRACE.get_or_init(|| std::env::var("LARARUST_TRACE_EXCEPTIONS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+    if level == 0 {
+        return;
+    }
+    eprintln!("[exception] {class}: {message}");
+    if level < 2 {
+        return;
+    }
+    let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+    let mut shown = 0;
+    let mut last = String::new();
+    for line in backtrace.lines() {
+        let Some(frame) = line.trim().split_once(": ").map(|(_, f)| f) else { continue };
+        if !frame.contains("phpapp_") {
+            continue;
+        }
+        let cleaned: String = frame
+            .split("::")
+            .filter(|part| !part.starts_with('{') && !part.starts_with('h') || part.len() != 17)
+            .filter(|part| !part.starts_with("{closure"))
+            .collect::<Vec<_>>()
+            .join("::");
+        if cleaned == last {
+            continue;
+        }
+        eprintln!("    at {cleaned}");
+        last = cleaned;
+        shown += 1;
+        if shown >= 12 {
+            break;
+        }
     }
 }
