@@ -70,6 +70,8 @@ enum Cmd {
         /// Extra requests as JSON: [{"name", "method", "path", "headers", "body"}].
         #[arg(long)]
         cases: Option<PathBuf>,
+        #[arg(long, help = "SQL applied to the seeded database before recording, such as API keys and rows the cases read")]
+        fixtures: Option<PathBuf>,
     },
     /// Replay the recordings against the Rust app (which forwards unported routes to PHP) and compare.
     Gate {
@@ -294,7 +296,7 @@ fn run(cli: Cli) -> Result<()> {
                 rust_app.display()
             );
         }
-        Cmd::Record { rust_app, cases } => record(&rust_app, cases.as_deref())?,
+        Cmd::Record { rust_app, cases, fixtures } => record(&rust_app, cases.as_deref(), fixtures.as_deref())?,
         Cmd::Gate {
             rust_app,
             unit,
@@ -566,7 +568,7 @@ fn fetch_skeleton() -> Result<PathBuf> {
     Ok(path)
 }
 
-fn record(rust_app: &Path, extra: Option<&Path>) -> Result<()> {
+fn record(rust_app: &Path, extra: Option<&Path>, fixtures: Option<&Path>) -> Result<()> {
     let state = State::load(rust_app)?;
     let workspace = Workspace::new(rust_app)?;
     println!(
@@ -575,6 +577,10 @@ fn record(rust_app: &Path, extra: Option<&Path>) -> Result<()> {
     );
     let probe = Probe::run(&state.php_app, &workspace.seed())?;
     std::fs::write(workspace.probe(), serde_json::to_string_pretty(&probe)?)?;
+    if let Some(fixtures) = fixtures {
+        let sql = std::fs::read_to_string(fixtures).with_context(|| format!("reading {}", fixtures.display()))?;
+        rusqlite::Connection::open(workspace.seed())?.execute_batch(&sql).context("applying fixtures")?;
+    }
     let mut cases = cases::generate(&probe, &workspace.seed());
     let default_cases = state.php_app.join("lararust.cases.json");
     for file in extra
