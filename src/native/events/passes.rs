@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::lower::Gap;
 use super::ast::{self, Arg, Body, Class, Expr, Stmt};
-use super::bind::BACKGROUND;
+use super::bind::{BACKGROUND, SEND};
+use crate::naming::snake;
 use super::{Binding, Inventory, SENDERS, all_stmts, resolve};
 
 pub(super) struct Prepared {
@@ -20,6 +21,7 @@ pub(super) fn prepare(body: &[Stmt], class: &Class, inv: &Inventory, event: Opti
     let mut sends = Vec::new();
     let body = strip(&body, inv, &mut sends);
     let body = dead_stores(&body);
+    let body = alias(&body);
     let body = hoist(&body);
     Ok(Prepared { body, sends })
 }
@@ -53,6 +55,29 @@ pub(super) fn writes_to(body: &[Stmt], var: &str, prop: &str) -> bool {
     })
 }
 
+fn assignments(body: &[Stmt], var: &str) -> usize {
+    all_stmts(body)
+        .iter()
+        .filter(|s| matches!(s, Stmt::Expr(Expr::Assign(l, _) | Expr::AssignOp(_, l, _)) if matches!(&**l, Expr::Var(v) if v == var)))
+        .count()
+}
+
+pub(super) fn alias(body: &[Stmt]) -> Vec<Stmt> {
+    let mut out = body.to_vec();
+    loop {
+        let found = out.iter().enumerate().find_map(|(i, s)| match s {
+            Stmt::Expr(Expr::Assign(l, r)) => match (&**l, &**r) {
+                (Expr::Var(x), Expr::Var(y)) if x != y && assignments(&out, x) == 1 && assignments(&out, y) == 0 => Some((i, x.clone(), y.clone())),
+                _ => None,
+            },
+            _ => None,
+        });
+        let Some((i, x, y)) = found else { return out };
+        out.remove(i);
+        out = substitute(&out, &x, &Expr::Var(y));
+    }
+}
+
 pub(super) fn hoist(body: &[Stmt]) -> Vec<Stmt> {
     let mut out = body.to_vec();
     for _ in 0..8 {
@@ -63,7 +88,7 @@ pub(super) fn hoist(body: &[Stmt]) -> Vec<Stmt> {
             }
             None
         });
-        let Some(((var, prop), _)) = counts.into_iter().find(|(_, n)| *n >= 2) else { return out };
+        let Some(((var, prop), _)) = counts.into_iter().find(|(_, n)| *n >= 1) else { return out };
         let Some(first) = out.iter().position(|s| mentions(s, &var, &prop)) else { return out };
         let unconditional = match &out[first] {
             Stmt::If(arms, _) => mentions(&Stmt::Expr(arms[0].0.clone()), &var, &prop),
@@ -355,11 +380,30 @@ pub(super) fn is_send(e: &Expr) -> Option<String> {
     }
 }
 
+fn simple(e: &Expr) -> bool {
+    match e {
+        Expr::Var(_) | Expr::Str(_) | Expr::Int(_) | Expr::Bool(_) => true,
+        Expr::Prop(r, _, _) => simple(r),
+        _ => false,
+    }
+}
+
 pub(super) fn strip(body: &[Stmt], inv: &Inventory, sends: &mut Vec<String>) -> Vec<Stmt> {
     let mut out = Vec::new();
     for stmt in body {
         match stmt {
-            Stmt::Expr(e) if is_send(e).is_some() => sends.push(is_send(e).unwrap_or_default()),
+            Stmt::Expr(e) if is_send(e).is_some() => {
+                let name = is_send(e).unwrap_or_default();
+                match e {
+                    Expr::Static(_, method, args) => {
+                        let kept: Vec<Arg> = args.iter().filter(|a| simple(&a.value)).cloned().collect();
+                        let dropped = args.len() - kept.len();
+                        sends.push(if dropped == 0 { name } else { format!("{name} without {dropped} untyped argument(s)") });
+                        out.push(Stmt::Expr(Expr::Call(format!("{SEND}{}", snake(method)), kept)));
+                    }
+                    _ => sends.push(name),
+                }
+            }
             Stmt::Expr(Expr::Call(f, args)) if f == "event" || f == BACKGROUND => {
                 let fqcn = match args.as_slice() {
                     [Arg { value: Expr::New(c, _), .. }] => c.trim_start_matches('\\').to_owned(),

@@ -67,6 +67,7 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
             let key = unit_key(ctx, class)?;
             is_unit(ctx, &key, "app/Events").then(|| dispatch(ctx, &key, args, f == BACKGROUND))
         }
+        Expr::Call(f, args) if f.starts_with(SEND) => Some(send(ctx, &f[SEND.len()..], args)),
         Expr::Call(f, args) if f.starts_with(SHARED) => {
             let [arg] = args.as_slice() else { return None };
             let v = match ctx.expr(&arg.value, None) {
@@ -171,3 +172,38 @@ pub(super) fn stateless(ctx: &mut Ctx<'_>, key: &str) -> Result<V, Gap> {
 pub(super) const BACKGROUND: &str = "__dispatch_background";
 
 pub const SHARED: &str = "__shared_listener:";
+
+pub(super) const SEND: &str = "__send:";
+
+thread_local! {
+    pub(super) static SEAMS: std::cell::RefCell<std::collections::BTreeMap<String, Vec<String>>> = Default::default();
+}
+
+fn seam_param(ctx: &Ctx<'_>, v: &V) -> (String, String) {
+    match &v.ty {
+        Ty::Model(m) => (format!("&{}", ctx.schema.path(m)), if v.place { format!("&{}", v.code) } else { format!("&{}", wrap(v)) }),
+        Ty::Opt(inner) if matches!(&**inner, Ty::Model(_)) => {
+            let Ty::Model(m) = &**inner else { unreachable!() };
+            (format!("Option<&{}>", ctx.schema.path(m)), format!("{}.as_ref()", wrap(v)))
+        }
+        Ty::Str | Ty::StrRef => ("&str".into(), if v.ty == Ty::Str { format!("&{}", wrap(v)) } else { v.code.clone() }),
+        other => (other.to_string(), owned(v)),
+    }
+}
+
+fn send(ctx: &mut Ctx<'_>, name: &str, args: &[Arg]) -> Result<V, Gap> {
+    let mut params = Vec::new();
+    let mut codes = Vec::new();
+    for arg in args {
+        let v = ctx.expr(&arg.value, None)?;
+        let (ty, code) = seam_param(ctx, &v);
+        params.push(ty);
+        codes.push(code);
+    }
+    SEAMS.with(|seams| {
+        seams.borrow_mut().entry(name.to_owned()).or_insert(params);
+    });
+    ctx.is_async = true;
+    ctx.fallible = true;
+    Ok(value(format!("crate::notifications::{name}({}).await?", codes.join(", ")), Ty::Unit))
+}

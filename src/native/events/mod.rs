@@ -382,7 +382,7 @@ pub fn emit(
             report.skipped.push((
                 item.unit.clone(),
                 format!("{} send {send}", item.method),
-                Gap::Unsupported("mail and notification sends wait for the Blade and mail template milestone".into()),
+                Gap::Unsupported("mail and notification rendering waits for the template milestone; the call goes to a no-op seam in crate::notifications".into()),
             ));
         }
         match item.code {
@@ -398,6 +398,7 @@ pub fn emit(
         }
     }
     emit_events(schema, inv, &queued_events, rust_app, report, &mut files)?;
+    write_seams(rust_app)?;
     for module in ["events", "listeners", "jobs"] {
         let dir = rust_app.join("src").join(module);
         if dir.exists() {
@@ -409,8 +410,12 @@ pub fn emit(
         let mut exports = String::new();
         for ((_, file), (codes, uses)) in mine {
             let mut head = String::new();
+            let body = codes.join("\n\n");
             for u in uses {
-                let _ = writeln!(head, "use {u};");
+                let name = u.rsplit("::").next().unwrap_or(u);
+                if u.ends_with(" as _") || regex::Regex::new(&format!(r"\b{}\b", regex::escape(name))).is_ok_and(|r| r.is_match(&body)) {
+                    let _ = writeln!(head, "use {u};");
+                }
             }
             std::fs::write(dir.join(format!("{file}.rs")), format!("{head}\n{}\n", codes.join("\n\n")))?;
             let _ = writeln!(mods, "mod {file};");
@@ -450,6 +455,28 @@ fn unit_info(schema: &Schema, class: &Class, dir: &str) -> ModelInfo {
         aliases: super::classes::aliases(class, schema),
         ..Default::default()
     }
+}
+
+fn write_seams(rust_app: &Path) -> Result<()> {
+    let seams = bind::SEAMS.with(|s| s.take());
+    let mut code = String::new();
+    for (name, params) in &seams {
+        let mut names = BTreeSet::new();
+        let args: Vec<String> = params
+            .iter()
+            .enumerate()
+            .map(|(i, ty)| {
+                let base = ty.rsplit("::").next().unwrap_or(ty).trim_end_matches('>').trim_start_matches('&');
+                let base = format!("_{}", snake(base.trim_start_matches("Option<&")));
+                let arg = if names.insert(base.clone()) { base } else { format!("{base}_{i}") };
+                format!("{arg}: {ty}")
+            })
+            .collect();
+        let _ = write!(code, "pub async fn {name}({}) -> laravel::Result<()> {{\n    Ok(())\n}}\n\n", args.join(", "));
+    }
+    let file = rust_app.join("src/notifications.rs");
+    std::fs::write(file, super::rustfmt_source(&code, rust_app).unwrap_or(code))?;
+    super::add_module(rust_app, "notifications")
 }
 
 fn emit_events(
