@@ -309,6 +309,8 @@ pub fn raw_value(var: &str, field: &str, ty: &Ty, stored: crate::probe::Stored) 
         Ty::Bool => if optional { format!("{place}.map(json_api::Flag).attribute()") } else { format!("json_api::Flag({place}).attribute()") },
         Ty::Json => wrap("json_api::RawJson"),
         Ty::Int(_) | Ty::Float | Ty::Str | Ty::Uuid => format!("(&{place}).attribute()"),
+        Ty::Enum(_) if optional => format!("{place}.map(|value| serde_json::Value::from(value.value())).unwrap_or_default()"),
+        Ty::Enum(_) => format!("serde_json::Value::from({place}.value())"),
         Ty::Other(t) if t.starts_with("MorphType<") => format!("(&{place}).attribute()"),
         other => return Err(Gap::Untyped(format!("no raw audit value for {other}"))),
     })
