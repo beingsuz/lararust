@@ -40,6 +40,7 @@ pub struct Livewire<'h> {
     pub validatable: bool,
     pub rules: Option<&'h super::properties::Validation>,
     pub actions: &'h BTreeMap<String, Action>,
+    pub uploads: &'h BTreeMap<String, String>,
     pub pagination: bool,
     pub state: RefCell<State>,
 }
@@ -101,6 +102,52 @@ fn named<'a>(args: &'a [Arg], index: usize, name: &str) -> Option<&'a Expr> {
 }
 
 impl Livewire<'_> {
+    fn upload_args(&self) -> Option<String> {
+        if self.uploads.is_empty() {
+            return None;
+        }
+        let args: Vec<String> = self.uploads.iter().map(|(field, rules)| format!("({}, &self.{}, {rules})", rust_string(field), crate::naming::ident(&crate::naming::snake(field)))).collect();
+        Some(args.join(", "))
+    }
+
+    fn upload_method(&self, cx: &mut Ctx<'_>, recv: &Expr, name: &str, args: &[Arg]) -> Option<Lowered<V>> {
+        if self.uploads.is_empty() || !matches!(name, "getClientOriginalExtension" | "getClientOriginalName" | "storeAs" | "getSize" | "getMimeType") {
+            return None;
+        }
+        let target = match cx.expr(recv, None) {
+            Ok(v) if v.ty == Ty::Other(super::uploads::TY.into()) => v,
+            _ => return None,
+        };
+        Some((|| match (name, args) {
+            ("getClientOriginalExtension", []) => Ok(V::new(format!("{}.client_original_extension()", target.wrapped()), Ty::StrRef)),
+            ("getClientOriginalName", []) => Ok(V::new(format!("{}.client_original_name()", target.wrapped()), Ty::StrRef)),
+            ("getSize", []) => Ok(V::new(format!("{}.size()", target.wrapped()), Ty::Int("u64"))),
+            ("getMimeType", []) => Ok(V::new(format!("{}.mime_type()", target.wrapped()), Ty::StrRef)),
+            ("storeAs", [dir, file]) => {
+                let dir = cx.text(&dir.value)?;
+                let file = cx.text(&file.value)?;
+                Self::asynchronous(cx);
+                Ok(V::new(format!("{}.store_as({}, {}).await?", target.wrapped(), str_ref(&dir), str_ref(&file)), Ty::Str))
+            }
+            _ => Err(Gap::Unsupported(format!("TemporaryUploadedFile::{name}() arity"))),
+        })())
+    }
+
+    fn file(&self, cx: &mut Ctx<'_>, name: &str, args: &[Arg]) -> Lowered<V> {
+        let [Arg { value: Expr::Call(f, inner), .. }] = args else { return Err(Gap::Unsupported(format!("File::{name}() of a computed path"))) };
+        let [Arg { value: Expr::Binary(op, prefix, path), .. }] = inner.as_slice() else { return Err(Gap::Unsupported(format!("File::{name}() of a computed path"))) };
+        if f != "storage_path" || op != "." || !matches!(&**prefix, Expr::Str(p) if p == "app/") {
+            return Err(Gap::Unsupported(format!("File::{name}() outside the local disk")));
+        }
+        let path = cx.text(path)?;
+        Self::asynchronous(cx);
+        match name {
+            "mimeType" => Ok(V::new(format!("laravel::storage::mime_type({}).await?.unwrap_or_default()", str_ref(&path)), Ty::Str)),
+            "size" => Ok(V::new(format!("laravel::storage::size({}).await?", str_ref(&path)), Ty::Int("u64"))),
+            other => Err(Gap::Unbound(format!("File::{other}()"))),
+        }
+    }
+
     fn asynchronous(cx: &mut Ctx<'_>) {
         cx.is_async = true;
         cx.fallible = true;
@@ -205,7 +252,11 @@ impl Livewire<'_> {
             "resetPage" => Ok(V::new("self.paginators.set(\"page\", 1)", Ty::Unit)),
             "reset" => {
                 let mut lines = Vec::new();
-                for arg in args {
+                let listed: Vec<Arg> = match args {
+                    [Arg { value: Expr::Array(items), .. }] => items.iter().map(|(_, v)| Arg { name: None, value: v.clone() }).collect(),
+                    other => other.to_vec(),
+                };
+                for arg in &listed {
                     let Expr::Str(field) = &arg.value else { return Err(Gap::Untyped("reset() of a computed property".into())) };
                     let (rust, _) = cx.model.field(field).ok_or_else(|| Gap::Unbound(format!("reset(${field})")))?;
                     let value = self.defaults.get(field).cloned().unwrap_or_else(|| "Default::default()".into());
@@ -233,21 +284,28 @@ impl Livewire<'_> {
                     }
                     ("validate", []) if self.validatable => {
                         self.state.borrow_mut().validates.insert(self.method.clone());
-                        Ok(V::new("cx.validate(&*self).await?", Ty::Unit))
+                        match self.upload_args() {
+                            Some(uploads) => Ok(V::new(format!("cx.validate_with_uploads(&*self, &[{uploads}]).await?"), Ty::Unit)),
+                            None => Ok(V::new("cx.validate(&*self).await?", Ty::Unit)),
+                        }
                     }
                     ("validate", []) => Err(Gap::Unsupported("validate() without rules".into())),
                     ("validate", [Arg { value: Expr::Array(items), .. }, ..]) => {
+                        let items: Vec<(Option<Expr>, Expr)> = items.iter().filter(|(k, _)| !matches!(k, Some(Expr::Str(key)) if super::uploads::is_upload_rule(key, self.uploads))).cloned().collect();
                         let mut state = self.state.borrow_mut();
                         let index = state.inline_rules.len();
                         let name = format!("{}Rules{}", super::emit::pascal(&self.method), if index == 0 { String::new() } else { index.to_string() });
                         state.inline_rules.push((name.clone(), items.clone()));
                         let mut fields = Vec::new();
-                        for (k, _) in items {
+                        for (k, _) in &items {
                             let Some(Expr::Str(field)) = k else { return Err(Gap::Untyped("validate() rules with computed keys".into())) };
                             let (rust, ty) = cx.model.field(field).ok_or_else(|| Gap::Unbound(format!("validate() of ${field}")))?;
                             fields.push(if ty.is_copy() { format!("{rust}: self.{rust}") } else { format!("{rust}: self.{rust}.clone()") });
                         }
-                        Ok(V::new(format!("cx.validate(&{name} {{ {} }}).await?", fields.join(", ")), Ty::Unit))
+                        Ok(match self.upload_args() {
+                            Some(uploads) => V::new(format!("cx.validate_with_uploads(&{name} {{ {} }}, &[{uploads}]).await?", fields.join(", ")), Ty::Unit),
+                            None => V::new(format!("cx.validate(&{name} {{ {} }}).await?", fields.join(", ")), Ty::Unit),
+                        })
                     }
                     ("validateOnly", [Arg { value: Expr::Str(field), .. }]) if self.validatable => {
                         Ok(V::new(format!("cx.validate_only(&*self, {}).await?", rust_string(field)), Ty::Unit))
@@ -466,6 +524,7 @@ impl Livewire<'_> {
 impl Hook for Livewire<'_> {
     fn method(&self, cx: &mut Ctx<'_>, recv: &Expr, name: &str, args: &[Arg]) -> Option<Lowered<V>> {
         match recv {
+            _ if let Some(found) = self.upload_method(cx, recv, name, args) => Some(found),
             Expr::Var(v) if v == "this" => {
                 if cx.model.relation(name).is_some() {
                     return None;
@@ -527,6 +586,7 @@ impl Hook for Livewire<'_> {
                 Ok(V::new(format!("crate::auth::{}({}).await?", action.rust, values.join(", ")), Ty::Unit))
             })()),
             "Password" => Some(self.password(cx, name, args)),
+            "File" if matches!(name, "mimeType" | "size") => Some(self.file(cx, name, args)),
             "NotificationHelper" => Some((|| {
                 let sender = crate::naming::snake(name);
                 let params = self.senders.get(&sender).ok_or_else(|| Gap::Unbound(format!("NotificationHelper::{name}()")))?;

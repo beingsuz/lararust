@@ -9,6 +9,7 @@ mod rules;
 mod runtime;
 pub(crate) mod senders;
 mod types;
+mod uploads;
 mod view;
 
 use std::collections::BTreeSet;
@@ -86,7 +87,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         }
     }
     let senders = super::views::notify::seams(rust_app).into_iter().map(|s| (s.name, s.params.into_iter().map(|(_, t)| t).collect())).collect();
-    let env = emit::Env { senders: &senders, route_keys: &route_keys, policies: &policies, signatures: &signatures, auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened, validation: None, rule_keys: &[], actions: &actions, class: None };
+    let env = emit::Env { senders: &senders, route_keys: &route_keys, policies: &policies, signatures: &signatures, auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened, validation: None, rule_keys: &[], actions: &actions, class: None, uploads: &std::collections::BTreeMap::new() };
     let mut units = Vec::new();
     let mut classes: Vec<LwClass> = class::load_all(php_app);
     classes.extend(class::load_extensions(php_app));

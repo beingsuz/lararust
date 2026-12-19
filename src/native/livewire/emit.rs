@@ -82,6 +82,7 @@ pub struct Env<'a> {
     pub rule_keys: &'a [String],
     pub actions: &'a BTreeMap<String, super::hook::Action>,
     pub class: Option<&'a super::super::ast::Class>,
+    pub uploads: &'a BTreeMap<String, String>,
 }
 
 pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
@@ -92,7 +93,8 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     ruleset.labelled = class.func("validationAttributes").is_some_and(|f| format!("{:?}", f.method.body).contains("\"getAttributesForProperties\""));
     let validation = super::properties::Validation { order: ruleset.order.clone(), properties: ruleset.properties };
     let rule_keys: Vec<String> = ruleset.order.clone();
-    let env = &Env { validation: ruleset.dynamic().then_some(&validation), rule_keys: &rule_keys, class: Some(&class.class), ..*outer };
+    let uploads = super::uploads::fields(class)?;
+    let env = &Env { validation: ruleset.dynamic().then_some(&validation), rule_keys: &rule_keys, class: Some(&class.class), uploads: &uploads, ..*outer };
     let name = livewire_name(&class.fqcn);
     let rust = pascal(&name);
     let mut notes = BTreeSet::new();
@@ -113,7 +115,13 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     for prop in &class.props {
         let marker = format!("Assign(Prop(Var(\"this\"), \"{}\"", prop.name);
         let assigned = class.funcs.iter().any(|f| format!("{:?}", f.method.body).contains(&marker));
-        let typed = match super::properties::typed(env.schema, class, prop).map_or_else(|| types::prop(env.schema, class, prop, assigned), Ok) {
+        let upload = (env.uploads.contains_key(&prop.name) && prop.ty.as_deref() == Some("array")).then(|| types::Typed {
+            ty: Ty::List(Box::new(Ty::Other(super::uploads::TY.into()))),
+            rust: format!("Vec<{}>", super::uploads::TY),
+            view: None,
+            default: None,
+        });
+        let typed = match upload.or_else(|| super::properties::typed(env.schema, class, prop)).map_or_else(|| types::prop(env.schema, class, prop, assigned), Ok) {
             Ok(typed) => {
                 if prop.ty.is_none() && typed.rust == "Option<String>" {
                     notes.insert(format!("{name}: untyped ${} is only set from the browser or mount parameters, so it is typed Option<String>", prop.name));
@@ -166,6 +174,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     }
     let realtime: Vec<String> = rule_sources.iter().map(|(f, _)| f.clone()).collect();
     rule_sources.extend(ruleset.fixed.iter().cloned());
+    rule_sources.retain(|(key, _)| !super::uploads::is_upload_rule(key, env.uploads));
     for (key, rule) in &rule_sources {
         let field = fields.iter_mut().find(|f| f.php == *key).ok_or_else(|| Gap::Unsupported(format!("validation rules for {key}, which is not a property")))?;
         if field.rust.trim_start_matches("r#") != field.php {
@@ -365,7 +374,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     if !custom_default {
         derives.insert(0, "Default");
     }
-    let separate = validatable && (ruleset.dynamic() || fields.iter().any(|f| matches!(f.typed.ty, Ty::Model(_))));
+    let separate = validatable && (ruleset.dynamic() || !env.uploads.is_empty() || fields.iter().any(|f| matches!(f.typed.ty, Ty::Model(_))));
     if validatable && !separate {
         derives.push("laravel::validation::Validate");
     }
@@ -392,7 +401,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     let mut items = items;
     if separate {
         for item in &mut items {
-            *item = item.replace("cx.validate(&*self)", "cx.validate(&self.validated())").replace("cx.validate_only(&*self, ", "cx.validate_only(&self.validated(), ");
+            *item = item.replace("cx.validate(&*self)", "cx.validate(&self.validated())").replace("cx.validate_with_uploads(&*self, ", "cx.validate_with_uploads(&self.validated(), ").replace("cx.validate_only(&*self, ", "cx.validate_only(&self.validated(), ");
         }
     }
     let _ = writeln!(code, "#[livewire::component]\nimpl {rust} {{\n{}\n}}", items.iter().map(|i| indent(i, 1)).collect::<Vec<_>>().join("\n\n"));
@@ -686,6 +695,7 @@ fn lower_render(
         validatable,
         rules: env.validation,
         actions: env.actions,
+        uploads: env.uploads,
         pagination,
         state: RefCell::new(State::default()),
     };
@@ -824,6 +834,7 @@ fn lower(
         validatable,
         rules: env.validation,
         actions: env.actions,
+        uploads: env.uploads,
         pagination: false,
         state: RefCell::new(State::default()),
     };

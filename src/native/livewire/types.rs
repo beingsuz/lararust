@@ -22,8 +22,8 @@ pub const CLASSES: &[(&str, Wire)] = &[
 pub const TRAITS: &[(&str, Wire)] = &[
     ("Livewire\\WithPagination", Wire::Ready("pagination")),
     ("Livewire\\Features\\SupportPagination\\WithPagination", Wire::Ready("pagination")),
-    ("Livewire\\WithFileUploads", Wire::Pending("WithFileUploads; the generator does not bind uploads to TemporaryUpload yet")),
-    ("Livewire\\Features\\SupportFileUploads\\WithFileUploads", Wire::Pending("WithFileUploads; the generator does not bind uploads to TemporaryUpload yet")),
+    ("Livewire\\WithFileUploads", Wire::Ready("uploads")),
+    ("Livewire\\Features\\SupportFileUploads\\WithFileUploads", Wire::Ready("uploads")),
     ("App\\Traits\\Captchable", Wire::Ready("captcha")),
     ("App\\Livewire\\Traits\\Disabled", Wire::Ready("disabled")),
     ("App\\Livewire\\Traits\\HasNotifications", Wire::Ready("notifications")),
