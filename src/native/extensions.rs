@@ -849,6 +849,11 @@ pub fn intercept(ctx: &mut super::lower::Ctx<'_>, e: &Expr, want: Option<&Ty>) -
     if let Some(done) = payments::isset_ternary(ctx, e, want) {
         return Some(done);
     }
+    if (ctx.model.name == HELPER || ctx.model.dir.starts_with("extensions/"))
+        && let Some(done) = payments::float_text(ctx, e)
+    {
+        return Some(done);
+    }
     if ctx.model.name == HELPER
         && let Some(done) = payments::transaction(ctx, e)
     {

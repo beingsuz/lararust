@@ -66,7 +66,6 @@ fn columns(ctx: &mut Ctx<'_>, related: &str, arg: Option<&Arg>) -> Result<Vec<(S
 
 fn write(ctx: &mut Ctx<'_>, method: &str, owner: &V, rel: &Rel, args: &[Arg]) -> Result<V, Gap> {
     let related = rel.related.clone();
-    ctx.uses.insert(ctx.schema.path(&related));
     ctx.is_async = true;
     ctx.fallible = true;
     if method == "create" {
@@ -78,6 +77,7 @@ fn write(ctx: &mut Ctx<'_>, method: &str, owner: &V, rel: &Rel, args: &[Arg]) ->
         ));
     }
     let Ty::Model(owner_model) = &owner.ty else { return Err(Gap::Untyped("relation owner".into())) };
+    ctx.uses.insert(ctx.schema.path(&related));
     let mut condition = if rel.kind == "MorphMany" {
         let morph = ctx
             .schema

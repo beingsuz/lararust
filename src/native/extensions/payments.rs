@@ -100,12 +100,13 @@ fn transaction_closures(e: &Expr) -> Option<Expr> {
     }
     let [Arg { value: Expr::Closure(closure), .. }] = args.as_slice() else { return None };
     let Body::Block(body) = &closure.body else { return None };
-    let mut inner = |e: &Expr| drop_instanceof(e);
+    let mut inner = |e: &Expr| drop_instanceof(e).or_else(|| where_key(e));
     let body = split_keys(&unshadow(&map_stmts(body, &mut inner)));
     Some(Expr::Static(class.clone(), name.clone(), vec![Arg { name: None, value: Expr::Closure(Closure { params: closure.params.clone(), body: Body::Block(body) }) }]))
 }
 
 pub fn prepare(method: &mut Method, info: &mut ModelInfo) {
+    prepare_refund(method);
     method.body = retype_isset(&method.body);
     let mut f = |e: &Expr| drop_instanceof(e).or_else(|| transaction_closures(e));
     method.body = map_stmts(&method.body, &mut f);
@@ -204,4 +205,83 @@ pub fn isset_ternary(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<R
         other => (format!("Some({})", lowered.code), Ty::Opt(Box::new(other.owned()))),
     };
     Some(Ok(value(format!("match {source} {{\n    Some({name}) => {arm},\n    None => None,\n}}"), ty)))
+}
+
+pub const FLOAT_TEXT: &str = "__float_text";
+
+pub fn float_text(ctx: &mut Ctx<'_>, e: &Expr) -> Option<Result<V, Gap>> {
+    match e {
+        Expr::Call(name, args) if name == FLOAT_TEXT => {
+            let v = match ctx.expr(&args.first()?.value, None) {
+                Ok(v) => v,
+                Err(g) => return Some(Err(g)),
+            };
+            Some(Ok(value(format!("{}.to_string()", if v.atom { v.code } else { format!("({})", v.code) }), Ty::Str)))
+        }
+        Expr::Interp(parts) => {
+            let mut changed = false;
+            let mut out = Vec::new();
+            for part in parts {
+                match part {
+                    super::super::ast::Part::Expr(inner) if ctx.expr(inner, None).is_ok_and(|v| v.ty == Ty::Float) => {
+                        changed = true;
+                        out.push(super::super::ast::Part::Expr(Expr::Call(FLOAT_TEXT.into(), vec![Arg { name: None, value: inner.clone() }])));
+                    }
+                    other => out.push(other.clone()),
+                }
+            }
+            changed.then(|| ctx.expr(&Expr::Interp(out), Some(&Ty::Str)))
+        }
+        Expr::Method(recv, name, args) if name == "increment" => {
+            let [Arg { value: Expr::Str(column), .. }, amount] = args.as_slice() else { return None };
+            let owner = ctx.expr(recv, None).ok()?;
+            let Ty::Model(m) = owner.ty.clone() else { return None };
+            let info = ctx.schema.model(&m)?;
+            let (key, _) = info.field(&info.key)?;
+            let Some((field, ty)) = info.field(column) else { return Some(Err(Gap::Unbound(format!("{m}::${column}")))) };
+            let amount = match ctx.expr(&amount.value, Some(&ty)).and_then(|v| ctx.coerce(v, &ty)) {
+                Ok(v) => v,
+                Err(g) => return Some(Err(g)),
+            };
+            ctx.uses.insert(ctx.schema.path(&m));
+            ctx.is_async = true;
+            ctx.fallible = true;
+            let recv_code = if owner.atom { owner.code.clone() } else { format!("({})", owner.code) };
+            Some(Ok(value(
+                format!("{m}::query().filter({m}::{key}.eq({recv_code}.{key})).increment({m}::{field}, {}).await?", amount.code),
+                Ty::Int("u64"),
+            )))
+        }
+        _ => None,
+    }
+}
+
+fn split_or(stmts: &[Stmt]) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    for stmt in stmts {
+        if let Stmt::If(arms, None) = stmt
+            && let [(Expr::Binary(op, l, r), body)] = arms.as_slice()
+            && op == "||"
+            && matches!(body.as_slice(), [Stmt::Expr(Expr::Throw(_))])
+        {
+            out.extend(split_or(&[Stmt::If(vec![((**l).clone(), body.clone())], None)]));
+            out.extend(split_or(&[Stmt::If(vec![((**r).clone(), body.clone())], None)]));
+            continue;
+        }
+        out.push(stmt.clone());
+    }
+    out
+}
+
+fn where_key(e: &Expr) -> Option<Expr> {
+    let Expr::Static(class, name, args) = e else { return None };
+    (name == "whereKey" && args.len() == 1).then(|| {
+        Expr::Static(class.clone(), "where".into(), vec![Arg { name: None, value: Expr::Str("id".into()) }, args[0].clone()])
+    })
+}
+
+pub fn prepare_refund(method: &mut Method) {
+    method.body = split_or(&method.body);
+    let mut f = |e: &Expr| where_key(e);
+    method.body = map_stmts(&method.body, &mut f);
 }
