@@ -126,7 +126,8 @@ pub fn route_named(name: &str, params: &[(&str, String)], absolute: bool) -> Str
             segments.push(segment.to_owned());
             continue;
         };
-        if let Some(i) = params.iter().position(|(k, _)| *k == key.trim_end_matches('?')) {
+        let found = params.iter().zip(&used).position(|((k, _), u)| *k == key.trim_end_matches('?') && !*u).or_else(|| params.iter().zip(&used).position(|((k, _), u)| k.is_empty() && !*u));
+        if let Some(i) = found {
             used[i] = true;
             segments.push(params[i].1.clone());
         }

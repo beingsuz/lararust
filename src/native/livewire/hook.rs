@@ -398,6 +398,42 @@ impl Livewire<'_> {
                 let absolute = !matches!(args.get(2).map(|a| &a.value), Some(Expr::Bool(false)));
                 Ok(V::new(format!("crate::livewire::route_named({}, &[{}], {absolute})", rust_string(name), pairs.join(", ")), Ty::Str))
             }
+            Some(Expr::Array(items)) if items.iter().any(|(k, _)| matches!(k, Some(Expr::Str(_)))) => {
+                let mut pairs = Vec::new();
+                for (k, v) in items {
+                    let key = match k {
+                        Some(Expr::Str(k)) => k.clone(),
+                        None => String::new(),
+                        Some(_) => return Err(Gap::Untyped("route() parameter with a computed key".into())),
+                    };
+                    let value = match v {
+                        Expr::Bool(b) => rust_string(if *b { "1" } else { "0" }).to_owned() + ".to_owned()",
+                        other => {
+                            let target = cx.expr(other, None)?;
+                            match &target.ty {
+                                Ty::Model(_) | Ty::Opt(_) if matches!(target.ty.base(), Ty::Model(_)) => {
+                                    let Ty::Model(model) = target.ty.base().clone() else { unreachable!() };
+                                    let source = match &target.ty {
+                                        Ty::Opt(_) => {
+                                            cx.fallible = true;
+                                            let source = if target.place { format!("{}.as_ref()", target.code) } else { target.wrapped() };
+                                            format!("{source}.ok_or_else(|| laravel::Error::msg(\"Missing required parameter for [Route: {name}]\"))?")
+                                        }
+                                        _ => target.wrapped(),
+                                    };
+                                    let info = cx.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
+                                    let (field, _) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{model} key")))?;
+                                    format!("{source}.{field}.to_string()")
+                                }
+                                _ => format!("{}.to_string()", cx.text(other)?.wrapped()),
+                            }
+                        }
+                    };
+                    pairs.push(format!("({}, {value})", rust_string(&key)));
+                }
+                let absolute = !matches!(args.get(2).map(|a| &a.value), Some(Expr::Bool(false)));
+                Ok(V::new(format!("crate::livewire::route_named({}, &[{}], {absolute})", rust_string(name), pairs.join(", ")), Ty::Str))
+            }
             Some(Expr::Array(items)) => {
                 let mut values = Vec::new();
                 for (_, v) in items {
@@ -407,6 +443,14 @@ impl Livewire<'_> {
             }
             Some(other) => {
                 let target = cx.expr(other, None)?;
+                let target = match &target.ty {
+                    Ty::Opt(inner) if matches!(**inner, Ty::Model(_)) => {
+                        cx.fallible = true;
+                        let source = if target.place { format!("{}.as_ref()", target.code) } else { target.wrapped() };
+                        V::new(format!("{source}.ok_or_else(|| laravel::Error::msg(\"Missing required parameter for [Route: {name}]\"))?"), (**inner).clone())
+                    }
+                    _ => target,
+                };
                 if let Ty::Model(model) = &target.ty {
                     let key = match self.route_keys.get(model) {
                         Some(code) => format!("{{ let m = &{}; {code} }}", target.wrapped()),
@@ -543,6 +587,14 @@ impl Hook for Livewire<'_> {
                 Ok(V::new(format!("crate::support::set_locale({})", str_ref(&locale)), Ty::Unit))
             })()),
             Expr::Call(f, fargs) if f == "app" && fargs.is_empty() && name == "getLocale" && args.is_empty() => Some(Ok(V::new("crate::support::locale()", Ty::Str))),
+            Expr::Call(f, fargs) if f == "redirect" && fargs.is_empty() && name == "guest" => Some((|| {
+                let path = text_arg(cx, args, 0, "redirect()->guest")?;
+                cx.fallible = true;
+                Ok(V::new(
+                    format!("{{\n    let intended = cx.request().header(\"referer\").map(str::to_owned).unwrap_or_else(|| laravel::url::to(\"/\"));\n    cx.request().session()?.put(\"url.intended\", intended);\n    cx.redirect(laravel::url::to({}))\n}}", str_ref(&path)),
+                    Ty::Unit,
+                ))
+            })()),
             Expr::Call(f, fargs) if f == "redirect" && fargs.is_empty() && name == "route" => Some((|| {
                 let url = self.route(cx, args)?;
                 Ok(V::new(format!("cx.redirect({})", url.owned()), Ty::Unit))
@@ -701,6 +753,13 @@ impl Hook for Livewire<'_> {
                 let path = cx.text(&args[0].value)?;
                 Ok(V::new(format!("laravel::url::to({})", str_ref(&path)), Ty::Str))
             })()),
+            "report" if args.len() == 1 => Some((|| {
+                let error = cx.expr(&args[0].value, None)?;
+                if error.ty != Ty::Other("laravel::Error".into()) {
+                    return Err(Gap::Untyped(format!("report() of {}", error.ty)));
+                }
+                Ok(V::new(format!("laravel::report({})", error.code), Ty::Unit))
+            })()),
             "abort" => Some((|| {
                 let Some(Expr::Int(code)) = args.first().map(|a| &a.value) else { return Err(Gap::Untyped("abort() with a computed status".into())) };
                 cx.fallible = true;
@@ -718,9 +777,91 @@ impl Hook for Livewire<'_> {
     }
 }
 
+fn db_call(stmt: &Stmt, method: &str) -> bool {
+    matches!(stmt, Stmt::Expr(Expr::Static(class, name, args)) if class.trim_start_matches('\\').rsplit('\\').next() == Some("DB") && name == method && args.is_empty())
+}
+
+fn assigned_vars(stmts: &[Stmt], top: bool, out: &mut Vec<(String, bool)>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Expr(Expr::Assign(target, _)) => {
+                if let Expr::Var(v) = &**target
+                    && !out.iter().any(|(n, _)| n == v)
+                {
+                    out.push((v.clone(), top));
+                }
+            }
+            Stmt::If(arms, otherwise) => {
+                for (_, body) in arms {
+                    assigned_vars(body, false, out);
+                }
+                if let Some(body) = otherwise {
+                    assigned_vars(body, false, out);
+                }
+            }
+            Stmt::Foreach(_, _, _, body) => assigned_vars(body, false, out),
+            _ => {}
+        }
+    }
+}
+
+fn manual_transaction(body: &[Stmt], catches: &[(Vec<String>, Option<String>, Vec<Stmt>)]) -> Option<(Vec<Stmt>, Stmt)> {
+    let commit = body.iter().position(|s| db_call(s, "commit"))?;
+    let (inside, after) = (&body[..commit], &body[commit + 1..]);
+    let [(types, var, handler)] = catches else { return None };
+    let handler: Vec<Stmt> = handler.iter().filter(|s| !db_call(s, "rollBack")).cloned().collect();
+    let mut closure_body = Vec::new();
+    for stmt in inside {
+        match stmt {
+            Stmt::If(arms, None) if arms.len() == 1 && arms[0].1.first().is_some_and(|s| db_call(s, "rollBack")) => {
+                let (cond, block) = &arms[0];
+                let Some((Stmt::Return(Some(last)), middle)) = block[1..].split_last() else { return None };
+                let mut exit = middle.to_vec();
+                exit.push(Stmt::Expr(last.clone()));
+                exit.push(Stmt::Return(Some(Expr::Call(super::super::lower::ROLLED_BACK.into(), Vec::new()))));
+                closure_body.push(Stmt::If(vec![(cond.clone(), exit)], None));
+            }
+            other => closure_body.push(other.clone()),
+        }
+    }
+    let used_after = format!("{after:?}");
+    let mut assigned = Vec::new();
+    assigned_vars(inside, true, &mut assigned);
+    let escaping: Vec<(String, bool)> = assigned.into_iter().filter(|(name, _)| used_after.contains(&format!("Var({name:?})"))).collect();
+    let declared: Vec<Stmt> = escaping.iter().filter(|(_, top)| !top).map(|(name, _)| Stmt::Expr(Expr::Assign(Box::new(Expr::Var(name.clone())), Box::new(Expr::Null)))).collect();
+    let names = escaping.iter().filter(|(_, top)| *top).map(|(name, _)| (None, Expr::Str(name.clone()))).collect();
+    let closure = super::super::ast::Closure { params: Vec::new(), body: super::super::ast::Body::Block(closure_body) };
+    let mut try_body = vec![Stmt::Expr(Expr::Call(super::super::lower::TRANSACTION.into(), vec![Arg { name: None, value: Expr::Closure(closure) }, Arg { name: None, value: Expr::Array(names) }]))];
+    try_body.extend(after.iter().cloned());
+    Some((declared, Stmt::Try(try_body, vec![(types.clone(), var.clone(), handler)])))
+}
+
 pub fn rewrite(stmts: &[Stmt], silent: &dyn Fn(&str) -> bool, notes: &mut BTreeSet<String>) -> Vec<Stmt> {
     let mut out = Vec::new();
-    for stmt in stmts {
+    let mut iter = stmts.iter().peekable();
+    while let Some(stmt) = iter.next() {
+        if db_call(stmt, "beginTransaction")
+            && let Some(Stmt::Try(body, catches)) = iter.peek()
+            && let Some((declared, rewritten)) = manual_transaction(body, catches)
+        {
+            iter.next();
+            out.extend(declared);
+            out.push(stmt.clone());
+            out.extend(rewrite(&[rewritten], silent, notes));
+            continue;
+        }
+        if let Stmt::Expr(Expr::Assign(target, value)) = stmt
+            && let (Expr::Var(var), Expr::New(class, args)) = (&**target, &**value)
+            && let [Arg { value: Expr::Array(_), name: None }] = args.as_slice()
+            && let Some(Stmt::Expr(Expr::Method(owner, save, save_args))) = iter.peek()
+            && save == "save"
+            && save_args.is_empty()
+            && matches!(&**owner, Expr::Var(v) if v == var)
+        {
+            iter.next();
+            out.push(Stmt::Expr(Expr::Assign(target.clone(), Box::new(Expr::Static(class.clone(), "create".into(), args.clone())))));
+            continue;
+        }
         match stmt {
             Stmt::Expr(Expr::Call(f, args)) if f == "event" => {
                 if let [Arg { value: Expr::New(class, _), .. }] = args.as_slice()

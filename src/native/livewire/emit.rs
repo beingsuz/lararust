@@ -85,7 +85,32 @@ pub struct Env<'a> {
     pub uploads: &'a BTreeMap<String, String>,
 }
 
+fn dynamic_locals(class: &LwClass) -> LwClass {
+    let mut owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for func in &class.funcs {
+        super::super::extensions::walk_exprs(&func.method.body, &mut |e| {
+            if let Expr::Prop(this, name, _) = e
+                && matches!(&**this, Expr::Var(v) if v == "this")
+                && !class.props.iter().any(|p| p.name == *name)
+                && class.func(name).is_none()
+            {
+                owners.entry(name.clone()).or_default().insert(func.method.name.clone());
+            }
+        });
+    }
+    let locals: BTreeSet<String> = owners.into_iter().filter(|(_, funcs)| funcs.len() == 1).map(|(name, _)| name).collect();
+    let mut out = class.clone();
+    for func in &mut out.funcs {
+        func.method.body = super::super::extensions::map_stmts(&func.method.body, &mut |e| match e {
+            Expr::Prop(this, name, _) if matches!(&**this, Expr::Var(v) if v == "this") && locals.contains(name) => Some(Expr::Var(name.clone())),
+            _ => None,
+        });
+    }
+    out
+}
+
 pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
+    let class = &dynamic_locals(class);
     let mut ruleset = match class.func("rules") {
         Some(func) => super::properties::rule_set(&func.method.body)?,
         None => super::properties::RuleSet::default(),
