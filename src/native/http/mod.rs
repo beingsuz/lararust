@@ -1,7 +1,7 @@
 mod guard;
 mod php;
 mod resource;
-mod write;
+pub(crate) mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

@@ -687,16 +687,29 @@ pub async fn audit(
     old: Map<String, Value>,
     new: Map<String, Value>,
 ) -> laravel::Result<()> {
+    audit_as(request, request.full_url(), None, event, auditable_type, auditable_id, old, new).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn audit_as(
+    request: &Request,
+    url: String,
+    user: Option<u64>,
+    event: &str,
+    auditable_type: &str,
+    auditable_id: u64,
+    old: Map<String, Value>,
+    new: Map<String, Value>,
+) -> laravel::Result<()> {
     if old.is_empty() && new.is_empty() {
         return Ok(());
     }
-    let url = request.full_url();
-    let tags = request.url().contains("/admin").then_some("admin");
+    let tags = url.contains("/admin").then_some("admin");
     let now = laravel::now().timestamp();
     laravel::db::table("audits")
         .insert(laravel::db::values! {
-            "user_type": None::<String>,
-            "user_id": None::<u64>,
+            "user_type": user.map(|_| "App\\Models\\User"),
+            "user_id": user,
             "event": event,
             "auditable_type": auditable_type,
             "auditable_id": auditable_id,
@@ -717,6 +730,18 @@ pub fn created(raw: &Map<String, Value>, keys: &[&str], key: &str, id: u64) -> M
     let mut values: Map<String, Value> = keys.iter().filter_map(|k| raw.get(*k).map(|v| ((*k).to_owned(), v.clone()))).collect();
     values.insert(key.to_owned(), Value::from(id));
     values
+}
+
+pub fn changes(before: Vec<(&str, Value)>, after: Vec<(&str, Value)>) -> (Map<String, Value>, Map<String, Value>) {
+    let mut old = Map::new();
+    let mut new = Map::new();
+    for ((key, was), (_, now)) in before.into_iter().zip(after) {
+        if !php_equivalent(&was, &now) {
+            old.insert(key.to_owned(), was);
+            new.insert(key.to_owned(), now);
+        }
+    }
+    (old, new)
 }
 
 pub fn dirty(raw: &Map<String, Value>, original: Vec<(&str, Value)>) -> (Map<String, Value>, Map<String, Value>) {
