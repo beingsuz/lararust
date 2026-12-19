@@ -160,6 +160,8 @@ enum Cmd {
     },
     #[command(about = "Convert the PHP app's Blade templates into Jinja views with typed contexts")]
     NativeViews { php_app: PathBuf, rust_app: PathBuf },
+    #[command(about = "Run the native generators in order: models, API, views and Livewire")]
+    Native { php_app: PathBuf, rust_app: PathBuf },
     #[command(about = "Generate typed Livewire components, their views and page routes from the PHP app's components")]
     NativeLivewire { php_app: PathBuf, rust_app: PathBuf },
     #[command(about = "Render converted views in PHP and in the generated app with the same fixtures and compare")]
@@ -490,6 +492,17 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::NativeExtCheck { php_app, rust_app, scenarios } => {
             native::ext_check::print(&native::ext_check::run(&existing(&php_app)?, &existing(&rust_app)?, &scenarios)?)
+        }
+        Cmd::Native { php_app, rust_app } => {
+            let (php_app, rust_app) = (existing(&php_app)?, existing(&rust_app)?);
+            println!("== models");
+            native::print(&native::run(&php_app, &rust_app)?);
+            println!("\n== api");
+            native::http::print(&native::http::run(&php_app, &rust_app)?);
+            println!("\n== views");
+            native::views::print(&native::views::run(&php_app, &rust_app)?);
+            println!("\n== livewire");
+            native::livewire::print(&native::livewire::run(&php_app, &rust_app)?)
         }
         Cmd::NativeLivewire { php_app, rust_app } => {
             native::livewire::print(&native::livewire::run(&existing(&php_app)?, &existing(&rust_app)?)?)
