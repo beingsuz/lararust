@@ -2811,5 +2811,740 @@
   ],
   "php": "(function () { $error = ''; try { \\App\\Helpers\\ExtensionHelper::refund(\\App\\Models\\InvoiceTransaction::find(7), 2.0); } catch (\\Throwable $e) { $error = $e->getMessage(); } return [$error, [\\Illuminate\\Support\\Facades\\DB::selectOne(\"SELECT printf('%.2f', refunded_amount) AS refunded FROM invoice_transactions WHERE id = 7\")->refunded, array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT type, printf('%.2f', amount) AS amount, description FROM adjustment_notes ORDER BY id\"))]]; })()",
   "rust": "{ let error = match app::classes::ExtensionHelper::refund(&app::models::InvoiceTransaction::find(7u64).await?.unwrap(), 2.0).await { Ok(_) => String::new(), Err(e) => e.to_string() }; let rows = { let refunded: String = laravel::db::query!(\"SELECT printf('%.2f', refunded_amount) AS refunded FROM invoice_transactions WHERE id = 7\").select_one().await?.unwrap().try_get(\"refunded\")?; let mut notes = Vec::new(); for row in laravel::db::query!(\"SELECT type, printf('%.2f', amount) AS amount, description FROM adjustment_notes ORDER BY id\").select().await? { let kind: String = row.try_get(\"type\")?; let amount: String = row.try_get(\"amount\")?; let description: Option<String> = row.try_get(\"description\")?; notes.push(serde_json::json!([kind, amount, description])); } serde_json::json!([refunded, notes]) }; serde_json::json!([error, rows]) }"
+ },
+ {
+  "name": "addPayment settles the invoices row",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); return array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT id, status, number, currency_code, user_id FROM invoices ORDER BY id\")); })()",
+  "rust": "{ app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await?; { let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT id, status, number, currency_code, user_id FROM invoices ORDER BY id\").select().await? { let id: i64 = row.try_get(\"id\")?; let status: String = row.try_get(\"status\")?; let number: Option<String> = row.try_get(\"number\")?; let currency: String = row.try_get(\"currency_code\")?; let user: Option<i64> = row.try_get(\"user_id\")?; out.push(serde_json::json!([id, status, number, currency, user])); } out } }"
+ },
+ {
+  "name": "addPayment of part of the total leaves the invoice pending",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '4.00'); return array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT id, status, number, currency_code, user_id FROM invoices ORDER BY id\")); })()",
+  "rust": "{ app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"4.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await?; { let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT id, status, number, currency_code, user_id FROM invoices ORDER BY id\").select().await? { let id: i64 = row.try_get(\"id\")?; let status: String = row.try_get(\"status\")?; let number: Option<String> = row.try_get(\"number\")?; let currency: String = row.try_get(\"currency_code\")?; let user: Option<i64> = row.try_get(\"user_id\")?; out.push(serde_json::json!([id, status, number, currency, user])); } out } }"
+ },
+ {
+  "name": "addPayment keeps a cancelled invoice cancelled",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "cancelled",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); return array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT id, status, number, currency_code, user_id FROM invoices ORDER BY id\")); })()",
+  "rust": "{ app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await?; { let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT id, status, number, currency_code, user_id FROM invoices ORDER BY id\").select().await? { let id: i64 = row.try_get(\"id\")?; let status: String = row.try_get(\"status\")?; let number: Option<String> = row.try_get(\"number\")?; let currency: String = row.try_get(\"currency_code\")?; let user: Option<i64> = row.try_get(\"user_id\")?; out.push(serde_json::json!([id, status, number, currency, user])); } out } }"
+ },
+ {
+  "name": "addPayment updating a transaction settles through Updated",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '4.00', null, 'tr_1'); $first = \\App\\Models\\Invoice::find(1)->status; \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00', null, 'tr_1'); return [$first, array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT id, status, number, currency_code, user_id FROM invoices ORDER BY id\")), \\Illuminate\\Support\\Facades\\DB::selectOne('SELECT count(*) AS n FROM invoice_transactions')->n]; })()",
+  "rust": "{ app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"4.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, Some(\"tr_1\"), app::enums::InvoiceTransactionStatus::Succeeded, false).await?; let first = app::models::Invoice::find(1u64).await?.unwrap().status; app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, Some(\"tr_1\"), app::enums::InvoiceTransactionStatus::Succeeded, false).await?; let rows = { let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT id, status, number, currency_code, user_id FROM invoices ORDER BY id\").select().await? { let id: i64 = row.try_get(\"id\")?; let status: String = row.try_get(\"status\")?; let number: Option<String> = row.try_get(\"number\")?; let currency: String = row.try_get(\"currency_code\")?; let user: Option<i64> = row.try_get(\"user_id\")?; out.push(serde_json::json!([id, status, number, currency, user])); } out }; let n: i64 = laravel::db::query!(\"SELECT count(*) AS n FROM invoice_transactions\").select_one().await?.unwrap().try_get(\"n\")?; serde_json::json!([first, rows, n]) }"
+ },
+ {
+  "name": "credit note settles the invoice",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Models\\AdjustmentNote::forceCreate(['invoice_id' => 1, 'type' => 'credit', 'amount' => -10, 'status' => 'active']); return array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT id, status, number, currency_code, user_id FROM invoices ORDER BY id\")); })()",
+  "rust": "{ laravel::model::create!(app::models::AdjustmentNote { invoice_id: 1u64, type_column: \"credit\", amount: \"-10\".parse::<laravel::numeric::Decimal>().unwrap(), status: app::enums::AdjustmentNoteStatus::Active }).await?; { let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT id, status, number, currency_code, user_id FROM invoices ORDER BY id\").select().await? { let id: i64 = row.try_get(\"id\")?; let status: String = row.try_get(\"status\")?; let number: Option<String> = row.try_get(\"number\")?; let currency: String = row.try_get(\"currency_code\")?; let user: Option<i64> = row.try_get(\"user_id\")?; out.push(serde_json::json!([id, status, number, currency, user])); } out } }"
+ },
+ {
+  "name": "partial credit note leaves the invoice pending",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Models\\AdjustmentNote::forceCreate(['invoice_id' => 1, 'type' => 'credit', 'amount' => -3, 'status' => 'active']); return array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT id, status, number, currency_code, user_id FROM invoices ORDER BY id\")); })()",
+  "rust": "{ laravel::model::create!(app::models::AdjustmentNote { invoice_id: 1u64, type_column: \"credit\", amount: \"-3\".parse::<laravel::numeric::Decimal>().unwrap(), status: app::enums::AdjustmentNoteStatus::Active }).await?; { let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT id, status, number, currency_code, user_id FROM invoices ORDER BY id\").select().await? { let id: i64 = row.try_get(\"id\")?; let status: String = row.try_get(\"status\")?; let number: Option<String> = row.try_get(\"number\")?; let currency: String = row.try_get(\"currency_code\")?; let user: Option<i64> = row.try_get(\"user_id\")?; out.push(serde_json::json!([id, status, number, currency, user])); } out } }"
+ },
+ {
+  "name": "staff reply marks the ticket replied",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "users",
+    "values": {
+     "id": 2,
+     "first_name": "Grace",
+     "last_name": "Hopper",
+     "email": "u2@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "tickets",
+    "values": {
+     "id": 1,
+     "subject": "Help",
+     "status": "open",
+     "priority": "low",
+     "user_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Models\\TicketMessage::forceCreate(['ticket_id' => 1, 'user_id' => 2, 'message' => 'hi']); return array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT id, status FROM tickets ORDER BY id\")); })()",
+  "rust": "{ laravel::model::create!(app::models::TicketMessage { ticket_id: 1u64, user_id: 2u64, message: \"hi\" }).await?; { let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT id, status FROM tickets ORDER BY id\").select().await? { let id: i64 = row.try_get(\"id\")?; let status: String = row.try_get(\"status\")?; out.push(serde_json::json!([id, status])); } out } }"
+ },
+ {
+  "name": "owner reply marks the ticket open",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "users",
+    "values": {
+     "id": 2,
+     "first_name": "Grace",
+     "last_name": "Hopper",
+     "email": "u2@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "tickets",
+    "values": {
+     "id": 1,
+     "subject": "Help",
+     "status": "replied",
+     "priority": "low",
+     "user_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Models\\TicketMessage::forceCreate(['ticket_id' => 1, 'user_id' => 1, 'message' => 'hi']); return array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT id, status FROM tickets ORDER BY id\")); })()",
+  "rust": "{ laravel::model::create!(app::models::TicketMessage { ticket_id: 1u64, user_id: 1u64, message: \"hi\" }).await?; { let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT id, status FROM tickets ORDER BY id\").select().await? { let id: i64 = row.try_get(\"id\")?; let status: String = row.try_get(\"status\")?; out.push(serde_json::json!([id, status])); } out } }"
+ },
+ {
+  "name": "SuspendJob swallows a missing server",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Jobs\\Server\\SuspendJob::dispatch(\\App\\Models\\Service::find(1), false); return [\\App\\Models\\Service::find(1)->status, \\Illuminate\\Support\\Facades\\DB::selectOne('SELECT count(*) AS n FROM failed_jobs')->n]; })()",
+  "rust": "{ app::jobs::SuspendJob { service: app::models::Service::find(1u64).await?.unwrap(), send_notification: false }.dispatch().await?; let n: i64 = laravel::db::query!(\"SELECT count(*) AS n FROM failed_jobs\").select_one().await?.unwrap().try_get(\"n\")?; serde_json::json!([app::models::Service::find(1u64).await?.unwrap().status, n]) }"
+ },
+ {
+  "name": "UnsuspendJob swallows a missing server",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Jobs\\Server\\UnsuspendJob::dispatch(\\App\\Models\\Service::find(1)); return [\\App\\Models\\Service::find(1)->status, \\Illuminate\\Support\\Facades\\DB::selectOne('SELECT count(*) AS n FROM failed_jobs')->n]; })()",
+  "rust": "{ app::jobs::UnsuspendJob { service: app::models::Service::find(1u64).await?.unwrap() }.dispatch().await?; let n: i64 = laravel::db::query!(\"SELECT count(*) AS n FROM failed_jobs\").select_one().await?.unwrap().try_get(\"n\")?; serde_json::json!([app::models::Service::find(1u64).await?.unwrap().status, n]) }"
+ },
+ {
+  "name": "TerminateJob swallows a missing server",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Jobs\\Server\\TerminateJob::dispatch(\\App\\Models\\Service::find(1), false); return [\\App\\Models\\Service::find(1)->status, \\Illuminate\\Support\\Facades\\DB::selectOne('SELECT count(*) AS n FROM failed_jobs')->n]; })()",
+  "rust": "{ app::jobs::TerminateJob { service: app::models::Service::find(1u64).await?.unwrap(), send_notification: false }.dispatch().await?; let n: i64 = laravel::db::query!(\"SELECT count(*) AS n FROM failed_jobs\").select_one().await?.unwrap().try_get(\"n\")?; serde_json::json!([app::models::Service::find(1u64).await?.unwrap().status, n]) }"
+ },
+ {
+  "name": "UpgradeJob swallows a missing server",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Jobs\\Server\\UpgradeJob::dispatch(\\App\\Models\\Service::find(1), false); return [\\App\\Models\\Service::find(1)->status, \\Illuminate\\Support\\Facades\\DB::selectOne('SELECT count(*) AS n FROM failed_jobs')->n]; })()",
+  "rust": "{ app::jobs::UpgradeJob { service: app::models::Service::find(1u64).await?.unwrap(), send_notification: false }.dispatch().await?; let n: i64 = laravel::db::query!(\"SELECT count(*) AS n FROM failed_jobs\").select_one().await?.unwrap().try_get(\"n\")?; serde_json::json!([app::models::Service::find(1u64).await?.unwrap().status, n]) }"
+ },
+ {
+  "name": "CreateJob swallows a missing server",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Jobs\\Server\\CreateJob::dispatch(\\App\\Models\\Service::find(1), false); return [\\App\\Models\\Service::find(1)->status, \\Illuminate\\Support\\Facades\\DB::selectOne('SELECT count(*) AS n FROM failed_jobs')->n]; })()",
+  "rust": "{ app::jobs::CreateJob { service: app::models::Service::find(1u64).await?.unwrap(), send_notification: false }.dispatch().await?; let n: i64 = laravel::db::query!(\"SELECT count(*) AS n FROM failed_jobs\").select_one().await?.unwrap().try_get(\"n\")?; serde_json::json!([app::models::Service::find(1u64).await?.unwrap().status, n]) }"
+ },
+ {
+  "name": "UpgradeJob rethrows an unsupported action",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "DirectAdmin",
+     "extension": "DirectAdmin",
+     "type": "server",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "server_id": 1
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { try { \\App\\Jobs\\Server\\UpgradeJob::dispatch(\\App\\Models\\Service::find(1), false); return 'ok'; } catch (\\Throwable $e) { return $e->getMessage(); } })()",
+  "rust": "match (app::jobs::UpgradeJob { service: app::models::Service::find(1u64).await?.unwrap(), send_notification: false }.dispatch().await) { Ok(_) => \"ok\".to_owned(), Err(e) => e.to_string() }"
  }
 ]
