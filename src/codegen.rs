@@ -155,15 +155,22 @@ pub fn scaffold(php_app: &Path, rust_app: &Path, skeleton: &Path, probe: &Probe)
     write(
         rust_app,
         "src/routes/api.rs",
-        &routes(&units, true),
+        &api_routes(&units),
         &mut report,
     )?;
     write(
         rust_app,
         "src/routes/web.rs",
-        &routes(&units, false),
+        WEB_ROUTES,
         &mut report,
     )?;
+    write(
+        rust_app,
+        "src/routes/front_door.rs",
+        &front_door_routes(&units),
+        &mut report,
+    )?;
+    register_front_door(rust_app)?;
 
     for route in probe.app_routes() {
         if route.uri.contains('?') {
@@ -397,69 +404,74 @@ pub fn pending_handler(function: &str, php_source: Option<&str>) -> String {
     )
 }
 
-fn routes(units: &[Unit], api: bool) -> String {
+fn route_lines(units: &[Unit], api: bool, indent: &str) -> (String, String) {
     let mut body = String::new();
     let mut imports = std::collections::BTreeSet::new();
-    let mut needs_csrf = false;
     for unit in units {
         let is_api = unit.uri == "api" || unit.uri.starts_with("api/");
         if is_api != api {
             continue;
         }
-        imports.insert(
-            unit.handler
-                .split("::")
-                .next()
-                .unwrap_or_default()
-                .to_owned(),
-        );
+        imports.insert(unit.handler.split("::").next().unwrap_or_default().to_owned());
         for method in &unit.methods {
-            let verb = method.to_lowercase();
-            let verb = if verb == "any" {
-                "any".to_owned()
-            } else {
-                verb
-            };
-            let line = format!(
-                "    route.{verb}({}, {})",
+            let _ = writeln!(
+                body,
+                "{indent}route.{}({}, {});",
+                method.to_lowercase(),
                 rust_string(&unit.rust_path),
                 unit.handler
             );
-            if !api && method != "GET" {
-                needs_csrf = true;
-                let _ = writeln!(
-                    body,
-                    "{line}\n        .without_middleware::<PreventRequestForgery>();"
-                );
-            } else {
-                let _ = writeln!(body, "{line};");
-            }
         }
     }
-    let mut code = String::new();
-    if !api {
-        code.push_str("use laravel::http::middleware::PreventRequestForgery;\n");
-    }
-    code.push_str("use laravel::prelude::*;\n");
-    if !imports.is_empty() {
-        let list: Vec<String> = imports.into_iter().collect();
-        let _ = writeln!(
-            code,
-            "\nuse crate::http::handlers::{{{}}};",
-            list.join(", ")
-        );
-    }
-    let _ = needs_csrf;
-    let fallback = if api {
-        "    route.fallback(crate::http::front_door::forward);\n".to_owned()
+    let imports = if imports.is_empty() {
+        String::new()
     } else {
-        "    route\n        .fallback(crate::http::front_door::forward)\n        .without_middleware::<PreventRequestForgery>();\n".to_owned()
+        let list: Vec<String> = imports.into_iter().collect();
+        format!("\nuse crate::http::handlers::{{{}}};\n", list.join(", "))
     };
-    let _ = write!(
-        code,
-        "\npub fn routes(route: &mut Router) {{\n{body}\n{fallback}}}\n"
-    );
+    (body, imports)
+}
+
+fn api_routes(units: &[Unit]) -> String {
+    let (body, imports) = route_lines(units, true, "    ");
+    format!(
+        "use laravel::prelude::*;\n{imports}\npub fn routes(route: &mut Router) {{\n{body}\n    route.fallback(crate::http::front_door::forward);\n}}\n"
+    )
+}
+
+pub const WEB_ROUTES: &str = "use laravel::prelude::*;\n\npub fn routes(_route: &mut Router) {}\n";
+
+fn front_door_routes(units: &[Unit]) -> String {
+    let (body, imports) = route_lines(units, false, "        ");
+    let mut code = String::from("use laravel::http::middleware::LimitBody;\nuse laravel::prelude::*;\n\nuse crate::http::front_door::forward;");
+    code.push_str(&imports);
+    code.push_str("\npub fn routes(route: &mut Router) {\n    route.middleware(LimitBody::megabytes(64)).group(|route| {\n");
+    code.push_str(&body);
+    code.push_str("        route.any(\"/{*path}\", forward);\n");
+    code.push_str("        route.fallback(forward);\n    });\n}\n");
     code
+}
+
+fn register_front_door(rust_app: &Path) -> Result<()> {
+    let app = rust_app.join("src/app.rs");
+    let code = std::fs::read_to_string(&app)?;
+    if !code.contains("routes::front_door::routes") {
+        let api = regex::Regex::new(r"(?m)^([ \t]*)\.api\(routes::api::routes\)")?;
+        let Some(found) = api.captures(&code) else {
+            bail!("{} doesn't register routes::api::routes", app.display());
+        };
+        let line = format!("{}\n{}.routes(routes::front_door::routes)", &found[0], &found[1]);
+        std::fs::write(&app, code.replacen(&found[0], &line, 1))?;
+    }
+    let mods = rust_app.join("src/routes/mod.rs");
+    let code = std::fs::read_to_string(&mods)?;
+    let mut lines: Vec<&str> = code.lines().filter(|l| !l.trim().is_empty()).collect();
+    if !lines.contains(&"pub mod front_door;") {
+        lines.push("pub mod front_door;");
+        lines.sort_unstable();
+        std::fs::write(&mods, format!("{}\n", lines.join("\n")))?;
+    }
+    Ok(())
 }
 
 pub fn inputs(probe: &Probe, tables: &BTreeMap<String, TableDef>, notes: &mut Vec<String>) -> String {

@@ -299,8 +299,9 @@ fn hook_routes(rust_app: &Path) -> Result<()> {
     if code.contains("crate::livewire::routes(route);") {
         return Ok(());
     }
-    let Some(i) = code.find("    route\n        .fallback(") else { return Ok(()) };
-    std::fs::write(path, format!("{}    crate::livewire::routes(route);\n\n{}", &code[..i], &code[i..]))?;
+    let code = code.replacen("(_route: &mut Router) {}", "(route: &mut Router) {\n}", 1);
+    let Some(i) = code.rfind('}') else { return Ok(()) };
+    std::fs::write(path, format!("{}    crate::livewire::routes(route);\n{}", &code[..i], &code[i..]))?;
     Ok(())
 }
 

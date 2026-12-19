@@ -226,6 +226,13 @@ pub fn prompt(
         unit.methods.join("|"),
         unit.rust_path
     );
+    if unit.uri != "api" && !unit.uri.starts_with("api/") {
+        let _ = writeln!(
+            p,
+            "While it forwards to PHP it is registered in `src/routes/front_door.rs`, outside the `web` middleware group, \
+             so PHP gets the browser's cookies untouched. Move that registration into `src/routes/web.rs` when you implement it."
+        );
+    }
     let _ = writeln!(
         p,
         "\nYou may edit `src/models/`, `src/http/inputs.rs`, and add helpers, but don't touch other routes' handlers. \
