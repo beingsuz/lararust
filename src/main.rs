@@ -21,6 +21,7 @@ mod phpx;
 mod phpx_diff;
 mod port;
 mod probe;
+mod reach;
 mod record;
 mod rules;
 mod state;
@@ -159,6 +160,8 @@ enum Cmd {
         #[arg(long, default_value = "crates")]
         runtime_crates: PathBuf,
     },
+    #[command(about = "Report which functions and methods are reachable from application code")]
+    Reach { php_app: PathBuf },
     #[command(about = "Run PHP test classes in PHP and translated to Rust, and compare")]
     PhpxDiff {
         dir: PathBuf,
@@ -443,6 +446,7 @@ fn run(cli: Cli) -> Result<()> {
                 eprintln!("unsupported: {item}");
             }
         }
+        Cmd::Reach { php_app } => reach::print(&reach::run(&php_app)?),
         Cmd::PhpxDiff { dir, runtime_crates } => {
             let (_, failed) = phpx_diff::run(&dir, &runtime_crates)?;
             if failed > 0 {

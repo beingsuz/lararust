@@ -233,7 +233,7 @@ pub(crate) fn drop_dev_providers(php_app: &Path, dev: &[PathBuf]) -> ManifestGua
     ManifestGuard { saved }
 }
 
-fn production_file(php_app: &Path, dev: &[PathBuf], path: &Path) -> bool {
+pub(crate) fn production_file(php_app: &Path, dev: &[PathBuf], path: &Path) -> bool {
     let vendor = php_app.join("vendor");
     if !path.starts_with(&vendor) {
         return true;
