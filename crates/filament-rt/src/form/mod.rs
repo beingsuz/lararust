@@ -1,11 +1,23 @@
+mod date_picker;
+mod markdown_editor;
 mod number;
+mod rules;
+mod section;
+mod select;
+mod tags_input;
+mod text_input;
+mod textarea;
+mod toggle;
+
+use std::borrow::Cow;
 
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::js;
-
+pub use date_picker::{date_state, date_value};
 pub use number::{Number, php_number};
+pub use rules::{State, check, passes};
+pub use section::{Columns, Section};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Live {
@@ -23,10 +35,20 @@ pub enum Operation {
 #[derive(Debug, Clone)]
 pub enum Kind {
     TextInput,
+    Textarea { rows: Option<u32> },
     RichEditor,
-    Select { searchable: bool },
+    MarkdownEditor { toolbar: bool },
+    Toggle,
+    DatePicker { time: bool },
+    TagsInput { separator: Option<&'static str>, item_email: bool },
+    Select { searchable: bool, multiple: bool },
     NativeSelect { options: &'static [(&'static str, &'static str)] },
     FileUpload { accepted: &'static [&'static str] },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Numeric {
+    pub integer: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -40,14 +62,43 @@ pub struct Field {
     pub span_full: bool,
     pub placeholder: Option<&'static str>,
     pub helper: Option<&'static str>,
+    pub hint: Option<&'static str>,
     pub disabled_on: Option<Operation>,
+    pub hidden_on: Option<Operation>,
     pub mask: Option<&'static str>,
-    pub suffix: Option<&'static str>,
+    pub suffix: Option<Cow<'static, str>>,
+    pub numeric: Option<Numeric>,
+    pub number_column: bool,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub hidden: bool,
+    pub disabled: bool,
 }
 
 impl Field {
     pub fn new(name: &'static str, label: &'static str, kind: Kind) -> Self {
-        Field { name, label, kind, required: false, max_length: None, live: Live::Off, span_full: false, placeholder: None, helper: None, disabled_on: None, mask: None, suffix: None }
+        Field {
+            name,
+            label,
+            kind,
+            required: false,
+            max_length: None,
+            live: Live::Off,
+            span_full: false,
+            placeholder: None,
+            helper: None,
+            hint: None,
+            disabled_on: None,
+            hidden_on: None,
+            mask: None,
+            suffix: None,
+            numeric: None,
+            number_column: false,
+            min: None,
+            max: None,
+            hidden: false,
+            disabled: false,
+        }
     }
 
     pub fn placeholder(mut self, placeholder: &'static str) -> Self {
@@ -60,13 +111,43 @@ impl Field {
         self
     }
 
+    pub fn hint(mut self, hint: &'static str) -> Self {
+        self.hint = Some(hint);
+        self
+    }
+
     pub fn mask(mut self, mask: &'static str) -> Self {
         self.mask = Some(mask);
         self
     }
 
     pub fn suffix(mut self, suffix: &'static str) -> Self {
-        self.suffix = Some(suffix);
+        self.suffix = Some(Cow::Borrowed(suffix));
+        self
+    }
+
+    pub fn numeric(mut self) -> Self {
+        self.numeric = Some(Numeric { integer: false });
+        self
+    }
+
+    pub fn integer(mut self) -> Self {
+        self.numeric = Some(Numeric { integer: true });
+        self
+    }
+
+    pub fn number_column(mut self) -> Self {
+        self.number_column = true;
+        self
+    }
+
+    pub fn min(mut self, min: f64) -> Self {
+        self.min = Some(min);
+        self
+    }
+
+    pub fn max(mut self, max: f64) -> Self {
+        self.max = Some(max);
         self
     }
 
@@ -75,8 +156,21 @@ impl Field {
         self
     }
 
-    pub fn disabled(&self, operation: Operation) -> bool {
-        self.disabled_on == Some(operation)
+    pub fn hidden_on(mut self, operation: Operation) -> Self {
+        self.hidden_on = Some(operation);
+        self
+    }
+
+    pub fn is_disabled(&self, operation: Operation) -> bool {
+        self.disabled || self.disabled_on == Some(operation)
+    }
+
+    pub fn is_hidden(&self, operation: Operation) -> bool {
+        self.hidden || self.hidden_on == Some(operation)
+    }
+
+    pub fn dehydrated(&self, operation: Operation) -> bool {
+        !self.is_hidden(operation) && !self.is_disabled(operation)
     }
 
     pub fn required(mut self) -> Self {
@@ -107,15 +201,20 @@ impl Field {
     fn kind_name(&self) -> &'static str {
         match self.kind {
             Kind::TextInput => "text_input",
+            Kind::Textarea { .. } => "textarea",
             Kind::RichEditor => "rich_editor",
+            Kind::MarkdownEditor { .. } => "markdown_editor",
+            Kind::Toggle => "toggle",
+            Kind::DatePicker { .. } => "date_picker",
+            Kind::TagsInput { .. } => "tags_input",
             Kind::Select { .. } => "select",
             Kind::NativeSelect { .. } => "native_select",
             Kind::FileUpload { .. } => "file_upload",
         }
     }
 
-    pub fn view(&self, state: &Value, label: Option<&str>, operation: Operation, error: Option<&str>) -> Value {
-        let disabled = self.disabled(operation);
+    pub fn view(&self, state: &Value, selected: &[SelectOption], operation: Operation, error: Option<&str>) -> Value {
+        let disabled = self.is_disabled(operation);
         let mut described = Vec::new();
         if self.helper.is_some() {
             described.push(format!("form.{}-helper-text", self.name));
@@ -139,49 +238,60 @@ impl Field {
             "disabled": disabled,
             "placeholder": self.placeholder,
             "helper": self.helper,
+            "hint": self.hint,
             "mask": self.mask,
             "suffix": self.suffix,
             "error": error,
             "described": described.join(" "),
             "max_length": self.max_length,
             "model": model,
+            "live": self.live != Live::Off,
             "span_full": self.span_full,
+            "label_tag": "label",
+            "sr_required": false,
             "hash": format!("{:x}", md5::compute(&key)),
+            "select_hash": format!("{:x}", md5::compute(format!("a:2:{{i:0;b:{};i:1;b:0;}}", u8::from(disabled)))),
         });
         match &self.kind {
-            Kind::Select { searchable } => {
-                let initial = match state {
-                    Value::Null => Value::Null,
-                    Value::String(s) if s.is_empty() => Value::Null,
-                    Value::Number(n) => Value::String(n.to_string()),
-                    other => other.clone(),
-                };
-                view["initial_state_js"] = Value::String(js::from(&initial));
-                view["initial_label_js"] = Value::String(js::from(&label));
-                view["searchable_js"] = Value::String(js::from(searchable));
-            }
-            Kind::NativeSelect { options } => {
-                let selected = match state {
-                    Value::String(s) => s.clone(),
-                    Value::Number(n) => n.to_string(),
-                    _ => String::new(),
-                };
-                view["options"] = Value::Array(options.iter().map(|(value, label)| json!({"value": value, "label": label, "selected": *value == selected})).collect());
-                view["placeholder"] = json!(self.placeholder.unwrap_or("Select an option"));
-            }
+            Kind::TextInput => text_input::view(self, &mut view),
+            Kind::Textarea { rows } => textarea::view(*rows, &mut view),
+            Kind::MarkdownEditor { toolbar } => markdown_editor::view(*toolbar, &mut view),
+            Kind::Toggle => toggle::view(state, &mut view),
+            Kind::DatePicker { time } => date_picker::view(*time, &mut view),
+            Kind::TagsInput { separator, .. } => tags_input::view(*separator, &mut view),
+            Kind::Select { searchable, multiple } => select::view(state, selected, *searchable, *multiple, &mut view),
+            Kind::NativeSelect { options } => select::native(state, options, self.placeholder, &mut view),
             Kind::FileUpload { accepted } => {
-                view["accepted_js"] = Value::String(js::from(accepted));
+                view["accepted_js"] = Value::String(crate::js::from(accepted));
             }
-            _ => {}
+            Kind::RichEditor => {}
         }
         view
     }
 }
 
 #[derive(Debug, Clone)]
+pub enum Node {
+    Field(Field),
+    Section(Section),
+}
+
+impl From<Field> for Node {
+    fn from(field: Field) -> Self {
+        Node::Field(field)
+    }
+}
+
+impl From<Section> for Node {
+    fn from(section: Section) -> Self {
+        Node::Section(section)
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct Form {
     pub columns: u8,
-    pub fields: Vec<Field>,
+    pub nodes: Vec<Node>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -192,61 +302,29 @@ pub struct SelectOption {
     pub is_disabled: bool,
 }
 
-pub fn required(field: &Field) -> String {
-    format!("The {} field is required.", field.attribute())
-}
-
-pub fn too_long(field: &Field, max: u32) -> String {
-    format!("The {} field must not be greater than {max} characters.", field.attribute())
-}
-
-pub fn taken(field: &Field) -> String {
-    format!("The {} has already been taken.", field.attribute())
-}
-
-pub fn blank(value: &Option<String>) -> bool {
-    value.as_deref().is_none_or(|v| v.trim().is_empty())
-}
-
-pub fn longer(value: &Option<String>, max: u32) -> bool {
-    value.as_deref().is_some_and(|v| v.chars().count() > max as usize)
+fn collect<'a>(nodes: &'a [Node], out: &mut Vec<&'a Field>) {
+    for node in nodes {
+        match node {
+            Node::Field(field) => out.push(field),
+            Node::Section(section) => collect(&section.children, out),
+        }
+    }
 }
 
 impl Form {
+    pub fn fields(&self) -> Vec<&Field> {
+        let mut out = Vec::new();
+        collect(&self.nodes, &mut out);
+        out
+    }
+
     pub fn field(&self, name: &str) -> Option<&Field> {
-        self.fields.iter().find(|f| f.name == name)
-    }
-
-    pub fn check(&self, name: &str, value: &Option<String>, operation: Operation, errors: &mut Vec<(String, String)>) {
-        let Some(field) = self.field(name).filter(|f| !f.disabled(operation)) else { return };
-        let path = field_path(field.name);
-        if field.required && blank(value) {
-            errors.push((path, required(field)));
-        } else if let Some(max) = field.max_length
-            && longer(value, max)
-        {
-            errors.push((path, too_long(field, max)));
-        }
-    }
-
-    pub fn checks(&self, name: &str, operation: Operation, errors: &[(String, String)]) -> bool {
-        self.field(name).is_some_and(|f| !f.disabled(operation)) && !errors.iter().any(|(path, _)| *path == field_path(name))
+        self.fields().into_iter().find(|f| f.name == name)
     }
 
     pub fn reject_taken(&self, name: &str, errors: &mut Vec<(String, String)>) {
         if let Some(field) = self.field(name) {
-            errors.push((field_path(field.name), taken(field)));
+            errors.push((format!("data.{}", field.name), rules::taken(field)));
         }
     }
-
-    pub fn check_rich(&self, name: &str, value: &crate::RichText, errors: &mut Vec<(String, String)>) {
-        let Some(field) = self.field(name) else { return };
-        if field.required && value.is_blank() {
-            errors.push((field_path(field.name), required(field)));
-        }
-    }
-}
-
-fn field_path(name: &str) -> String {
-    format!("data.{name}")
 }

@@ -5,7 +5,7 @@ use livewire::Cx;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::form::{Form, Operation, SelectOption};
+use crate::form::{Field, Form, Operation, SelectOption};
 use crate::panel::{NavState, Panel};
 use crate::table::{Records, Table, TableQuery};
 
@@ -118,7 +118,7 @@ pub trait Resource: Send + Sync + 'static {
 
     fn cells(record: &Self::Record) -> Vec<String>;
 
-    fn fill(record: &Self::Record) -> Self::Data;
+    fn fill(record: &Self::Record) -> impl Future<Output = laravel::Result<Self::Data>> + Send;
 
     fn validate(data: &Self::Data, operation: Operation, record: Option<&Self::Record>) -> impl Future<Output = laravel::Result<Vec<(String, String)>>> + Send;
 
@@ -137,6 +137,19 @@ pub trait Resource: Send + Sync + 'static {
     fn can_edit(user: &<Self::Admin as Admin>::User, record: &Self::Record) -> impl Future<Output = laravel::Result<bool>> + Send {
         let _ = record;
         Self::can(user, Ability::Update)
+    }
+
+    fn reactive(field: &mut Field, data: &Self::Data, operation: Operation, record: Option<&Self::Record>) -> impl Future<Output = laravel::Result<()>> + Send {
+        let _ = (field, data, operation, record);
+        async { Ok(()) }
+    }
+
+    fn field(name: &str, data: &Self::Data, operation: Operation, record: Option<&Self::Record>) -> impl Future<Output = laravel::Result<Field>> + Send {
+        async move {
+            let mut field = Self::form().field(name).cloned().unwrap_or_else(|| Field::new("", "", crate::form::Kind::TextInput));
+            Self::reactive(&mut field, data, operation, record).await?;
+            Ok(field)
+        }
     }
 
     fn updated(data: &mut Self::Data, field: &str, old: Option<String>) {

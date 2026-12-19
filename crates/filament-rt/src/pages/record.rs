@@ -1,9 +1,11 @@
+use std::collections::HashMap;
+
 use laravel::view::View;
 use livewire::{Cx, PropertyError, UrlProperty, WireError};
 use serde_json::{Map, Value, json};
 
 use super::{Modal, MountedAction, header_key, actions_state, actor, authorize, clear_defaults, hydrate_mounted, modal_html, page_context, string_param, sync_modals};
-use crate::form::{Operation, SelectOption};
+use crate::form::{Field, Kind, Node, Operation, SelectOption};
 use crate::notify::Notification;
 use crate::resource::{Ability, Admin, DeleteHook, RecordKey, Resource, title};
 use crate::{js, wire};
@@ -35,6 +37,37 @@ fn previous_url(cx: &Cx<'_>) -> String {
         return referer.to_owned();
     }
     request.session().ok().and_then(|session| session.previous_url()).unwrap_or_else(|| laravel::url::to("/"))
+}
+
+struct Views<'a> {
+    cx: &'a Cx<'a>,
+    state: &'a Value,
+    resolved: &'a HashMap<&'static str, Field>,
+    selected: &'a HashMap<&'static str, Vec<SelectOption>>,
+    operation: Operation,
+}
+
+impl Views<'_> {
+    fn field(&self, field: &Field) -> Option<Value> {
+        let field = self.resolved.get(field.name).unwrap_or(field);
+        if field.is_hidden(self.operation) {
+            return None;
+        }
+        let value = self.state.get(field.name).cloned().unwrap_or(Value::Null);
+        let selected = self.selected.get(field.name).map(Vec::as_slice).unwrap_or_default();
+        let error = self.cx.errors().get(&format!("data.{}", field.name)).and_then(|m| m.first()).cloned();
+        Some(field.view(&value, selected, self.operation, error.as_deref()))
+    }
+
+    fn nodes(&self, nodes: &[Node]) -> Vec<Value> {
+        nodes
+            .iter()
+            .filter_map(|node| match node {
+                Node::Field(field) => self.field(field),
+                Node::Section(section) => Some(section.view(self.nodes(&section.children))),
+            })
+            .collect()
+    }
 }
 
 pub struct FormPage<R: Resource> {
@@ -162,6 +195,12 @@ impl<R: Resource> FormPage<R> {
                 let all: Vec<SelectOption> = R::options(spec.name, None, record).await?;
                 all.into_iter().find(|o| Some(&o.value) == state.as_ref()).map_or(Value::Null, |o| Value::String(o.label))
             }
+            (crate::form::Kind::Select { multiple: true, .. }, "getOptionLabelsForJs") => {
+                let state = serde_json::to_value(&self.data).ok().and_then(|data| data.get(field).cloned()).unwrap_or(Value::Null);
+                let keys: Vec<String> = state.as_array().map(|items| items.iter().filter_map(|v| v.as_str().map(str::to_owned).or_else(|| v.as_u64().map(|k| k.to_string()))).collect()).unwrap_or_default();
+                let all: Vec<SelectOption> = R::options(spec.name, None, record).await?;
+                serde_json::to_value(keys.iter().filter_map(|key| all.iter().find(|o| o.value == *key)).collect::<Vec<_>>()).unwrap_or(Value::Null)
+            }
             (crate::form::Kind::Select { .. }, "getOptionLabelsForJs") => json!([]),
             (crate::form::Kind::FileUpload { .. }, "getUploadedFiles") => json!([]),
             _ => return Err(laravel::abort(419)),
@@ -175,22 +214,18 @@ impl<R: Resource> FormPage<R> {
             Some(key) => R::find(&key.to_string()).await?,
             None => None,
         };
-        let mut fields = Vec::new();
-        for field in &form.fields {
-            let value = state.get(field.name).cloned().unwrap_or(Value::Null);
-            let label = match (&field.kind, &value) {
-                (crate::form::Kind::Select { .. }, Value::String(_) | Value::Number(_)) => {
-                    let wanted = match &value {
-                        Value::Number(n) => n.to_string(),
-                        other => other.as_str().unwrap_or_default().to_owned(),
-                    };
-                    R::options(field.name, None, record.as_ref()).await?.into_iter().find(|o| o.value == wanted).map(|o| o.label)
-                }
-                _ => None,
-            };
-            let error = cx.errors().get(&format!("data.{}", field.name)).and_then(|m| m.first()).cloned();
-            fields.push(field.view(&value, label.as_deref(), self.operation(), error.as_deref()));
+        let mut selected = HashMap::new();
+        let mut resolved = HashMap::new();
+        for field in form.fields() {
+            if matches!(field.kind, Kind::Select { .. }) && state.get(field.name).is_some_and(|v| !v.is_null()) {
+                selected.insert(field.name, R::options(field.name, None, record.as_ref()).await?);
+            }
+            let mut field = field.clone();
+            R::reactive(&mut field, &self.data, self.operation(), record.as_ref()).await?;
+            resolved.insert(field.name, field);
         }
+        let views = Views { cx, state: &state, resolved: &resolved, selected: &selected, operation: self.operation() };
+        let fields = views.nodes(&form.nodes);
         let (class, crumb, heading) = if self.edit {
             ("fi-resource-edit-record-page", "Edit", format!("Edit {}", title(R::LABEL)))
         } else {
@@ -364,7 +399,7 @@ macro_rules! form_page {
                         return Err(laravel::abort(404));
                     }
                     self.0.key = Some(R::key(&record));
-                    self.0.data = R::fill(&record);
+                    self.0.data = R::fill(&record).await?;
                 }
                 Ok(())
             }
