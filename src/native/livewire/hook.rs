@@ -1,0 +1,509 @@
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::super::ast::{Arg, Expr, Stmt};
+use super::super::lower::{Ctx, Gap, Hook, Lowered, V};
+use super::super::ty::Ty;
+use crate::naming::rust_string;
+
+#[derive(Debug, Clone)]
+pub struct Callable {
+    pub rust: String,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+}
+
+#[derive(Debug, Default)]
+pub struct State {
+    pub validates: BTreeSet<String>,
+    pub inline_rules: Vec<(String, Vec<(Option<Expr>, Expr)>)>,
+    pub notes: BTreeSet<String>,
+    pub uses: BTreeSet<String>,
+}
+
+pub struct Livewire<'h> {
+    pub methods: &'h BTreeMap<String, Callable>,
+    pub defaults: &'h BTreeMap<String, String>,
+    pub limits: BTreeMap<String, i64>,
+    pub method: String,
+    pub validatable: bool,
+    pub pagination: bool,
+    pub state: RefCell<State>,
+}
+
+pub fn limits(body: &[super::super::ast::Stmt]) -> BTreeMap<String, i64> {
+    let text = format!("{body:?}");
+    let mut out = BTreeMap::new();
+    let needle = "Static(\"RateLimiter\", \"tooManyAttempts\", [";
+    let mut rest = text.as_str();
+    while let Some(i) = rest.find(needle) {
+        rest = &rest[i + needle.len()..];
+        if let Some(end) = rest.find(", Arg { name: None, value: Int(") {
+            let key = rest[..end].to_owned();
+            let after = &rest[end + ", Arg { name: None, value: Int(".len()..];
+            if let Some(n) = after.split(')').next().and_then(|n| n.parse().ok()) {
+                out.insert(key, n);
+            }
+        }
+    }
+    out
+}
+
+fn key_of(arg: &Arg) -> String {
+    format!("{arg:?}")
+}
+
+fn text_arg(cx: &mut Ctx<'_>, args: &[Arg], index: usize, what: &str) -> Lowered<V> {
+    let arg = args.get(index).ok_or_else(|| Gap::Unsupported(format!("{what} arity")))?;
+    cx.text(&arg.value)
+}
+
+fn str_ref(v: &V) -> String {
+    match v.ty {
+        Ty::Str => format!("&{}", v.wrapped()),
+        _ => v.code.clone(),
+    }
+}
+
+fn named<'a>(args: &'a [Arg], index: usize, name: &str) -> Option<&'a Expr> {
+    args.iter().find(|a| a.name.as_deref() == Some(name)).or_else(|| args.get(index).filter(|a| a.name.is_none())).map(|a| &a.value)
+}
+
+impl Livewire<'_> {
+    fn asynchronous(cx: &mut Ctx<'_>) {
+        cx.is_async = true;
+        cx.fallible = true;
+    }
+
+    fn this_method(&self, cx: &mut Ctx<'_>, name: &str, args: &[Arg]) -> Lowered<V> {
+        match name {
+            "addError" => {
+                let field = text_arg(cx, args, 0, "addError")?;
+                let message = text_arg(cx, args, 1, "addError")?;
+                Ok(V::new(format!("cx.add_error({}, {})", field.owned(), message.owned()), Ty::Unit))
+            }
+            "resetErrorBag" | "resetValidation" => match args {
+                [] => Ok(V::new("cx.reset_errors()", Ty::Unit)),
+                [field] => {
+                    let field = cx.text(&field.value)?;
+                    Ok(V::new(format!("cx.reset_error({})", str_ref(&field)), Ty::Unit))
+                }
+                _ => Err(Gap::Unsupported(format!("{name} with several fields"))),
+            },
+            "skipRender" => Ok(V::new("cx.skip_render()", Ty::Unit)),
+            "redirect" | "redirectRoute" => {
+                let url = if name == "redirect" { text_arg(cx, args, 0, name)? } else { self.route(cx, args)? };
+                let navigate = match named(args, if name == "redirect" { 1 } else { 2 }, "navigate") {
+                    None | Some(Expr::Bool(false)) => None,
+                    Some(Expr::Bool(true)) => Some(None),
+                    Some(other) => Some(Some(cx.expr(other, Some(&Ty::Bool))?)),
+                };
+                Ok(match navigate {
+                    None => V::new(format!("cx.redirect({})", url.owned()), Ty::Unit),
+                    Some(None) => V::new(format!("cx.navigate({})", url.owned()), Ty::Unit),
+                    Some(Some(flag)) => V::new(format!("crate::livewire::redirect(cx, {}, {})", url.owned(), flag.code), Ty::Unit),
+                })
+            }
+            "notify" => {
+                let message = text_arg(cx, args, 0, "notify")?;
+                let kind = match named(args, 1, "type") {
+                    None => V::new("\"success\"", Ty::StrRef),
+                    Some(e) => cx.text(e)?,
+                };
+                match named(args, 2, "redirect") {
+                    None | Some(Expr::Bool(false)) => Ok(V::new(format!("crate::livewire::notify(cx, {}, {})", str_ref(&message), str_ref(&kind)), Ty::Unit)),
+                    Some(Expr::Bool(true)) => {
+                        cx.fallible = true;
+                        Ok(V::new(format!("crate::livewire::notify_after_redirect(cx, {}, {})?", str_ref(&message), str_ref(&kind)), Ty::Unit))
+                    }
+                    Some(_) => Err(Gap::Untyped("notify() with a computed redirect flag".into())),
+                }
+            }
+            "dispatch" => {
+                let event = text_arg(cx, args, 0, "dispatch")?;
+                let rest = &args[1..];
+                let params = if rest.is_empty() {
+                    "()".to_owned()
+                } else if rest.iter().all(|a| a.name.is_some()) {
+                    let mut pairs = Vec::new();
+                    for a in rest {
+                        let v = cx.expr(&a.value, None)?;
+                        pairs.push(format!("{}: {}", rust_string(a.name.as_deref().unwrap_or_default()), v.code));
+                    }
+                    format!("serde_json::json!({{{}}})", pairs.join(", "))
+                } else if rest.iter().all(|a| a.name.is_none()) {
+                    let mut values = Vec::new();
+                    for a in rest {
+                        values.push(self.json(cx, &a.value)?);
+                    }
+                    format!("({},)", values.join(", "))
+                } else {
+                    return Err(Gap::Unsupported("dispatch() mixing named and positional parameters".into()));
+                };
+                Ok(V::new(format!("cx.dispatch({}, {params})", event.owned()), Ty::Unit))
+            }
+            "js" => {
+                let expression = text_arg(cx, args, 0, "js")?;
+                Ok(V::new(format!("cx.js({}, ())", expression.owned()), Ty::Unit))
+            }
+            "resetPage" => Ok(V::new("self.paginators.set(\"page\", 1)", Ty::Unit)),
+            "reset" => {
+                let mut lines = Vec::new();
+                for arg in args {
+                    let Expr::Str(field) = &arg.value else { return Err(Gap::Untyped("reset() of a computed property".into())) };
+                    let (rust, _) = cx.model.field(field).ok_or_else(|| Gap::Unbound(format!("reset(${field})")))?;
+                    let value = self.defaults.get(field).cloned().unwrap_or_else(|| "Default::default()".into());
+                    lines.push(format!("self.{rust} = {value}"));
+                }
+                if lines.is_empty() {
+                    return Err(Gap::Unsupported("reset() of every property".into()));
+                }
+                cx.mut_self = true;
+                Ok(V::new(lines.join(";\n"), Ty::Unit))
+            }
+            "validate" | "validateOnly" => {
+                Self::asynchronous(cx);
+                match (name, args) {
+                    ("validate", []) if self.validatable => {
+                        self.state.borrow_mut().validates.insert(self.method.clone());
+                        Ok(V::new("cx.validate(&*self).await?", Ty::Unit))
+                    }
+                    ("validate", []) => Err(Gap::Unsupported("validate() without rules".into())),
+                    ("validate", [Arg { value: Expr::Array(items), .. }, ..]) => {
+                        let mut state = self.state.borrow_mut();
+                        let index = state.inline_rules.len();
+                        let name = format!("{}Rules{}", super::emit::pascal(&self.method), if index == 0 { String::new() } else { index.to_string() });
+                        state.inline_rules.push((name.clone(), items.clone()));
+                        let mut fields = Vec::new();
+                        for (k, _) in items {
+                            let Some(Expr::Str(field)) = k else { return Err(Gap::Untyped("validate() rules with computed keys".into())) };
+                            let (rust, ty) = cx.model.field(field).ok_or_else(|| Gap::Unbound(format!("validate() of ${field}")))?;
+                            fields.push(if ty.is_copy() { format!("{rust}: self.{rust}") } else { format!("{rust}: self.{rust}.clone()") });
+                        }
+                        Ok(V::new(format!("cx.validate(&{name} {{ {} }}).await?", fields.join(", ")), Ty::Unit))
+                    }
+                    ("validateOnly", [Arg { value: Expr::Str(field), .. }]) if self.validatable => {
+                        Ok(V::new(format!("cx.validate_only(&*self, {}).await?", rust_string(field)), Ty::Unit))
+                    }
+                    _ => Err(Gap::Unsupported(format!("{name}() with computed rules"))),
+                }
+            }
+            "captcha" if self.methods.get("captcha").is_none() => {
+                Self::asynchronous(cx);
+                Ok(V::new("crate::livewire::captcha().await?", Ty::Unit))
+            }
+            other => {
+                let callable = self.methods.get(other).ok_or_else(|| Gap::Pending(format!("$this->{other}()")))?;
+                if callable.params.len() != args.len() {
+                    return Err(Gap::Unsupported(format!("$this->{other}() arity")));
+                }
+                let mut values = Vec::new();
+                for (arg, ty) in args.iter().zip(&callable.params) {
+                    let v = cx.expr(&arg.value, Some(ty))?;
+                    let v = cx.coerce(v, ty)?;
+                    values.push(if ty.is_copy() { v.code.clone() } else { v.owned() });
+                }
+                Self::asynchronous(cx);
+                cx.mut_self = true;
+                let args = if values.is_empty() { "cx".to_owned() } else { format!("cx, {}", values.join(", ")) };
+                Ok(V::new(format!("self.{}({args}).await?", callable.rust), callable.ret.clone()))
+            }
+        }
+    }
+
+    fn json(&self, cx: &mut Ctx<'_>, e: &Expr) -> Lowered<String> {
+        match e {
+            Expr::Array(items) if items.iter().all(|(k, _)| matches!(k, Some(Expr::Str(_)))) => {
+                let mut pairs = Vec::new();
+                for (k, v) in items {
+                    let Some(Expr::Str(k)) = k else { unreachable!() };
+                    pairs.push(format!("{}: {}", rust_string(k), self.json(cx, v)?));
+                }
+                Ok(format!("serde_json::json!({{{}}})", pairs.join(", ")))
+            }
+            other => Ok(cx.expr(other, None)?.code),
+        }
+    }
+
+    fn route(&self, cx: &mut Ctx<'_>, args: &[Arg]) -> Lowered<V> {
+        let Some(Expr::Str(name)) = args.first().map(|a| &a.value) else { return Err(Gap::Untyped("route() of a computed name".into())) };
+        match args.get(1).filter(|a| a.name.is_none()).map(|a| &a.value) {
+            None => Ok(V::new(format!("crate::livewire::route({})", rust_string(name)), Ty::Str)),
+            Some(Expr::Array(items)) if items.is_empty() => Ok(V::new(format!("crate::livewire::route({})", rust_string(name)), Ty::Str)),
+            Some(other) => {
+                let v = cx.text(other)?;
+                Ok(V::new(format!("crate::livewire::route_with({}, &[{}.to_string()])", rust_string(name), v.wrapped()), Ty::Str))
+            }
+        }
+    }
+
+    fn paginate(&self, cx: &mut Ctx<'_>, recv: &Expr, args: &[Arg]) -> Lowered<V> {
+        let query = cx.expr(recv, None)?;
+        let Ty::Query(model) = query.ty.clone() else { return Err(Gap::Untyped(format!("paginate() on {}", query.ty))) };
+        let [per] = args else { return Err(Gap::Unsupported("paginate() arity".into())) };
+        let per = cx.expr(&per.value, Some(&Ty::Int("u64")))?;
+        let per = cx.coerce(per, &Ty::Int("u64"))?;
+        Self::asynchronous(cx);
+        let path = cx.schema.path(&model);
+        Ok(V::new(
+            format!("{}.paginate({}).page(self.paginators.init(\"page\")).await?", query.wrapped(), per.code),
+            Ty::Other(format!("laravel::db::Paginated<{path}>")),
+        ))
+    }
+
+    fn password(&self, cx: &mut Ctx<'_>, name: &str, args: &[Arg]) -> Lowered<V> {
+        match (name, args) {
+            ("reset", [Arg { value: Expr::Array(credentials), .. }, Arg { value: Expr::Closure(closure), .. }]) => {
+                let field = |key: &str| credentials.iter().find(|(k, _)| matches!(k, Some(Expr::Str(k)) if k == key)).map(|(_, v)| v.clone());
+                let (Some(email), Some(token)) = (field("email"), field("token")) else { return Err(Gap::Untyped("Password::reset() without email and token".into())) };
+                let ([param], super::super::ast::Body::Block(body)) = (closure.params.as_slice(), &closure.body) else {
+                    return Err(Gap::Unsupported("Password::reset() callback shape".into()));
+                };
+                let email = cx.text(&email)?;
+                let token = cx.text(&token)?;
+                Self::asynchronous(cx);
+                let user = V::place("user", Ty::Model("User".into()));
+                let lines = cx.block_with(vec![(param.name.clone(), user)], body)?;
+                let binding = if lines.iter().any(|l| l.contains("update!(user")) { "mut user" } else { "user" };
+                let inner: Vec<String> = lines.iter().map(|l| super::super::lower::indent(l, 2)).collect();
+                Ok(V::new(
+                    format!(
+                        "match crate::livewire::password_broker({}, {}).await? {{\n    Ok({binding}) => {{\n{}\n        crate::livewire::forget_password_token({}).await?;\n        \"passwords.reset\".to_owned()\n    }}\n    Err(status) => status.to_owned(),\n}}",
+                        str_ref(&email),
+                        str_ref(&token),
+                        inner.join("\n"),
+                        str_ref(&email)
+                    ),
+                    Ty::Str,
+                ))
+            }
+            ("tokenExists", [user, token]) => {
+                let user = cx.expr(&user.value, None)?;
+                let token = cx.text(&token.value)?;
+                Self::asynchronous(cx);
+                let check = |email: &str| format!("crate::livewire::password_token_exists(&{email}.email, {}).await?", str_ref(&token));
+                match &user.ty {
+                    Ty::Model(_) => Ok(V::new(check(&user.wrapped()), Ty::Bool)),
+                    Ty::Opt(inner) if matches!(**inner, Ty::Model(_)) => Ok(V::new(
+                        format!("match {}.as_ref() {{\n    Some(user) => {},\n    None => false,\n}}", user.wrapped(), check("user")),
+                        Ty::Bool,
+                    )),
+                    other => Err(Gap::Untyped(format!("Password::tokenExists() for {other}"))),
+                }
+            }
+            _ => Err(Gap::Unbound(format!("Password::{name}()"))),
+        }
+    }
+
+    fn session(&self, cx: &mut Ctx<'_>, method: &str, args: &[Arg]) -> Option<Lowered<V>> {
+        cx.fallible = true;
+        let session = "cx.request().session()?";
+        Some((|| match (method, args) {
+            ("put", [key, value]) => {
+                let key = cx.text(&key.value)?;
+                let value = self.json(cx, &value.value)?;
+                Ok(V::new(format!("{session}.put({}, {value})", str_ref(&key)), Ty::Unit))
+            }
+            ("has" | "exists", [key]) => {
+                let key = cx.text(&key.value)?;
+                Ok(V::new(format!("{session}.{method}({})", str_ref(&key)), Ty::Bool))
+            }
+            ("forget", [key]) => {
+                let key = cx.text(&key.value)?;
+                Ok(V::new(format!("{session}.forget({})", str_ref(&key)), Ty::Unit))
+            }
+            ("regenerate", []) => Ok(V::new(format!("{session}.regenerate()?"), Ty::Unit)),
+            ("pull", [key, default]) => {
+                let key = cx.text(&key.value)?;
+                let default = cx.text(&default.value)?;
+                Ok(V::new(format!("{session}.pull::<String>({}).unwrap_or_else(|| {})", str_ref(&key), default.owned()), Ty::Str))
+            }
+            _ => Err(Gap::Unbound(format!("Session::{method}() with {} arguments", args.len()))),
+        })())
+    }
+}
+
+impl Hook for Livewire<'_> {
+    fn method(&self, cx: &mut Ctx<'_>, recv: &Expr, name: &str, args: &[Arg]) -> Option<Lowered<V>> {
+        match recv {
+            Expr::Var(v) if v == "this" => {
+                if cx.model.relation(name).is_some() {
+                    return None;
+                }
+                Some(self.this_method(cx, name, args))
+            }
+            Expr::Call(f, fargs) if f == "session" && fargs.is_empty() => self.session(cx, name, args),
+            _ if name == "paginate" && self.pagination => Some(self.paginate(cx, recv, args)),
+            _ if name == "delete" && args.is_empty() && !matches!(recv, Expr::Var(_)) => Some((|| {
+                let query = cx.expr(recv, None)?;
+                let Ty::Query(_) = query.ty else { return Err(Gap::Unbound(format!("{}::delete()", query.ty))) };
+                Self::asynchronous(cx);
+                Ok(V::new(format!("{}.delete().await?", query.wrapped()), Ty::Unit))
+            })()),
+            _ => None,
+        }
+    }
+
+    fn static_call(&self, cx: &mut Ctx<'_>, class: &str, name: &str, args: &[Arg]) -> Option<Lowered<V>> {
+        let short = class.trim_start_matches('\\').rsplit('\\').next().unwrap_or(class);
+        match short {
+            "Session" => self.session(cx, name, args),
+            "Auth" if args.is_empty() && matches!(name, "user" | "id") => {
+                cx.ambient = true;
+                cx.fallible = true;
+                let user = "auth_user.ok_or_else(|| laravel::abort(401))?";
+                Some(Ok(match name {
+                    "user" => V::new(format!("{user}.clone()"), Ty::Model("User".into())),
+                    _ => V::new(format!("{user}.id"), Ty::Int("u64")),
+                }))
+            }
+            "Password" => Some(self.password(cx, name, args)),
+            "Hash" if name == "check" && args.len() == 2 => Some((|| {
+                let plain = cx.text(&args[0].value)?;
+                let hash = cx.text(&args[1].value)?;
+                Self::asynchronous(cx);
+                Ok(V::new(format!("laravel::hash::check({}, {}).await", str_ref(&plain), str_ref(&hash)), Ty::Bool))
+            })()),
+            "Hash" if name == "make" && args.len() == 1 => Some((|| {
+                let plain = cx.text(&args[0].value)?;
+                Self::asynchronous(cx);
+                Ok(V::new(format!("laravel::hash::make({}).await?", str_ref(&plain)), Ty::Other("laravel::hash::PasswordHash".into())))
+            })()),
+            "Request" if name == "has" && args.len() == 1 => Some((|| {
+                let key = cx.text(&args[0].value)?;
+                Ok(V::new(format!("crate::livewire::request_has(cx.request(), {})", str_ref(&key)), Ty::Bool))
+            })()),
+            "RateLimiter" => Some((|| {
+                let key = text_arg(cx, args, 0, "RateLimiter")?;
+                let limit = self.limits.get(&key_of(&args[0])).copied().ok_or_else(|| Gap::Untyped(format!("RateLimiter::{name}() for a key never checked with tooManyAttempts()")))?;
+                Self::asynchronous(cx);
+                let key = str_ref(&key);
+                match name {
+                    "tooManyAttempts" => Ok(V::new(format!("crate::livewire::too_many_attempts({key}, {limit}).await?"), Ty::Bool)),
+                    "availableIn" => Ok(V::new(format!("crate::livewire::available_in({key}, {limit}).await?"), Ty::Int("i64"))),
+                    "increment" | "hit" => Ok(V::new(format!("crate::livewire::hit({key}, {limit}).await?"), Ty::Unit)),
+                    "clear" => Ok(V::new(format!("laravel::rate_limit::clear({key}).await?"), Ty::Unit)),
+                    other => Err(Gap::Unbound(format!("RateLimiter::{other}()"))),
+                }
+            })()),
+            _ => None,
+        }
+    }
+
+    fn class_const(&self, _cx: &mut Ctx<'_>, class: &str, name: &str) -> Option<Lowered<V>> {
+        let short = class.trim_start_matches('\\').rsplit('\\').next().unwrap_or(class);
+        let value = match (short, name) {
+            ("Password", "PASSWORD_RESET") => "passwords.reset",
+            ("Password", "RESET_LINK_SENT") => "passwords.sent",
+            ("Password", "INVALID_USER") => "passwords.user",
+            ("Password", "INVALID_TOKEN") => "passwords.token",
+            ("Password", "RESET_THROTTLED") => "passwords.throttled",
+            _ => return None,
+        };
+        Some(Ok(V::new(rust_string(value), Ty::StrRef)))
+    }
+
+    fn call(&self, cx: &mut Ctx<'_>, name: &str, args: &[Arg]) -> Option<Lowered<V>> {
+        match name {
+            "__" | "trans" => Some((|| {
+                let key = match args.first().map(|a| &a.value) {
+                    Some(Expr::Str(key)) => rust_string(key),
+                    Some(other) => str_ref(&cx.text(other)?),
+                    None => return Err(Gap::Unsupported("__() arity".into())),
+                };
+                let mut pairs = Vec::new();
+                if let Some(Arg { value: Expr::Array(items), .. }) = args.get(1) {
+                    for (k, v) in items {
+                        let Some(Expr::Str(k)) = k else { return Err(Gap::Untyped("translation replacement with a computed key".into())) };
+                        let v = cx.expr(v, None)?;
+                        pairs.push(format!("({}, {}.to_string())", rust_string(k), v.wrapped()));
+                    }
+                }
+                Ok(V::new(format!("crate::livewire::trans({key}, &[{}])", pairs.join(", ")), Ty::Str))
+            })()),
+            "route" => Some(self.route(cx, args)),
+            "url" if args.len() == 1 => Some((|| {
+                let path = cx.text(&args[0].value)?;
+                Ok(V::new(format!("laravel::url::to({})", str_ref(&path)), Ty::Str))
+            })()),
+            "abort" => Some((|| {
+                let Some(Expr::Int(code)) = args.first().map(|a| &a.value) else { return Err(Gap::Untyped("abort() with a computed status".into())) };
+                cx.fallible = true;
+                match args.get(1) {
+                    None => Ok(V::new(format!("crate::livewire::abort({code}, None)?"), Ty::Unit)),
+                    Some(message) => {
+                        let message = cx.text(&message.value)?;
+                        Ok(V::new(format!("crate::livewire::abort({code}, Some({}))?", message.owned()), Ty::Unit))
+                    }
+                }
+            })()),
+            "session" if args.is_empty() => None,
+            _ => None,
+        }
+    }
+}
+
+pub fn rewrite(stmts: &[Stmt], silent: &dyn Fn(&str) -> bool, notes: &mut BTreeSet<String>) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    for stmt in stmts {
+        match stmt {
+            Stmt::Expr(Expr::Call(f, args)) if f == "event" => {
+                if let [Arg { value: Expr::New(class, _), .. }] = args.as_slice()
+                    && silent(class)
+                {
+                    notes.insert(format!("event({class}) has no listeners and is dropped"));
+                    continue;
+                }
+                out.push(stmt.clone());
+            }
+            Stmt::Expr(Expr::Method(recv, name, args)) if matches!(name.as_str(), "forceFill" | "fill") && matches!(&**recv, Expr::Var(_)) => {
+                match args.as_slice() {
+                    [Arg { value: Expr::Array(items), .. }] if items.iter().all(|(k, _)| matches!(k, Some(Expr::Str(_)))) => {
+                        for (k, v) in items {
+                            let Some(Expr::Str(k)) = k else { continue };
+                            out.push(Stmt::Expr(Expr::Assign(Box::new(Expr::Prop(recv.clone(), k.clone(), false)), Box::new(v.clone()))));
+                        }
+                    }
+                    _ => out.push(stmt.clone()),
+                }
+            }
+            Stmt::If(arms, otherwise) => out.push(Stmt::If(
+                arms.iter().map(|(c, b)| (rewrite_expr(c, silent, notes), rewrite(b, silent, notes))).collect(),
+                otherwise.as_ref().map(|b| rewrite(b, silent, notes)),
+            )),
+            Stmt::Foreach(subject, key, value, body) => out.push(Stmt::Foreach(subject.clone(), key.clone(), value.clone(), rewrite(body, silent, notes))),
+            Stmt::Try(body, catches) => out.push(Stmt::Try(
+                rewrite(body, silent, notes),
+                catches.iter().map(|(t, v, b)| (t.clone(), v.clone(), rewrite(b, silent, notes))).collect(),
+            )),
+            Stmt::Expr(e) => out.push(Stmt::Expr(rewrite_expr(e, silent, notes))),
+            Stmt::Return(Some(e)) => out.push(Stmt::Return(Some(rewrite_expr(e, silent, notes)))),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+fn rewrite_expr(e: &Expr, silent: &dyn Fn(&str) -> bool, notes: &mut BTreeSet<String>) -> Expr {
+    match e {
+        Expr::Assign(target, value) => Expr::Assign(target.clone(), Box::new(rewrite_expr(value, silent, notes))),
+        Expr::Static(class, name, args) => Expr::Static(class.clone(), name.clone(), args.iter().map(|a| rewrite_arg(a, silent, notes)).collect()),
+        Expr::Method(recv, name, args) => Expr::Method(recv.clone(), name.clone(), args.iter().map(|a| rewrite_arg(a, silent, notes)).collect()),
+        Expr::Call(name, args) => Expr::Call(name.clone(), args.iter().map(|a| rewrite_arg(a, silent, notes)).collect()),
+        other => other.clone(),
+    }
+}
+
+fn rewrite_arg(arg: &Arg, silent: &dyn Fn(&str) -> bool, notes: &mut BTreeSet<String>) -> Arg {
+    let value = match &arg.value {
+        Expr::Closure(closure) => {
+            let mut closure = closure.clone();
+            if let super::super::ast::Body::Block(body) = &closure.body {
+                closure.body = super::super::ast::Body::Block(rewrite(body, silent, notes));
+            }
+            Expr::Closure(closure)
+        }
+        other => rewrite_expr(other, silent, notes),
+    };
+    Arg { name: arg.name.clone(), value }
+}
