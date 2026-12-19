@@ -297,6 +297,12 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
             if let Some(helper) = &f.helper {
                 let _ = write!(code, ".helper({})", rust_string(helper));
             }
+            if let Some(mask) = &f.mask {
+                let _ = write!(code, ".mask({})", rust_string(mask));
+            }
+            if let Some(suffix) = &f.suffix {
+                let _ = write!(code, ".suffix({})", rust_string(suffix));
+            }
             if let Some(operation) = f.disabled_on {
                 let _ = write!(code, ".disabled_on(Operation::{operation})");
             }
@@ -314,15 +320,41 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     for c in &resource.table {
         let ty = column_ty(&c.name)?;
         let field = format!("record.{}", ident(&c.name));
+        if let Some(closure) = &c.format {
+            let (param_ty, arg) = match &ty {
+                Ty::Str => (Ty::StrRef, format!("&{field}")),
+                Ty::Int(_) => (ty.clone(), field.clone()),
+                other => return Err(Gap::Untyped(format!("formatStateUsing over a {other} column"))),
+            };
+            let mut params = Vec::new();
+            for p in &closure.params {
+                match (p.name.as_str(), p.ty.as_deref()) {
+                    ("state", None | Some("string" | "int" | "?string")) => params.push(ParamInfo { php: p.name.clone(), rust: "state".into(), ty: param_ty.clone(), refined: false }),
+                    (name, ty) => return Err(Gap::Unsupported(format!("formatStateUsing parameter ${name} of type {ty:?}"))),
+                }
+            }
+            let (lines, is_async, _) = lower_closure(env, resource, &closure_body(closure), params, Vec::new(), Some(Ty::Str), &fields_ty)?;
+            if is_async {
+                return Err(Gap::Unsupported(format!("a formatStateUsing closure on {} that awaits I/O", c.name)));
+            }
+            let name = format!("{}_state", ident(&c.name));
+            let rust_ty = if param_ty == Ty::StrRef { "&str".to_owned() } else { "u64".to_owned() };
+            let state = if closure.params.is_empty() { "_state" } else { "state" };
+            let _ = writeln!(helpers, "fn {name}({state}: {rust_ty}) -> String {{\n{}\n}}\n", super::super::lower::indent(&lines.join("\n"), 1));
+            cells.push(format!("{name}({arg})"));
+        } else {
         cells.push(match ty {
             Ty::Str => format!("{field}.clone()"),
             Ty::Opt(inner) if *inner == Ty::Str => format!("{field}.clone().unwrap_or_default()"),
             Ty::Int(_) => format!("{field}.to_string()"),
             Ty::Opt(inner) if matches!(*inner, Ty::Int(_)) => format!("{field}.map(|v| v.to_string()).unwrap_or_default()"),
+            Ty::Decimal => format!("{field}.to_string()"),
             other => return Err(Gap::Untyped(format!("table column {} of type {other}", c.name))),
         });
+        }
         if c.searchable {
-            search.push(format!("{model}::{}.like(&pattern)", ident(&c.name)));
+            let text = matches!(column_ty(&c.name)?.base(), Ty::Str);
+            search.push(format!("{model}::{}{}.like(&pattern)", ident(&c.name), if text { "" } else { ".expr()" }));
         }
         if c.sortable {
             sorts.push(format!(
@@ -355,6 +387,10 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         let (fill_code, save_code) = match (&f.kind, &ty) {
             (Kind::TextInput | Kind::NativeSelect { .. }, Ty::Str) => (format!("Some(record.{name}.clone())"), format!("data.{name}.clone().unwrap_or_default()")),
             (Kind::TextInput | Kind::NativeSelect { .. }, Ty::Opt(inner)) if **inner == Ty::Str => (format!("record.{name}.clone()"), format!("data.{name}.clone()")),
+            (Kind::TextInput, Ty::Decimal) if f.required => (
+                format!("Some(record.{name}.to_string())"),
+                format!("data.{name}.as_deref().unwrap_or_default().trim().parse::<laravel::numeric::Decimal>().map_err(|_| laravel::abort(422))?"),
+            ),
             (Kind::RichEditor, Ty::Opt(inner)) if **inner == Ty::Str => (format!("filament::RichText::from_html(record.{name}.as_deref().unwrap_or_default())"), format!("Some(data.{name}.to_html())")),
             (Kind::RichEditor, Ty::Str) => (format!("filament::RichText::from_html(&record.{name})"), format!("data.{name}.to_html()")),
             (Kind::Select { .. }, Ty::Opt(inner)) if matches!(**inner, Ty::Int("u64")) => (format!("record.{name}.map(filament::wire::Key::of)"), format!("data.{name}.map(|key| key.0)")),
@@ -458,6 +494,12 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         let value = create.iter().find_map(|c| c.strip_prefix(&format!("{name}: "))).unwrap_or_default().to_owned();
         create_values.push(format!("({}, serde_json::json!({value}))", rust_string(&f.name)));
     }
+    let mut update_values = Vec::new();
+    for f in resource.fields.iter().filter(|f| f.disabled_on != Some("Edit")) {
+        let name = ident(&f.name);
+        let value = update.iter().find_map(|c| c.strip_prefix(&format!("{name}: "))).unwrap_or_default().to_owned();
+        update_values.push(format!("({}, serde_json::json!({value}))", rust_string(&f.name)));
+    }
     let (create_code, save_code, delete_code) = match env.audits.get(&resource.model) {
         None => (
             format!("        let _ = actor;\n        laravel::model::create!({model} {{ {} }}).await", create.join(", ")),
@@ -489,8 +531,9 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
                     rust_string(&info.key)
                 ),
                 format!(
-                    "        let mut record = record;\n        let before = audit_values(&record);\n        laravel::model::update!(record {{ {} }}).await?;\n        let (old, new) = json_api::changes(before, audit_values(&record));\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"updated\", {morph}, {key}, old, new).await?;\n        Ok(record)",
-                    update.join(", ")
+                    "        let mut record = record;\n        let before = audit_values(&record);\n        laravel::model::update!(record {{ {} }}).await?;\n        let mut after = audit_values(&record);\n        for (name, value) in [{}] {{\n            if let Some(slot) = after.iter_mut().find(|(column, _)| *column == name) {{\n                slot.1 = value;\n            }}\n        }}\n        let (old, new) = json_api::changes(before, after);\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"updated\", {morph}, {key}, old, new).await?;\n        Ok(record)",
+                    update.join(", "),
+                    update_values.join(", ")
                 ),
                 format!(
                     "        let old = json_api::values(audit_values(&record));\n        let id = {key};\n        record.delete().await?;\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"deleted\", {morph}, id, old, Default::default()).await"

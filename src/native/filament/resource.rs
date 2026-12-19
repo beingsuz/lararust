@@ -30,6 +30,8 @@ pub struct Field {
     pub disabled_on: Option<&'static str>,
     pub unique: bool,
     pub default: Option<String>,
+    pub mask: Option<String>,
+    pub suffix: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +40,7 @@ pub struct Column {
     pub label: String,
     pub sortable: bool,
     pub searchable: bool,
+    pub format: Option<Closure>,
 }
 
 #[derive(Debug)]
@@ -82,7 +85,52 @@ pub fn model_label(model: &str) -> String {
     snake(model).replace('_', " ")
 }
 
-fn field(expr: &Expr) -> Result<Field, Gap> {
+fn config_pairs(php_app: &Path, key: &str) -> Result<Vec<(String, String)>, Gap> {
+    let (file, entry) = key.split_once('.').ok_or_else(|| Gap::Untyped(format!("config('{key}')")))?;
+    let source = std::fs::read_to_string(php_app.join(format!("config/{file}.php"))).map_err(|_| Gap::Unbound(format!("config/{file}.php")))?;
+    let Some(Expr::Array(items)) = ast::parse_return(&source) else { return Err(Gap::Untyped(format!("config/{file}.php"))) };
+    let Some((_, Expr::Array(rows))) = items.iter().find(|(k, _)| matches!(k, Some(Expr::Str(k)) if k == entry)) else {
+        return Err(Gap::Unbound(format!("config('{key}') is not a literal table")));
+    };
+    rows.iter()
+        .map(|(k, v)| match (k, v) {
+            (Some(Expr::Str(k)), Expr::Str(v)) => Ok((k.clone(), v.clone())),
+            _ => Err(Gap::Untyped(format!("config('{key}') is not a literal table"))),
+        })
+        .collect()
+}
+
+fn static_options(php_app: &Path, expr: &Expr) -> Result<Vec<(String, String)>, Gap> {
+    match expr {
+        Expr::Array(entries) => entries
+            .iter()
+            .map(|(key, value)| match (key, value) {
+                (Some(Expr::Str(key)), Expr::Str(label)) => Ok((key.clone(), label.clone())),
+                _ => Err(Gap::Untyped("a non-literal option".into())),
+            })
+            .collect(),
+        Expr::Binary(op, left, right) if op == "+" => {
+            let mut out = static_options(php_app, left)?;
+            for (key, label) in static_options(php_app, right)? {
+                if !out.iter().any(|(k, _)| *k == key) {
+                    out.push((key, label));
+                }
+            }
+            Ok(out)
+        }
+        Expr::Call(name, args) if name == "config" => config_pairs(php_app, &string(args.first())?),
+        Expr::Call(name, args) if name == WITHOUT => {
+            let [list, key] = args.as_slice() else { return Err(Gap::Untyped("unset()".into())) };
+            let key = string(Some(key))?;
+            Ok(static_options(php_app, &list.value)?.into_iter().filter(|(k, _)| *k != key).collect())
+        }
+        _ => Err(Gap::Untyped("computed options".into())),
+    }
+}
+
+const WITHOUT: &str = "__filament_without";
+
+fn field(php_app: &Path, expr: &Expr) -> Result<Field, Gap> {
     let Chain { class, args, calls } = chain(expr).ok_or_else(|| Gap::Untyped("a form component that is not a make() chain".into()))?;
     let name = string(args.first())?;
     let mut field = Field {
@@ -106,6 +154,8 @@ fn field(expr: &Expr) -> Result<Field, Gap> {
         disabled_on: None,
         unique: false,
         default: None,
+        mask: None,
+        suffix: None,
     };
     for (method, args) in calls {
         match (method, &mut field.kind) {
@@ -148,18 +198,15 @@ fn field(expr: &Expr) -> Result<Field, Gap> {
                 _ => return Err(Gap::Untyped(format!("a computed default for {}", field.name))),
             },
             ("options", Kind::Select { options, .. }) => {
-                let Some(Expr::Array(entries)) = args.first().map(|a| &a.value) else {
-                    return Err(Gap::Untyped(format!("computed options for {}", field.name)));
-                };
-                let mut pairs = Vec::new();
-                for (key, value) in entries {
-                    match (key, value) {
-                        (Some(Expr::Str(key)), Expr::Str(label)) => pairs.push((key.clone(), label.clone())),
-                        _ => return Err(Gap::Untyped(format!("a non-literal option for {}", field.name))),
-                    }
-                }
-                *options = Some(pairs);
+                let value = args.first().map(|a| &a.value).ok_or_else(|| Gap::Untyped(format!("options for {}", field.name)))?;
+                *options = Some(static_options(php_app, value)?);
             }
+            ("mask", Kind::TextInput) => match args.first().map(|a| &a.value) {
+                Some(Expr::Static(class, method, js)) if chain::short(class) == "RawJs" && method == "make" => field.mask = Some(string(js.first())?.trim().to_owned()),
+                Some(Expr::Str(mask)) => field.mask = Some(mask.clone()),
+                _ => return Err(Gap::Untyped(format!("a computed mask on {}", field.name))),
+            },
+            ("suffix", Kind::TextInput) => field.suffix = Some(string(args.first())?),
             ("nullable", _) => no_args(method, args)?,
             ("afterStateUpdated", _) => match args.first().map(|a| &a.value) {
                 Some(Expr::Closure(c)) => field.after = Some(c.clone()),
@@ -208,7 +255,7 @@ fn column(expr: &Expr) -> Result<Column, Gap> {
         return Err(Gap::Unsupported(format!("table column {class}")));
     }
     let name = string(args.first())?;
-    let mut column = Column { label: label_of(&name), name, sortable: false, searchable: false };
+    let mut column = Column { label: label_of(&name), name, sortable: false, searchable: false, format: None };
     for (method, args) in calls {
         match method {
             "sortable" => {
@@ -220,6 +267,10 @@ fn column(expr: &Expr) -> Result<Column, Gap> {
                 column.searchable = true;
             }
             "label" => column.label = string(args.first())?,
+            "formatStateUsing" => match args.first().map(|a| &a.value) {
+                Some(Expr::Closure(c)) => column.format = Some(c.clone()),
+                _ => return Err(Gap::Untyped("formatStateUsing with a non-closure".into())),
+            },
             other => return Err(Gap::Unsupported(format!("TextColumn::{other}()"))),
         }
     }
@@ -361,6 +412,12 @@ fn returned_inline(class: &Class, name: &str) -> Result<Expr, Gap> {
                 locals.push((local.clone(), value));
             }
             Stmt::Return(Some(e)) => return Ok(substitute(e, &locals)),
+            Stmt::Expr(Expr::Call(function, args)) if function == "unset" => {
+                let [ast::Arg { value: Expr::Index(target, Some(key)), .. }] = args.as_slice() else { return Err(Gap::Unsupported(format!("{name}() unsets something other than a local entry"))) };
+                let Expr::Var(local) = &**target else { return Err(Gap::Unsupported(format!("{name}() unsets something other than a local entry"))) };
+                let Some(slot) = locals.iter_mut().find(|(n, _)| n == local) else { return Err(Gap::Unsupported(format!("{name}() unsets an unknown local"))) };
+                slot.1 = Expr::Call(WITHOUT.into(), vec![ast::Arg { name: None, value: slot.1.clone() }, ast::Arg { name: None, value: (**key).clone() }]);
+            }
             Stmt::Expr(Expr::Call(function, _)) => return Err(Gap::Unsupported(format!("{name}() calls {function}() before returning"))),
             _ => return Err(Gap::Unsupported(format!("{name}() has a statement other than local assignments before its return"))),
         }
@@ -368,7 +425,7 @@ fn returned_inline(class: &Class, name: &str) -> Result<Expr, Gap> {
     Err(Gap::Unsupported(format!("{name}() does not return")))
 }
 
-pub fn parse(dir: &Path, class: &Class) -> Result<Resource, Gap> {
+pub fn parse(php_app: &Path, dir: &Path, class: &Class) -> Result<Resource, Gap> {
     let model = chain::prop_class(class, "model").ok_or_else(|| Gap::Untyped("$model".into()))?;
     let label = super::nav::resource_label(class, &model);
     let mut resource = Resource {
@@ -403,7 +460,7 @@ pub fn parse(dir: &Path, class: &Class) -> Result<Resource, Gap> {
                 at = recv;
             }
             Expr::Method(recv, name, args) if name == "components" || name == "schema" => {
-                resource.fields = items(args.first())?.into_iter().map(field).collect::<Result<_, _>>()?;
+                resource.fields = items(args.first())?.into_iter().map(|e| field(php_app, e)).collect::<Result<_, _>>()?;
                 at = recv;
             }
             Expr::Var(_) => break,

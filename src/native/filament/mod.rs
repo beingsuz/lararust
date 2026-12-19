@@ -114,7 +114,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     report.notes.extend(nav.notes.iter().cloned());
     let mut generated = Vec::new();
     for (resource_dir, class, lines) in &parsed {
-        let result = resource::parse(resource_dir, class);
+        let result = resource::parse(php_app, resource_dir, class);
         let (result, notes) = match result {
             Ok(r) => {
                 let notes = r.notes.clone();
