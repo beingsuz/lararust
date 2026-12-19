@@ -13,6 +13,13 @@ pub struct Env<'a> {
     pub schema: &'a Schema,
     pub signatures: &'a BTreeMap<String, Signature>,
     pub policies: &'a BTreeMap<String, String>,
+    pub audits: &'a BTreeMap<String, Result<Audited, Gap>>,
+}
+
+pub struct Audited {
+    pub morph: String,
+    pub columns: Vec<(String, String, Ty)>,
+    pub hooked: Vec<String>,
 }
 
 fn data_ty(resource: &Resource, field: &Field) -> (String, Ty) {
@@ -113,6 +120,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     }
     imports.sort();
     let _ = writeln!(out, "use filament::{{{}}};\n", imports.join(", "));
+    let audit_marker = out.len();
     let _ = writeln!(out, "#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]\npub struct {data} {{");
     for field in &resource.fields {
         let (ty, _) = data_ty(resource, field);
@@ -439,6 +447,59 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         base_query = line.trim_start_matches("return ").trim_end_matches(';').to_owned();
     }
     let find_code = if resource.meta.query.is_empty() { find_code } else { find_code.replace(&format!("{model}::find("), &format!("{base_query}.find(")) };
+    let mut create_values = Vec::new();
+    for f in &resource.fields {
+        if f.disabled_on == Some("Create") {
+            continue;
+        }
+        let name = ident(&f.name);
+        let value = match &f.kind {
+            Kind::Select { .. } => format!("data.{name}"),
+            _ => create.iter().find_map(|c| c.strip_prefix(&format!("{name}: "))).unwrap_or_default().to_owned(),
+        };
+        create_values.push(format!("({}, serde_json::json!({value}))", rust_string(&f.name)));
+    }
+    let (create_code, save_code, delete_code) = match env.audits.get(&resource.model) {
+        None => (
+            format!("        let _ = actor;\n        laravel::model::create!({model} {{ {} }}).await", create.join(", ")),
+            format!("        let _ = actor;\n        let mut record = record;\n        laravel::model::update!(record {{ {} }}).await?;\n        Ok(record)", update.join(", ")),
+            "        let _ = actor;\n        record.delete().await".to_owned(),
+        ),
+        Some(Err(gap)) => return Err(gap.clone()),
+        Some(Ok(audited)) => {
+            let mut raw = Vec::new();
+            for (column, field, ty) in &audited.columns {
+                raw.push(format!("        ({}, {}),", rust_string(column), super::super::http::write::raw_value("record", field, ty)?));
+            }
+            let _ = write!(
+                helpers,
+                "fn audit_values(record: &{model}) -> Vec<(&'static str, serde_json::Value)> {{\n    use crate::http::json_api::Attribute as _;\n    vec![\n{}\n    ]\n}}\n\n",
+                raw.join("\n")
+            );
+            let mut hooked = String::new();
+            for column in audited.hooked.iter().filter(|c| !resource.fields.iter().any(|f| f.name == **c)) {
+                let _ = write!(hooked, "        if let Some((_, value)) = audit_values(&record).into_iter().find(|(name, _)| *name == {}) {{\n            values.insert({}.to_owned(), value);\n        }}\n", rust_string(column), rust_string(column));
+            }
+            let morph = rust_string(&audited.morph);
+            let key = format!("record.{key_field}");
+            (
+                format!(
+                    "        let record = laravel::model::create!({model} {{ {} }}).await?;\n        let mut values = json_api::values(vec![{}]);\n{hooked}        values.insert({}.to_owned(), serde_json::json!({key}));\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"created\", {morph}, {key}, Default::default(), values).await?;\n        Ok(record)",
+                    create.join(", "),
+                    create_values.join(", "),
+                    rust_string(&info.key)
+                ),
+                format!(
+                    "        let mut record = record;\n        let before = audit_values(&record);\n        laravel::model::update!(record {{ {} }}).await?;\n        let (old, new) = json_api::changes(before, audit_values(&record));\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"updated\", {morph}, {key}, old, new).await?;\n        Ok(record)",
+                    update.join(", ")
+                ),
+                format!(
+                    "        let old = json_api::values(audit_values(&record));\n        let id = {key};\n        record.delete().await?;\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"deleted\", {morph}, id, old, Default::default()).await"
+                ),
+            )
+        }
+    };
+    let audit_use = if env.audits.get(&resource.model).is_some() { "use crate::http::json_api;\n" } else { "" };
     let bulk_actions = if resource.bulk_delete { "filament::BulkAction::Delete" } else { "" };
     let edit_action = if resource.edit_action { "filament::RecordAction::Edit" } else { "" };
     let _ = write!(
@@ -510,20 +571,15 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     }}
 
     async fn create(data: &{data}, actor: &filament::Actor<'_>) -> laravel::Result<{model}> {{
-        let _ = actor;
-        laravel::model::create!({model} {{ {create} }}).await
+{create_code}
     }}
 
     async fn save(record: {model}, data: &{data}, actor: &filament::Actor<'_>) -> laravel::Result<{model}> {{
-        let _ = actor;
-        let mut record = record;
-        laravel::model::update!(record {{ {update} }}).await?;
-        Ok(record)
+{save_code}
     }}
 
     async fn delete(record: {model}, actor: &filament::Actor<'_>) -> laravel::Result<()> {{
-        let _ = actor;
-        record.delete().await
+{delete_code}
     }}
 
     async fn can(policy_user: &crate::models::User, ability: Ability) -> laravel::Result<bool> {{
@@ -552,8 +608,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         cells = cells.join(", "),
         fill = fill.join(", "),
         checks = checks.join("\n"),
-        create = create.join(", "),
-        update = update.join(", "),
+
         abilities = abilities.join("\n"),
         updated = if updated.is_empty() {
             String::new()
@@ -566,5 +621,6 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
             format!("\n    async fn options(field: &str, search: Option<&str>, record: Option<&{model}>) -> laravel::Result<Vec<SelectOption>> {{\n        let _ = record;\n        match field {{\n{options}            _ => Ok(Vec::new()),\n        }}\n    }}\n")
         },
     );
+    out.insert_str(audit_marker - 1, audit_use);
     Ok(Emitted { code: out.trim_end().to_owned() + "\n", rust, module: snake(&resource.model), icons })
 }

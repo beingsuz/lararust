@@ -144,7 +144,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let access = can_access(php_app, &models.schema, &sigs, &panel.id);
     let lowering = meta::Lowering { schema: &models.schema, signatures: &sigs, policies: &policies.policies };
     let navigation = navigation(&nav, &lowering, &policies.unguarded, &mut report.notes);
-    let env = emit::Env { schema: &models.schema, signatures: &sigs, policies: &policies.policies };
+    let audits = audits(php_app, rust_app, &models.schema, &generated);
+    let env = emit::Env { schema: &models.schema, signatures: &sigs, policies: &policies.policies, audits: &audits };
     let mut units = Vec::new();
     let mut icons = Vec::new();
     for r in &generated {
@@ -338,6 +339,61 @@ fn navigation(nav: &nav::Navigation, lowering: &meta::Lowering, unguarded: &[Str
         states.push(format!("        filament::NavState {{ visible: {visible}, badge: {badge} }},"));
     }
     format!("async fn navigation(policy_user: &crate::models::User) -> laravel::Result<Vec<filament::NavState>> {{\n    Ok(vec![\n{}\n    ])\n}}\n\n{helpers}", states.join("\n"))
+}
+
+fn audits(php_app: &Path, rust_app: &Path, schema: &super::schema::Schema, resources: &[resource::Resource]) -> BTreeMap<String, Result<emit::Audited, Gap>> {
+    let mut out = BTreeMap::new();
+    let probe: Option<crate::probe::Probe> = std::fs::read_to_string(rust_app.join(".lararust/probe.json")).ok().and_then(|text| serde_json::from_str(&text).ok());
+    for r in resources {
+        let result = (|| -> Result<Option<emit::Audited>, Gap> {
+            let probe = probe.as_ref().ok_or_else(|| Gap::Unbound("probe.json".into()))?;
+            let model = probe.models.iter().find(|m| m.short == r.model).ok_or_else(|| Gap::Unbound(format!("model {}", r.model)))?;
+            if !model.traits.iter().any(|t| t == "OwenIt\\Auditing\\Auditable") {
+                return Ok(None);
+            }
+            let source = std::fs::read_to_string(php_app.join(format!("app/Models/{}.php", r.model))).map_err(|_| Gap::Unbound(format!("app/Models/{}.php", r.model)))?;
+            let class = ast::parse_class(&source).ok_or_else(|| Gap::Untyped(format!("model {}", r.model)))?;
+            if chain::prop(&class, "auditInclude").is_some() {
+                return Err(Gap::Unsupported(format!("{}::$auditInclude", r.model)));
+            }
+            let exclude: Vec<String> = match chain::prop(&class, "auditExclude") {
+                Some(ast::Expr::Array(items)) => items.iter().filter_map(|(_, e)| if let ast::Expr::Str(s) = e { Some(s.clone()) } else { None }).collect(),
+                _ => Vec::new(),
+            };
+            let table = probe.schema.iter().find(|t| t.name == model.table).ok_or_else(|| Gap::Unbound(format!("table {}", model.table)))?;
+            let info = schema.model(&r.model).ok_or_else(|| Gap::Unbound(format!("model {}", r.model)))?;
+            let mut columns = Vec::new();
+            for column in &table.columns {
+                if exclude.contains(&column.name) || (model.timestamps && (column.name == "created_at" || column.name == "updated_at")) {
+                    continue;
+                }
+                let (field, ty) = info.field(&column.name).ok_or_else(|| Gap::Unbound(format!("{}::${}", r.model, column.name)))?;
+                columns.push((column.name.clone(), field, ty));
+            }
+            let generated = std::fs::read_to_string(rust_app.join(format!("src/models/{}.rs", crate::naming::snake(&r.model)))).unwrap_or_default();
+            let creating = generated.split("async fn creating(").nth(1).and_then(|rest| rest.split("\n    async fn ").next()).unwrap_or_default();
+            let mut hooked = Vec::new();
+            for set in creating.split("draft.set(Self::").skip(1) {
+                let field: String = set.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                if let Some((column, _, _)) = columns.iter().find(|(_, f, _)| *f == field)
+                    && !hooked.contains(column)
+                {
+                    hooked.push(column.clone());
+                }
+            }
+            Ok(Some(emit::Audited { morph: model.class.clone(), columns, hooked }))
+        })();
+        match result {
+            Ok(Some(audited)) => {
+                out.insert(r.model.clone(), Ok(audited));
+            }
+            Ok(None) => {}
+            Err(gap) => {
+                out.insert(r.model.clone(), Err(gap));
+            }
+        }
+    }
+    out
 }
 
 fn filament_title(label: &str) -> String {
