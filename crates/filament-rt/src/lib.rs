@@ -1,3 +1,4 @@
+mod chrome;
 mod form;
 pub mod js;
 mod notify;
@@ -8,6 +9,7 @@ mod rich;
 mod table;
 pub mod wire;
 
+pub use chrome::{Chrome, FilamentServiceProvider, GlobalSearch, Sidebar, Topbar, page};
 pub use form::{Field, Form, Kind, Live, SelectOption};
 pub use notify::{Notification, Notifications, publish, register_icons};
 pub use pages::{CreatePage, EditPage, ListPage, MountedAction};
