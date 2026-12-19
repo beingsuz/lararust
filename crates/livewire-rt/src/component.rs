@@ -15,6 +15,7 @@ pub struct UrlProperty {
     pub history: bool,
     pub keep: bool,
     pub except: Option<&'static str>,
+    pub nullable: bool,
 }
 
 #[derive(Debug)]

@@ -146,7 +146,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         for attr in &prop.attrs {
             match attr.name.as_str() {
                 "Locked" => attrs.push("locked".into()),
-                "Url" => url = Some(url_attr(attr)?),
+                "Url" => url = Some(url_attr(attr, prop.ty.as_deref().is_some_and(|t| t.starts_with('?')))?),
                 "Validate" => {}
                 other => return Err(Gap::Unsupported(format!("#[{other}] on ${}", prop.name))),
             }
@@ -593,7 +593,7 @@ fn prefix(gap: Gap, at: &str) -> Gap {
     }
 }
 
-fn url_attr(attr: &super::class::Attr) -> Result<String, Gap> {
+fn url_attr(attr: &super::class::Attr, nullable_type: bool) -> Result<String, Gap> {
     let mut parts = Vec::new();
     if let Some(Expr::Str(alias)) = attr.arg(0, "as") {
         parts.push(format!("as = {}", rust_string(alias)));
@@ -611,8 +611,12 @@ fn url_attr(attr: &super::class::Attr) -> Result<String, Gap> {
         Some(Expr::Int(i)) => parts.push(format!("except = {}", rust_string(&i.to_string()))),
         Some(_) => return Err(Gap::Untyped("#[Url] with a computed except".into())),
     }
-    if attr.args.iter().any(|a| a.name.as_deref() == Some("nullable")) {
-        return Err(Gap::Unsupported("#[Url(nullable: ...)]".into()));
+    match attr.args.iter().find(|a| a.name.as_deref() == Some("nullable")).map(|a| &a.value) {
+        Some(Expr::Bool(true)) => parts.push("nullable".into()),
+        Some(Expr::Bool(false)) => {}
+        None if nullable_type => parts.push("nullable".into()),
+        None => {}
+        Some(_) => return Err(Gap::Untyped("#[Url] with a computed nullable".into())),
     }
     Ok(if parts.is_empty() { "url".into() } else { format!("url({})", parts.join(", ")) })
 }

@@ -7,6 +7,7 @@ struct Url {
     history: bool,
     keep: bool,
     except: Option<String>,
+    nullable: bool,
 }
 
 struct Field {
@@ -32,7 +33,7 @@ fn parse_field(field: &syn::Field) -> Result<Field> {
             } else if meta.path.is_ident("rename") {
                 parsed.wire = meta.value()?.parse::<LitStr>()?.value();
             } else if meta.path.is_ident("url") {
-                let mut url = Url { alias: None, history: false, keep: false, except: None };
+                let mut url = Url { alias: None, history: false, keep: false, except: None, nullable: false };
                 if meta.input.peek(syn::token::Paren) {
                     meta.parse_nested_meta(|inner| {
                         if inner.path.is_ident("as") {
@@ -41,6 +42,8 @@ fn parse_field(field: &syn::Field) -> Result<Field> {
                             url.history = true;
                         } else if inner.path.is_ident("keep") {
                             url.keep = true;
+                        } else if inner.path.is_ident("nullable") {
+                            url.nullable = true;
                         } else if inner.path.is_ident("except") {
                             url.except = Some(inner.value()?.parse::<LitStr>()?.value());
                         } else {
@@ -132,12 +135,12 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
             Some(except) => quote! { Some(#except) },
             None => quote! { None },
         };
-        let (history, keep) = (url.history, url.keep);
-        Some(quote! { ::livewire::UrlProperty { property: #wire, alias: #alias, history: #history, keep: #keep, except: #except } })
+        let (history, keep, nullable) = (url.history, url.keep, url.nullable);
+        Some(quote! { ::livewire::UrlProperty { property: #wire, alias: #alias, history: #history, keep: #keep, except: #except, nullable: #nullable } })
     });
     let pagination_urls = wired.iter().filter(|f| f.pagination).map(|f| {
         let property = format!("{}.page", f.wire);
-        quote! { ::livewire::UrlProperty { property: #property, alias: Some("page"), history: true, keep: false, except: None } }
+        quote! { ::livewire::UrlProperty { property: #property, alias: Some("page"), history: true, keep: false, except: None, nullable: false } }
     });
     let paginators = match wired.iter().find(|f| f.pagination) {
         Some(f) => {

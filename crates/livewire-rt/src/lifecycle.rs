@@ -173,7 +173,11 @@ fn apply_url_properties<T: Component>(component: &mut T, query: &str) {
         let Some((_, raw)) = form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == name) else {
             continue;
         };
-        let decoded = query_value(&raw);
+        let decoded = match raw.as_ref() {
+            "" if url.nullable => Value::Null,
+            "" => Value::String(String::new()),
+            other => query_value(other),
+        };
         if component.state_assign(url.property, decoded).is_err() {
             let _ = component.state_assign(url.property, Value::String(raw.into_owned()));
         }
