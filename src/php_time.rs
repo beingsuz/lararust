@@ -89,13 +89,13 @@ pub fn apply(php_app: &Path, rust_app: &Path) -> Result<()> {
     Ok(())
 }
 
-fn env_value(env: &str, key: &str) -> Option<String> {
+pub(crate) fn env_value(env: &str, key: &str) -> Option<String> {
     env.lines()
         .find_map(|line| line.strip_prefix(&format!("{key}=")))
         .map(|value| value.trim().trim_matches('"').to_owned())
 }
 
-fn set_env(env: &mut String, key: &str, value: &str) {
+pub(crate) fn set_env(env: &mut String, key: &str, value: &str) {
     let line = format!("{key}={value}");
     match env.lines().position(|l| l.starts_with(&format!("{key}="))) {
         Some(i) => {
@@ -113,7 +113,7 @@ fn set_env(env: &mut String, key: &str, value: &str) {
     }
 }
 
-fn slug(name: &str) -> String {
+pub(crate) fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -134,14 +134,6 @@ fn shared_env(php_app: &Path, rust_app: &Path) -> Result<()> {
         let path = rust_app.join(file);
         let Ok(mut env) = std::fs::read_to_string(&path) else { continue };
         let name = slug(&env_value(&env, "APP_NAME").unwrap_or_else(|| "laravel".to_owned()));
-        let shared_sessions = env_value(&env, "SESSION_DRIVER").as_deref() == Some("database")
-            && env_value(&env, "SESSION_TABLE").is_none_or(|t| t.is_empty() || t == "sessions");
-        if shared_sessions {
-            set_env(&mut env, "SESSION_DRIVER", "cookie");
-        }
-        if env_value(&env, "SESSION_COOKIE").is_none_or(|c| c.is_empty()) {
-            set_env(&mut env, "SESSION_COOKIE", &format!("{name}_rs_session"));
-        }
         if env_value(&env, "CACHE_PREFIX").is_none_or(|p| p.is_empty() || p == php_prefix) {
             set_env(&mut env, "CACHE_PREFIX", &format!("{name}_rs_cache_"));
         }

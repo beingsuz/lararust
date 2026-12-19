@@ -132,7 +132,7 @@ pub fn emit(schema: &Schema, php_app: &Path, rust_app: &Path, report: &mut Repor
     signed_in_listeners(rust_app, report)?;
     report.notes.insert(
         "src/auth: Paymenter's user_sessions guard backs laravel::auth::Auth<User> through the UserSessions request guard; \
-         sessions are not shared with PHP, the paymenter_remember cookie and user_sessions rows are"
+         it keeps Laravel's login_web session key, so a shared session signs in on both sides"
             .into(),
     );
     Ok(())
@@ -400,8 +400,23 @@ fn events(php_app: &Path, rust_app: &Path) -> BTreeMap<String, (String, Vec<Stri
     out
 }
 
+pub fn session_dates(php_app: &Path) -> Vec<String> {
+    let components: Vec<Source> = php_files(php_app, "app/Livewire/Auth").iter().filter_map(|f| load(php_app, f, Kind::Component)).collect();
+    let mut dates: Vec<String> = stored_puts(&components)
+        .into_iter()
+        .flat_map(|(key, fields)| fields.into_iter().filter(|(_, ty)| *ty == Ty::Zoned).map(move |(field, _)| format!("{key}.{field}")))
+        .collect();
+    dates.sort();
+    dates.dedup();
+    dates
+}
+
 fn stored_shapes(components: &[Source]) -> BTreeMap<String, Vec<(String, Ty)>> {
-    let mut out = BTreeMap::new();
+    stored_puts(components).into_iter().map(|(key, fields)| (shape::stored_name(&key), fields)).collect()
+}
+
+fn stored_puts(components: &[Source]) -> Vec<(String, Vec<(String, Ty)>)> {
+    let mut out = Vec::new();
     for source in components {
         for method in &source.class.methods {
             for stmt in &method.body {
@@ -429,7 +444,7 @@ fn stored_shapes(components: &[Source]) -> BTreeMap<String, Vec<(String, Ty)>> {
                             };
                             fields.push((k.clone(), ty));
                         }
-                        out.insert(shape::stored_name(key), fields);
+                        out.push((key.clone(), fields));
                     }
                 });
             }

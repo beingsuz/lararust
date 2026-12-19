@@ -14,6 +14,7 @@ pub mod livewire;
 mod lower;
 mod pricing;
 mod schema;
+pub mod session;
 mod traits;
 mod ty;
 pub mod views;

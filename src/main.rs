@@ -508,6 +508,8 @@ fn run(cli: Cli) -> Result<()> {
             native::livewire::print(&native::livewire::run(&php_app, &rust_app)?);
             println!("\n== filament");
             native::filament::print(&native::filament::run(&php_app, &rust_app)?);
+            println!("\n== session");
+            native::session::print(&native::session::run(&php_app, &rust_app)?);
             println!("\n{}", codegen::PROXY_NOTE);
         }
         Cmd::NativeLivewire { php_app, rust_app } => {

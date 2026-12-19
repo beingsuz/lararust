@@ -1,0 +1,324 @@
+use std::path::Path;
+
+use anyhow::Result;
+
+use super::ast::{self, Expr};
+use crate::php_time::{env_value, set_env, slug};
+
+const STORE: &str = include_str!("store.rs.in");
+const CRATE: &[(&str, &str)] = &[
+    ("Cargo.toml", include_str!("../../../crates/php-serial/Cargo.toml")),
+    ("src/lib.rs", include_str!("../../../crates/php-serial/src/lib.rs")),
+    ("src/de.rs", include_str!("../../../crates/php-serial/src/de.rs")),
+    ("src/json.rs", include_str!("../../../crates/php-serial/src/json.rs")),
+    ("src/laravel.rs", include_str!("../../../crates/php-serial/src/laravel.rs")),
+    ("src/ser.rs", include_str!("../../../crates/php-serial/src/ser.rs")),
+    ("src/value.rs", include_str!("../../../crates/php-serial/src/value.rs")),
+];
+const DEPENDENCIES: &[(&str, &str)] = &[("php-serial", "php-serial = { path = \"crates/php-serial\" }"), ("base64", "base64 = \"0.22\"")];
+const SHARED_DRIVERS: &[&str] = &["file", "database"];
+
+#[derive(Debug, Default)]
+pub struct Report {
+    pub driver: String,
+    pub shared: bool,
+    pub cookie: String,
+    pub dates: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug)]
+struct PhpSession {
+    driver: String,
+    lifetime: String,
+    expire_on_close: String,
+    encrypt: bool,
+    files: String,
+    connection: Option<String>,
+    table: String,
+    cookie: String,
+    path: String,
+    domain: Option<String>,
+    secure: Option<String>,
+    http_only: String,
+    same_site: Option<String>,
+    serialization: String,
+    partitioned: bool,
+}
+
+pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
+    let php_env = std::fs::read_to_string(php_app.join(".env")).unwrap_or_default();
+    let config = load(php_app, &php_env);
+    let mut report = Report { driver: config.driver.clone(), cookie: config.cookie.clone(), ..Report::default() };
+    report.shared = SHARED_DRIVERS.contains(&config.driver.as_str()) && config.serialization == "php";
+    if !report.shared {
+        report.notes.push(format!(
+            "PHP keeps sessions with the `{}` driver and `{}` serialization, which the shared session layer doesn't read: the Rust app keeps its own session cookie, so signing in on one side doesn't sign in on the other",
+            config.driver, config.serialization
+        ));
+        separate(rust_app)?;
+        return Ok(report);
+    }
+    if config.partitioned {
+        report.notes.push("PHP marks the session cookie partitioned, which Laravel for Rust's session cookie can't be; the Rust app sends it unpartitioned".into());
+    }
+    if config.secure.is_none() {
+        report.notes.push("SESSION_SECURE_COOKIE is unset: PHP sends the session cookie without Secure, the Rust app adds Secure when APP_URL is https".into());
+    }
+    report.dates = super::auth::session_dates(php_app);
+    let zone = app_time_zone(php_app, &php_env);
+    write_env(rust_app, &config, &php_env)?;
+    ship(rust_app)?;
+    let dates: String = report.dates.iter().map(|path| format!("({path:?}, {zone:?}), ")).collect();
+    let store = STORE.replacen("const DATES: &[(&str, &str)] = &[];", &format!("const DATES: &[(&str, &str)] = &[{}];", dates.trim_end_matches(", ")), 1);
+    std::fs::write(rust_app.join("src/php_session.rs"), store)?;
+    super::add_module(rust_app, "php_session")?;
+    wire(rust_app, &mut report)?;
+    report.notes.push(format!(
+        "PHP_SESSION_FILES points at {}; set it, LARAVEL_PHP_URL and the shared database to the PHP deployment the front door forwards to",
+        config.files
+    ));
+    Ok(report)
+}
+
+pub fn print(report: &Report) {
+    if report.shared {
+        println!("Sessions: shared with PHP through its `{}` driver and `{}` cookie", report.driver, report.cookie);
+        if !report.dates.is_empty() {
+            println!("  dates stored as Carbon: {}", report.dates.join(", "));
+        }
+    } else {
+        println!("Sessions: not shared with PHP's `{}` driver", report.driver);
+    }
+    for note in &report.notes {
+        println!("  - {note}");
+    }
+}
+
+fn load(php_app: &Path, php_env: &str) -> PhpSession {
+    let items = match std::fs::read_to_string(php_app.join("config/session.php")).ok().and_then(|s| ast::parse_return(&s)) {
+        Some(Expr::Array(items)) => items,
+        _ => Vec::new(),
+    };
+    let value = |key: &str| -> Option<String> {
+        let expr = items.iter().find_map(|(k, v)| matches!(k, Some(Expr::Str(k)) if k == key).then_some(v))?;
+        evaluate(expr, php_app, php_env)
+    };
+    let name = env_value(php_env, "APP_NAME").unwrap_or_else(|| "Laravel".into());
+    PhpSession {
+        driver: value("driver").unwrap_or_else(|| "database".into()),
+        lifetime: value("lifetime").unwrap_or_else(|| "120".into()),
+        expire_on_close: value("expire_on_close").unwrap_or_else(|| "false".into()),
+        encrypt: value("encrypt").is_some_and(|v| truthy(&v)),
+        files: value("files").unwrap_or_else(|| php_app.join("storage/framework/sessions").display().to_string()),
+        connection: value("connection"),
+        table: value("table").unwrap_or_else(|| "sessions".into()),
+        cookie: value("cookie").unwrap_or_else(|| format!("{}_session", slug(&name))),
+        path: value("path").unwrap_or_else(|| "/".into()),
+        domain: value("domain"),
+        secure: value("secure"),
+        http_only: value("http_only").unwrap_or_else(|| "true".into()),
+        same_site: value("same_site"),
+        serialization: value("serialization").unwrap_or_else(|| "php".into()),
+        partitioned: value("partitioned").is_some_and(|v| truthy(&v)),
+    }
+}
+
+fn truthy(value: &str) -> bool {
+    matches!(value.to_ascii_lowercase().as_str(), "true" | "1" | "(true)" | "on" | "yes")
+}
+
+fn evaluate(expr: &Expr, php_app: &Path, php_env: &str) -> Option<String> {
+    match expr {
+        Expr::Str(s) => Some(s.clone()),
+        Expr::Int(i) => Some(i.to_string()),
+        Expr::Bool(b) => Some(b.to_string()),
+        Expr::Null => None,
+        Expr::Call(name, args) if name == "env" => {
+            let key = match args.first().map(|a| &a.value) {
+                Some(Expr::Str(key)) => key,
+                _ => return None,
+            };
+            match env_value(php_env, key) {
+                Some(value) if value == "null" || value == "(null)" || value.is_empty() => None,
+                Some(value) => Some(value),
+                None => evaluate(&args.get(1)?.value, php_app, php_env),
+            }
+        }
+        Expr::Call(name, args) if name == "storage_path" => {
+            let relative = match args.first().map(|a| &a.value) {
+                Some(Expr::Str(relative)) => relative.as_str(),
+                None => "",
+                _ => return None,
+            };
+            Some(php_app.join("storage").join(relative).display().to_string())
+        }
+        Expr::Static(class, method, args) if class.ends_with("Str") && method == "slug" => Some(slug(&evaluate(&args.first()?.value, php_app, php_env)?)),
+        Expr::Binary(op, left, right) if op == "." => Some(format!("{}{}", evaluate(left, php_app, php_env)?, evaluate(right, php_app, php_env)?)),
+        _ => None,
+    }
+}
+
+fn app_time_zone(php_app: &Path, php_env: &str) -> String {
+    let items = match std::fs::read_to_string(php_app.join("config/app.php")).ok().and_then(|s| ast::parse_return(&s)) {
+        Some(Expr::Array(items)) => items,
+        _ => Vec::new(),
+    };
+    items
+        .iter()
+        .find_map(|(k, v)| matches!(k, Some(Expr::Str(k)) if k == "timezone").then(|| evaluate(v, php_app, php_env)).flatten())
+        .unwrap_or_else(|| "UTC".into())
+}
+
+fn write_env(rust_app: &Path, config: &PhpSession, php_env: &str) -> Result<()> {
+    let mut settings = vec![
+        ("SESSION_DRIVER", "php".to_owned()),
+        ("PHP_SESSION_DRIVER", config.driver.clone()),
+        ("PHP_SESSION_ENCRYPT", config.encrypt.to_string()),
+        ("PHP_SESSION_FILES", config.files.clone()),
+        ("SESSION_ENCRYPT", "false".to_owned()),
+        ("SESSION_COOKIE", config.cookie.clone()),
+        ("SESSION_LIFETIME", config.lifetime.clone()),
+        ("SESSION_EXPIRE_ON_CLOSE", config.expire_on_close.clone()),
+        ("SESSION_TABLE", config.table.clone()),
+        ("SESSION_CONNECTION", config.connection.clone().unwrap_or_default()),
+        ("SESSION_PATH", config.path.clone()),
+        ("SESSION_HTTP_ONLY", config.http_only.clone()),
+    ];
+    if let Some(same_site) = &config.same_site {
+        settings.push(("SESSION_SAME_SITE", same_site.clone()));
+    }
+    if let Some(domain) = &config.domain {
+        settings.push(("SESSION_DOMAIN", domain.clone()));
+    }
+    if let Some(secure) = &config.secure {
+        settings.push(("SESSION_SECURE_COOKIE", secure.clone()));
+    }
+    for file in [".env", ".env.example"] {
+        let path = rust_app.join(file);
+        let Ok(mut env) = std::fs::read_to_string(&path) else { continue };
+        for (key, value) in &settings {
+            set_env(&mut env, key, value);
+        }
+        if file == ".env" {
+            for key in ["APP_KEY", "APP_PREVIOUS_KEYS"] {
+                if let Some(value) = env_value(php_env, key).filter(|v| !v.is_empty()) {
+                    set_env(&mut env, key, &value);
+                }
+            }
+        }
+        std::fs::write(&path, env)?;
+    }
+    Ok(())
+}
+
+fn separate(rust_app: &Path) -> Result<()> {
+    for file in [".env", ".env.example"] {
+        let path = rust_app.join(file);
+        let Ok(mut env) = std::fs::read_to_string(&path) else { continue };
+        let name = slug(&env_value(&env, "APP_NAME").unwrap_or_else(|| "laravel".to_owned()));
+        let shares_table = env_value(&env, "SESSION_DRIVER").as_deref() == Some("database")
+            && env_value(&env, "SESSION_TABLE").is_none_or(|t| t.is_empty() || t == "sessions");
+        if shares_table {
+            set_env(&mut env, "SESSION_DRIVER", "cookie");
+        }
+        if env_value(&env, "SESSION_COOKIE").is_none_or(|c| c.is_empty()) {
+            set_env(&mut env, "SESSION_COOKIE", &format!("{name}_rs_session"));
+        }
+        std::fs::write(&path, env)?;
+    }
+    Ok(())
+}
+
+fn ship(rust_app: &Path) -> Result<()> {
+    let dir = rust_app.join("crates/php-serial");
+    for (name, text) in CRATE {
+        let path = dir.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let text = if *name == "Cargo.toml" { manifest(text) } else { (*text).to_owned() };
+        std::fs::write(path, text)?;
+    }
+    let path = rust_app.join("Cargo.toml");
+    let mut manifest = std::fs::read_to_string(&path)?;
+    for (name, line) in DEPENDENCIES {
+        if !manifest.lines().any(|l| l.starts_with(&format!("{name} ="))) {
+            manifest = manifest.replacen("[dependencies]\n", &format!("[dependencies]\n{line}\n"), 1);
+        }
+    }
+    std::fs::write(path, manifest)?;
+    Ok(())
+}
+
+fn manifest(text: &str) -> String {
+    let kept: Vec<&str> = text.split("\n[dev-dependencies]").next().unwrap_or(text).split("\n[workspace]").next().unwrap_or(text).lines().collect();
+    format!("{}\n", kept.join("\n").trim_end())
+}
+
+fn wire(rust_app: &Path, report: &mut Report) -> Result<()> {
+    let path = rust_app.join("src/app.rs");
+    let mut code = std::fs::read_to_string(&path)?;
+    if !code.contains("crate::php_session::register") {
+        code = code.replacen("Application::configure()\n", "Application::configure()\n        .with_services(crate::php_session::register)\n", 1);
+    }
+    let anchor = ".with_middleware(|middleware, _| {\n";
+    if !code.contains("crate::php_session::track_reads") {
+        code = code.replacen(anchor, &format!("{anchor}            middleware.web(|session| {{\n                session.prepend(crate::php_session::track_reads);\n            }});\n"), 1);
+    }
+    let registry = regex::Regex::new(r"crate::livewire::provider::<(.+?)>\(\)")?.captures(&code).map(|c| c[1].to_owned());
+    match registry {
+        Some(registry) if !code.contains("crate::php_session::forward_php_updates") => {
+            code = code.replacen(anchor, &format!("{anchor}            middleware.prepend(crate::php_session::forward_php_updates);\n"), 1);
+            let store = rust_app.join("src/php_session.rs");
+            let mut text = std::fs::read_to_string(&store)?;
+            text.push_str(&format!(
+                "\n#[laravel::http::middleware]\npub async fn forward_php_updates(request: Request, next: Next) -> laravel::Result<Response> {{\n    livewire::forward_foreign_updates::<{registry}>(request, next).await\n}}\n"
+            ));
+            std::fs::write(store, text)?;
+        }
+        Some(_) => {}
+        None => report.notes.push("no Livewire provider in src/app.rs: Livewire updates for PHP components aren't sent straight to PHP".into()),
+    }
+    std::fs::write(path, code)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn php_app(config: &str, env: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("lararust-session-{}-{}", std::process::id(), env.len()));
+        std::fs::create_dir_all(dir.join("config")).expect("dir");
+        std::fs::write(dir.join("config/session.php"), config).expect("config");
+        std::fs::write(dir.join(".env"), env).expect("env");
+        dir
+    }
+
+    #[test]
+    fn reads_paymenters_session_config_with_its_defaults() {
+        let config = "<?php\nuse Illuminate\\Support\\Str;\nreturn [\n    'driver' => env('SESSION_DRIVER', 'redis'),\n    'lifetime' => env('SESSION_LIFETIME', 120),\n    'encrypt' => env('SESSION_ENCRYPT', true),\n    'files' => storage_path('framework/sessions'),\n    'connection' => env('SESSION_CONNECTION'),\n    'table' => env('SESSION_TABLE', 'sessions'),\n    'cookie' => 'paymenter_session',\n    'same_site' => env('SESSION_SAME_SITE', 'lax'),\n    'secure' => env('SESSION_SECURE_COOKIE'),\n];\n";
+        let dir = php_app(config, "APP_NAME=Paymenter\nSESSION_DRIVER=file\nSESSION_LIFETIME=30\n");
+        let env = std::fs::read_to_string(dir.join(".env")).expect("env");
+        let session = load(&dir, &env);
+        assert_eq!((session.driver.as_str(), session.lifetime.as_str(), session.encrypt), ("file", "30", true));
+        assert_eq!(session.cookie, "paymenter_session");
+        assert_eq!(session.files, dir.join("storage/framework/sessions").display().to_string());
+        assert_eq!((session.connection, session.secure, session.same_site.as_deref()), (None, None, Some("lax")));
+        assert_eq!(session.serialization, "php");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn falls_back_to_laravels_cookie_name_and_unshared_drivers() {
+        let config = "<?php\nuse Illuminate\\Support\\Str;\nreturn [\n    'driver' => env('SESSION_DRIVER', 'database'),\n    'encrypt' => env('SESSION_ENCRYPT', false),\n    'cookie' => env('SESSION_COOKIE', Str::slug(env('APP_NAME', 'laravel'), '_').'_session'),\n];\n";
+        let dir = php_app(config, "APP_NAME=\"My Shop\"\nSESSION_DRIVER=redis\nSESSION_ENCRYPT=null\n");
+        let env = std::fs::read_to_string(dir.join(".env")).expect("env");
+        let session = load(&dir, &env);
+        assert_eq!(session.cookie, "my_shop_session");
+        assert_eq!(session.driver, "redis");
+        assert!(!session.encrypt);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
