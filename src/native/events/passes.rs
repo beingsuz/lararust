@@ -626,11 +626,69 @@ pub(super) fn shared_tail(bodies: &[Vec<Stmt>]) -> Option<(String, Vec<Stmt>)> {
 
 pub(super) const MORPH_IS: &str = "__morph_is";
 
-pub fn rewrite(mut class: Class) -> Class {
+pub fn rewrite(mut class: Class, closed: &BTreeMap<String, Vec<String>>) -> Class {
     for method in &mut class.methods {
-        method.body = simplify(&morph_parents(&morph_tests(&fold_arrays(&each_loops(&method.body)))));
+        let body = dynamic_methods(&method.body, closed);
+        method.body = simplify(&morph_parents(&morph_tests(&fold_arrays(&each_loops(&body)))));
     }
     class
+}
+
+fn concat_parts(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+        Expr::Binary(op, l, r) if op == "." => {
+            concat_parts(l, out);
+            concat_parts(r, out);
+        }
+        other => out.push(other.clone()),
+    }
+}
+
+fn dynamic_methods(body: &[Stmt], closed: &BTreeMap<String, Vec<String>>) -> Vec<Stmt> {
+    map_stmts(body, &mut |e| {
+        let Expr::Call(f, args) = e else { return None };
+        if f != ast::DYNAMIC_METHOD || args.len() < 2 {
+            return None;
+        }
+        let mut parts = Vec::new();
+        concat_parts(&args[1].value, &mut parts);
+        let [Expr::Str(prefix), middle, Expr::Str(suffix)] = parts.as_slice() else { return None };
+        let (subject, upper) = match middle {
+            Expr::Call(u, a) if u == "ucfirst" && a.len() == 1 => (a[0].value.clone(), true),
+            other => (other.clone(), false),
+        };
+        let Expr::Prop(_, column, _) = &subject else { return None };
+        let values = closed.get(column)?;
+        let call_args: Vec<Arg> = args[2..].to_vec();
+        let arms = values
+            .iter()
+            .map(|v| {
+                let mut name = v.clone();
+                if upper && let Some(first) = name.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                (vec![Expr::Str(v.clone())], Expr::Method(Box::new(args[0].value.clone()), format!("{prefix}{name}{suffix}"), call_args.clone()))
+            })
+            .collect();
+        let missing = Expr::Throw(Box::new(Expr::New("BadMethodCallException".into(), vec![Arg { name: None, value: Expr::Str("Call to undefined method".into()) }])));
+        Some(Expr::Match(Box::new(subject), arms, Some(Box::new(missing))))
+    })
+}
+
+pub fn closed_sets(tables: &BTreeMap<String, crate::migrations::TableDef>) -> BTreeMap<String, Vec<String>> {
+    let mut seen: BTreeMap<String, Option<Vec<String>>> = BTreeMap::new();
+    for table in tables.values() {
+        for column in table.columns.iter().filter(|c| !c.values.is_empty()) {
+            seen.entry(column.name.clone())
+                .and_modify(|v| {
+                    if v.as_ref() != Some(&column.values) {
+                        *v = None;
+                    }
+                })
+                .or_insert_with(|| Some(column.values.clone()));
+        }
+    }
+    seen.into_iter().filter_map(|(k, v)| v.map(|v| (k, v))).collect()
 }
 
 pub(super) const MORPH_AS: &str = "__morph_as";

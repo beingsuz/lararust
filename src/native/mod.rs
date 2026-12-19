@@ -87,6 +87,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     write_enums(&schema, rust_app, &mut report)?;
     *report.dir_totals.entry("app/Enums".into()).or_default() += 0;
     let _ = &enum_methods;
+    let closed = events::closed_sets(&tables);
     let mut classes = BTreeMap::new();
     for model in &probe.models {
         if !schema.models.contains_key(&model.short) {
@@ -94,7 +95,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         }
         let path = php_app.join("app/Models").join(format!("{}.php", model.short));
         let Ok(source) = std::fs::read_to_string(&path) else { continue };
-        if let Some(class) = ast::parse_class(&source) {
+        if let Some(class) = ast::parse_class(&source).map(|c| events::rewrite(c, &closed)) {
             if let Some(info) = schema.models.get_mut(&model.short) {
                 declare(info, &class);
                 for c in &class.consts {
@@ -186,7 +187,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         if let Some(info) = schema.models.get_mut(&app.key) {
             info.param_hints = hints;
         }
-        class_plans.push((app, plan, events::rewrite(synthetic(&app.class))));
+        class_plans.push((app, plan, events::rewrite(synthetic(&app.class), &closed)));
     }
     let helper_plan = extensions::adjust(&mut schema, &mut class_plans);
     let prepared = extensions::prepare_all(&mut schema, &mut exts);
@@ -1607,6 +1608,8 @@ fn unify_returns(returns: &[Ty]) -> Result<Ty, Gap> {
         ty = match ty {
             None => Some(r),
             Some(t) if t == r => Some(t),
+            Some(Ty::Opt(inner)) if *inner == Ty::Infer => Some(if r.is_opt() { r } else { Ty::Opt(Box::new(r)) }),
+            Some(t) if r == Ty::Opt(Box::new(Ty::Infer)) => Some(if t.is_opt() { t } else { Ty::Opt(Box::new(t)) }),
             Some(Ty::Opt(inner)) if *inner == r => Some(Ty::Opt(inner)),
             Some(t) if Ty::Opt(Box::new(t.clone())) == r => Some(r),
             Some(t) => return Err(Gap::Untyped(format!("returns both {t} and {r}"))),
