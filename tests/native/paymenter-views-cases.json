@@ -137,7 +137,7 @@
      "category_id": 1,
      "name": "Starter <VPS>",
      "allow_quantity": "disabled",
-     "hidden": 0
+     "hidden": false
     }
    },
    {
@@ -204,7 +204,7 @@
      "category_id": 1,
      "name": "Starter <VPS>",
      "allow_quantity": "disabled",
-     "hidden": 0,
+     "hidden": false,
      "email_template": "Your **{{ $service->product->name }}** is ready.\n\n@if($service->product->name)\n- login at {{ url('/panel') }}\n@endif"
     }
    },
@@ -263,7 +263,7 @@
      "category_id": 1,
      "name": "Starter <VPS>",
      "allow_quantity": "disabled",
-     "hidden": 0
+     "hidden": false
     }
    },
    {
@@ -321,7 +321,7 @@
      "category_id": 1,
      "name": "Starter <VPS>",
      "allow_quantity": "disabled",
-     "hidden": 0
+     "hidden": false
     }
    },
    {
@@ -379,7 +379,7 @@
      "category_id": 1,
      "name": "Starter <VPS>",
      "allow_quantity": "disabled",
-     "hidden": 0
+     "hidden": false
     }
    },
    {
@@ -473,7 +473,7 @@
      "category_id": 1,
      "name": "Starter VPS",
      "allow_quantity": "disabled",
-     "hidden": 0
+     "hidden": false
     }
    },
    {
@@ -686,8 +686,8 @@
     "values": {
      "user_id": 1,
      "notification_template_id": 3,
-     "mail_enabled": 0,
-     "in_app_enabled": 1
+     "mail_enabled": false,
+     "in_app_enabled": true
     }
    }
   ]
@@ -780,7 +780,7 @@
      "category_id": 1,
      "name": "VPS",
      "allow_quantity": "disabled",
-     "hidden": 0
+     "hidden": false
     }
    }
   ],
@@ -844,7 +844,7 @@
      "category_id": 1,
      "name": "VPS",
      "allow_quantity": "disabled",
-     "hidden": 0
+     "hidden": false
     }
    }
   ],

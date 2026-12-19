@@ -262,7 +262,7 @@ fn template_rows(php_app: &Path, overrides: &BTreeMap<String, serde_json::Map<St
         let mut values = serde_json::Map::new();
         values.insert("id".into(), Value::from(index + 1));
         values.insert("key".into(), Value::String(key.clone()));
-        values.insert("enabled".into(), Value::from(1));
+        values.insert("enabled".into(), Value::Bool(true));
         for (f, value) in fields {
             if let (Some(Expr::Str(f)), Expr::Str(text)) = (f, value) {
                 values.insert(f, Value::String(text));
