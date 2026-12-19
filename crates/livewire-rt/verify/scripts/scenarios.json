@@ -724,5 +724,108 @@
     }
    ]
   ]
+ ],
+ "widgets": [
+  [
+   "get",
+   "/login",
+   "quiet"
+  ],
+  [
+   "update",
+   "auth.login",
+   {
+    "email": "alice@example.test",
+    "password": "secret123"
+   },
+   [
+    {
+     "method": "submit",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "get",
+   "/probe/widgets"
+  ],
+  [
+   "update",
+   "invoices.widget",
+   {},
+   [
+    {
+     "method": "$refresh",
+     "params": []
+    }
+   ]
+  ]
+ ],
+ "reset": [
+  [
+   "sql",
+   "delete from password_reset_tokens; insert into password_reset_tokens values ('e2emxtv02w852@example.test','$2y$10$C6NBkK3xTfja5Vho8ALeOuQMmdSm2MHbP2ZYaclTE4sEm2fjBlbzq',datetime('now'));"
+  ],
+  [
+   "get",
+   "/password/reset/gentoken456?email=e2emxtv02w852%40example.test"
+  ],
+  [
+   "update",
+   "auth.password.reset",
+   {
+    "password": "short",
+    "password_confirmation": "short"
+   },
+   [
+    {
+     "method": "submit",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   "auth.password.reset",
+   {
+    "password": "newpassword9",
+    "password_confirmation": "different9"
+   },
+   [
+    {
+     "method": "submit",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   "auth.password.reset",
+   {
+    "email": "x@example.test"
+   },
+   []
+  ],
+  [
+   "update",
+   "auth.password.reset",
+   {
+    "password_confirmation": "newpassword9"
+   },
+   [
+    {
+     "method": "submit",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "query",
+   "select count(*) from password_reset_tokens"
+  ],
+  [
+   "query",
+   "select count(*) from user_sessions where user_id=3"
+  ]
  ]
 }
