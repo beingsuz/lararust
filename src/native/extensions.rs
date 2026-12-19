@@ -918,6 +918,9 @@ fn adapter(spec: &Spec, sig: &Signature) -> Result<String, String> {
         (a, b) if a == b => None,
         (Ty::StrRef, Ty::Str) => Some("|v| v.to_owned()"),
         (Ty::Unit, Ty::Bool) => Some("|()| false"),
+        (Ty::Opt(inner), Ty::Str) if **inner == Ty::Str => {
+            Some("|v| v.ok_or_else(|| laravel::Error::msg(\"the decoded response has no value at the returned key\"))")
+        }
         (a, b) => return Err(format!("returns {a}, the trait expects {b}")),
     };
     if !spec.is_async {
@@ -928,6 +931,7 @@ fn adapter(spec: &Spec, sig: &Signature) -> Result<String, String> {
     }
     Ok(match (sig.fallible || sig.is_async, convert) {
         (true, None) => call,
+        (true, Some(f)) if f.contains("ok_or_else") => format!("{call}.and_then({f})"),
         (true, Some(f)) => format!("{call}.map({f})"),
         (false, None) => format!("Ok({call})"),
         (false, Some(f)) => format!("Ok(({f})({call}))"),
@@ -971,14 +975,14 @@ pub fn emit(
         for m in &base.class.methods {
             report.total += 1;
             *report.dir_totals.entry(base.dir.clone()).or_default() += 1;
-            report.hooks.push((base.key.clone(), m.name.clone(), "replaced by the GatewayExtension/ServerExtension traits".into()));
+            report.notes.insert(format!("{}::{} is replaced by the GatewayExtension/ServerExtension traits", base.key, m.name));
         }
     }
     if let Some(plan) = helper {
         for (method, how) in plan.replaced {
             report.total += 1;
             *report.dir_totals.entry("app/Helpers".into()).or_default() += 1;
-            report.hooks.push((HELPER.into(), method, format!("replaced by {how}")));
+            report.notes.insert(format!("{HELPER}::{method} is replaced by {how}"));
         }
         report.notes.extend(plan.notes);
     }
