@@ -300,7 +300,11 @@ impl<'a> Resources<'a> {
             (Ty::Timestamp | Ty::Date, other) => Err(format!("{} cast {other:?}", base)),
             (Ty::Bool, Some("bool" | "boolean")) => Ok(format!("&{place}")),
             (Ty::Bool, None) => Ok(if optional { format!("{place}.map(Flag)") } else { format!("Flag({place})") }),
-            (Ty::Decimal, None) => Ok(wrap("Number")),
+            (Ty::Decimal, None) => Ok(match self.probe.decimal_scale(model, name) {
+                Some(places) if optional => format!("{place}.as_ref().map(|value| Scaled(value, {places}))"),
+                Some(places) => format!("Scaled(&{place}, {places})"),
+                None => wrap("Number"),
+            }),
             (Ty::Decimal, Some(cast)) if cast.starts_with("decimal:") => {
                 match cast["decimal:".len()..].parse::<i64>() {
                     Ok(places) if optional => Ok(format!("{place}.as_ref().map(|value| Scaled(value, {places}))")),

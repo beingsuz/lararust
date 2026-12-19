@@ -21,6 +21,7 @@ pub struct Audited {
     pub morph: String,
     pub columns: Vec<(String, String, Ty)>,
     pub hooked: Vec<String>,
+    pub scales: BTreeMap<String, i64>,
 }
 
 fn data_ty(resource: &Resource, field: &Field) -> (String, Ty) {
@@ -510,7 +511,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         Some(Ok(audited)) => {
             let mut raw = Vec::new();
             for (column, field, ty) in &audited.columns {
-                raw.push(format!("        ({}, {}),", rust_string(column), super::super::http::write::raw_value("record", field, ty)?));
+                raw.push(format!("        ({}, {}),", rust_string(column), super::super::http::write::raw_value("record", field, ty, audited.scales.get(column).copied())?));
             }
             let _ = write!(
                 helpers,

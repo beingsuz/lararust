@@ -155,6 +155,13 @@ pub struct Column {
 }
 
 impl Probe {
+    pub fn decimal_scale(&self, model: &str, column: &str) -> Option<i64> {
+        let table = &self.models.iter().find(|m| m.short == model)?.table;
+        let kind = &self.schema.iter().find(|t| &t.name == table)?.columns.iter().find(|c| c.name == column)?.kind;
+        let inner = kind.strip_prefix("decimal(").or_else(|| kind.strip_prefix("numeric("))?;
+        inner.split(')').next()?.split_once(',')?.1.trim().parse().ok()
+    }
+
     /// Migrate a scratch SQLite database for the app, then run the probe against it.
     pub fn run(app: &Path, database: &Path) -> Result<Self> {
         php::fresh_database(app, database, true)?;
@@ -216,5 +223,28 @@ impl Route {
         self.middleware.iter().any(|m| m == "api")
             || self.uri == "api"
             || self.uri.starts_with("api/")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Probe;
+
+    #[test]
+    fn decimal_scale_follows_the_probed_column_type() {
+        let probe: Probe = serde_json::from_value(serde_json::json!({
+            "models": [{ "short": "Price", "table": "prices" }],
+            "schema": [{ "name": "prices", "columns": [
+                { "name": "mysql", "type": "decimal(17,2)" },
+                { "name": "pgsql", "type": "numeric(10, 3)" },
+                { "name": "unsigned", "type": "decimal(8,4) unsigned" },
+                { "name": "sqlite", "type": "numeric" },
+            ] }],
+        }))
+        .expect("probe");
+        assert_eq!(probe.decimal_scale("Price", "mysql"), Some(2));
+        assert_eq!(probe.decimal_scale("Price", "pgsql"), Some(3));
+        assert_eq!(probe.decimal_scale("Price", "unsigned"), Some(4));
+        assert_eq!(probe.decimal_scale("Price", "sqlite"), None);
     }
 }
