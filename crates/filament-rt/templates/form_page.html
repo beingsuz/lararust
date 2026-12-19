@@ -1,0 +1,66 @@
+<div
+class="fi-page {{ page_class }} fi-resource-{{ resource.slug }}{{ record_class }}"
+>
+<div class="fi-page-header-main-ctn">
+<header
+class="fi-header fi-header-has-breadcrumbs"
+>
+<div>
+<nav
+class="fi-breadcrumbs" aria-label="Breadcrumb"
+>
+<ol class="fi-breadcrumbs-list">
+{% for crumb in breadcrumbs %}<li class="fi-breadcrumbs-item">
+{% if not loop.first %}{% include "filament/icons/breadcrumb_separators.html" %}{% endif %}
+{% if crumb.url %}<a
+href="{{ crumb.url }}" wire:navigate
+class="fi-breadcrumbs-item-label"
+>
+{{ crumb.label }}
+</a>{% else %}<span
+aria-current="page" class="fi-breadcrumbs-item-label"
+>
+{{ crumb.label }}
+</span>{% endif %}
+</li>
+{% endfor %}</ol>
+</nav>
+<h1 class="fi-header-heading">
+{{ heading }}
+</h1>
+</div>
+{% if header_actions %}{% include "filament/header_actions.html" %}{% endif %}
+</header>
+<div class="fi-page-main">
+<div class="fi-page-content">
+<div x-data="filamentSchema({ livewireId: '{{ id }}', schemaKey: 'content' })" x-on:form-validation-error.window="handleFormValidationError" x-on:reset-schema-component-state.window="handleClientSideStateReset" class="fi-grid fi-sc fi-sc-has-gap" style="--cols-default: repeat(1, minmax(0, 1fr));">
+<div x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:null,\u0022exposedMethods\u0022:[],\u0022path\u0022:\u0022\u0022,\u0022containerPath\u0022:\u0022\u0022}'))"
+class="fi-grid-col" style="--col-span-default: span 1 / span 1;">
+<div
+class="fi-sc-component"
+>
+<form id="form" wire:submit="{{ submit }}" class="fi-sc-form">
+<div class="fi-grid fi-sc fi-sc-has-gap" style="--cols-default: repeat(1, minmax(0, 1fr));">
+<div x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:null,\u0022exposedMethods\u0022:[],\u0022path\u0022:\u0022\u0022,\u0022containerPath\u0022:\u0022\u0022}'))"
+class="fi-grid-col" style="--col-span-default: span 1 / span 1;">
+<div
+class="fi-sc-component"
+>
+<div x-data="filamentSchema({ livewireId: '{{ id }}', schemaKey: 'form' })" x-on:form-validation-error.window="handleFormValidationError" x-on:reset-schema-component-state.window="handleClientSideStateReset" class="fi-grid{% if form_columns > 1 %} lg:fi-grid-cols{% endif %} fi-sc fi-sc-has-gap" style="{% if form_columns > 1 %}--cols-lg: repeat({{ form_columns }}, minmax(0, 1fr)); {% endif %}--cols-default: repeat(1, minmax(0, 1fr));">
+{% for field in fields %}{% include "filament/fields/" ~ field.kind ~ ".html" %}{% endfor %}
+</div>
+</div>
+</div>
+</div>
+<div class="fi-grid fi-sc fi-sc-has-gap" style="--cols-default: repeat(1, minmax(0, 1fr));">
+{% include "filament/form_actions.html" %}
+</div>
+</form>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+{% include "filament/action_modals.html" %}
+</div>

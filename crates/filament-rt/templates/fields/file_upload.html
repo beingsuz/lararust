@@ -1,0 +1,129 @@
+<div wire:partial="schema-component::{{ field.key }}"
+x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:\u0022{{ field.key }}\u0022,\u0022exposedMethods\u0022:[\u0022deleteUploadedFile\u0022,\u0022removeUploadedFile\u0022,\u0022reorderUploadedFiles\u0022,\u0022getUploadedFiles\u0022],\u0022path\u0022:\u0022{{ field.path }}\u0022,\u0022containerPath\u0022:\u0022data\u0022}'))"
+wire:key="{{ id }}.{{ field.key }}" class="fi-grid-col" style="{% if field.span_full %}--col-span-default: 1 / -1;{% else %}--col-span-default: span 1 / span 1;{% endif %}">
+<div
+class="fi-sc-component"
+>
+<div data-field-wrapper class="fi-fo-field">
+<div
+class="fi-fo-field-label-col">
+<div
+class="fi-fo-field-label-ctn">
+<div id="{{ field.key }}-label"
+class="fi-fo-field-label"
+>
+<span class="fi-fo-field-label-content">
+{{ field.label }}{% if field.required %}<sup aria-hidden="true" class="fi-fo-field-label-required-mark">*</sup>{% endif %} </span>
+</div>
+</div>
+</div>
+<div class="fi-fo-field-content-col">
+<div
+x-data="{ isLoading: true }"
+x-on:async-component-ready.stop="isLoading = false"
+x-bind:data-loading="isLoading"
+data-loading="true"
+wire:key="{{ id }}.{{ field.key }}.{{ field.hash }}.loading"
+class="fi-async-component"
+>
+<div
+x-show="isLoading"
+role="status"
+aria-live="polite"
+aria-busy="true"
+x-bind:aria-busy="isLoading ? 'true' : 'false'"
+class="fi-async-component-loading"
+>
+<span class="fi-sr-only">Loading...</span>
+<div aria-hidden="true" class="fi-loading-placeholder-content">
+<span aria-hidden="true" class="fi-loading-placeholder">
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-sm fi-loading-indicator-default"></svg>
+<span>Loading...</span>
+</span>
+</div>
+</div>
+<div
+hidden
+data-field-accessibility
+data-preserve-filepond-description></div>
+<div
+x-bind:inert="isLoading"
+x-bind:aria-hidden="isLoading"
+inert
+aria-hidden="true"
+x-load
+x-load-src="{{ base }}/js/filament/forms/components/file-upload.js?v=5.12.5.0"
+x-data="fileUploadFormComponent({
+acceptedFileTypes: {{ field.accepted_js | safe }},
+automaticallyCropImagesAspectRatio: null,
+automaticallyOpenImageEditorForAspectRatio: null,
+automaticallyResizeImagesMode: null,
+automaticallyResizeImagesHeight: null,
+automaticallyResizeImagesWidth: null,
+canEditSvgs: true,
+confirmSvgEditingMessage: 'Editing SVG files is not recommended as it can result in quality loss when scaling.\\n Are you sure you want to continue?',
+disabledSvgEditingMessage: 'Editing SVG files is disabled as it can result in quality loss when scaling.',
+hasCircleCropper: false,
+hasImageEditor: false,
+imageEditorEmptyFillColor: null,
+imageEditorMode: 1,
+imageEditorViewportHeight: null,
+imageEditorViewportWidth: null,
+imagePreviewHeight: null,
+isAvatar: false,
+isDeletable: true,
+isDisabled: false,
+isDownloadable: false,
+isImageEditorExplicitlyEnabled: false,
+isMultiple: false,
+isOpenable: false,
+isPasteable: true,
+isPreviewable: true,
+isReorderable: false,
+isSvgEditingConfirmed: false,
+itemPanelAspectRatio: null,
+loadingIndicatorPosition: 'right',
+locale: 'en',
+maxFiles: null,
+maxFilesValidationMessage: null,
+maxParallelUploads: null,
+maxSize: null,
+mimeTypeMap: [],
+minSize: null,
+panelAspectRatio: null,
+panelLayout: 'compact',
+placeholder: null,
+removeUploadedFileButtonPosition: 'left',
+shouldAppendFiles: false,
+shouldAutomaticallyUpscaleImagesWhenResizing: true,
+shouldOrientImageFromExif: true,
+shouldTransformImage: false,
+state: $wire.$entangle('{{ field.path }}', false),
+statePath: '{{ field.path }}',
+uploadButtonPosition: 'right',
+uploadingMessage: 'Uploading file...',
+downloadActionLabel: 'Download',
+openActionLabel: 'Open in new tab',
+uploadProgressIndicatorPosition: 'right',
+})"
+wire:ignore
+wire:key="{{ id }}.{{ field.key }}.{{ field.hash }}"
+aria-labelledby="{{ field.key }}-label" id="{{ field.key }}" role="group" class="fi-fo-file-upload fi-async-component-content fi-align-start">
+<div class="fi-fo-file-upload-input-ctn">
+<input
+x-ref="input"
+aria-labelledby="{{ field.key }}-label" type="file" />
+</div>
+<div
+x-show="error"
+x-text="error"
+x-cloak
+role="alert"
+class="fi-fo-file-upload-error-message"
+></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>

@@ -1,0 +1,30 @@
+<div wire:partial="schema-component::{{ field.key }}"
+x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:\u0022{{ field.key }}\u0022,\u0022exposedMethods\u0022:[],\u0022path\u0022:\u0022{{ field.path }}\u0022,\u0022containerPath\u0022:\u0022data\u0022}'))"
+wire:key="{{ id }}.{{ field.key }}" class="fi-grid-col" style="{% if field.span_full %}--col-span-default: 1 / -1;{% else %}--col-span-default: span 1 / span 1;{% endif %}">
+<div
+class="fi-sc-component"
+>
+<div data-field-wrapper class="fi-fo-field">
+<div
+class="fi-fo-field-label-col">
+<div
+class="fi-fo-field-label-ctn">
+<label for="{{ field.key }}"
+class="fi-fo-field-label"
+>
+<span class="fi-fo-field-label-content">
+{{ field.label }}{% if field.required %}<sup aria-hidden="true" class="fi-fo-field-label-required-mark">*</sup>{% endif %} </span>
+</label>
+</div>
+</div>
+<div class="fi-fo-field-content-col">
+<div x-on:focus-input.stop="$el.querySelector('input')?.focus()" class="fi-fo-text-input fi-input-wrp{% if field.error %} fi-invalid{% endif %}">
+<div class="fi-input-wrp-content-ctn">
+<input id="{{ field.key }}" {% if field.error %}aria-describedby="{{ field.key }}-error" aria-invalid="true" {% endif %}{% if field.max_length %}maxlength="{{ field.max_length }}" {% endif %}{% if field.required %}required="required" {% endif %}type="text" wire:model{{ field.model }}="{{ field.path }}" class="fi-input" />
+</div>
+</div>
+{% if field.error %}<p id="{{ field.key }}-error" data-validation-error class="fi-fo-field-wrp-error-message"> {{ field.error }} </p>{% endif %}
+</div>
+</div>
+</div>
+</div>

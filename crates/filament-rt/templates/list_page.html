@@ -1,0 +1,177 @@
+<div
+class="fi-page {{ page_class }} fi-resource-{{ resource.slug }}{{ record_class }}"
+>
+<div class="fi-page-header-main-ctn">
+<header
+class="fi-header fi-header-has-breadcrumbs"
+>
+<div>
+<nav
+class="fi-breadcrumbs" aria-label="Breadcrumb"
+>
+<ol class="fi-breadcrumbs-list">
+{% for crumb in breadcrumbs %}<li class="fi-breadcrumbs-item">
+{% if not loop.first %}{% include "filament/icons/breadcrumb_separators.html" %}{% endif %}
+{% if crumb.url %}<a
+href="{{ crumb.url }}" wire:navigate
+class="fi-breadcrumbs-item-label"
+>
+{{ crumb.label }}
+</a>{% else %}<span
+aria-current="page" class="fi-breadcrumbs-item-label"
+>
+{{ crumb.label }}
+</span>{% endif %}
+</li>
+{% endfor %}</ol>
+</nav>
+<h1 class="fi-header-heading">
+{{ heading }}
+</h1>
+</div>
+{% if header_actions %}{% include "filament/header_actions.html" %}{% endif %}
+</header>
+<div class="fi-page-main">
+<div class="fi-page-content">
+<div x-data="filamentSchema({ livewireId: '{{ id }}', schemaKey: 'content' })" x-on:form-validation-error.window="handleFormValidationError" x-on:reset-schema-component-state.window="handleClientSideStateReset" class="fi-grid fi-sc fi-sc-has-gap" style="--cols-default: repeat(1, minmax(0, 1fr));">
+<div x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:null,\u0022exposedMethods\u0022:[],\u0022path\u0022:\u0022\u0022,\u0022containerPath\u0022:\u0022\u0022}'))"
+class="fi-grid-col" style="--col-span-default: span 1 / span 1;">
+<div
+class="fi-sc-component"
+>
+<div
+x-data="filamentTable({
+areGroupsCollapsedByDefault: false,
+canTrackDeselectedRecords: true,
+currentSelectionLivewireProperty: null,
+maxSelectableRecords: null,
+reorderMessage: ':label moved to position :position of :count.',
+selectsCurrentPageOnly: false,
+})"
+class="fi-ta">
+<input
+type="hidden"
+value="{{ table.total }}"
+x-ref="allSelectableRecordsCount"
+/>
+<div
+class="fi-ta-ctn fi-ta-ctn-with-footer fi-ta-ctn-with-header"
+>
+<div class="fi-ta-main">
+<div
+wire:key="{{ id }}.table.header.visible"
+class="fi-ta-header-ctn"
+>
+<div
+wire:key="{{ id }}.table.header-toolbar.visible"
+class="fi-ta-header-toolbar"
+>
+<div class="fi-ta-actions fi-align-start fi-wrapped">
+</div>
+{% if table.searchable %}<div>
+<div x-id="['input']" class="fi-ta-search-field"><label x-bind:for="$id('input')" class="fi-sr-only">Search</label> <div
+wire:loading.class.delay.default="fi-loading" wire:target="tableSearch" class="fi-input-wrp">
+<div
+x-on:click="! $event.target.closest('.fi-input-wrp-actions') && $dispatch('focus-input')" class="fi-input-wrp-prefix fi-input-wrp-prefix-has-content fi-inline">
+{% include "filament/icons/search.html" %}{% include "filament/icons/loading.html" %}</div>
+<div
+class="fi-input-wrp-content-ctn"><input class="fi-input fi-input-has-inline-prefix" autocomplete="off" maxlength="1000" placeholder="Search" type="search" wire:key="{{ id }}.table.tableSearch.field.input" wire:model.live.debounce.500ms="tableSearch" x-bind:id="$id('input')" x-on:keyup="$event.key === 'Enter' && $wire.$refresh()" /></div>
+</div>
+</div>
+</div>
+{% endif %}</div>
+</div>
+{% if table.search %}<div class="fi-ta-filter-indicators"><div><span class="fi-ta-filter-indicators-label"> Active filters </span><div class="fi-ta-filter-indicators-badges-ctn" role="list"><span class="fi-color fi-color-primary fi-text-color-600 dark:fi-text-color-200 fi-badge fi-size-md" role="listitem"><span class="fi-badge-label-ctn"><span class="fi-badge-label"> Search: {{ table.search }} </span></span><button data-prevent-disabled-clicks type="button" class="fi-badge-delete-btn" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" wire:loading.class.delay.default="fi-loading" wire:target="removeTableFilter" wire:click="resetTableSearch"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-xs fi-loading-indicator-default"></svg><span aria-hidden="true" class="fi-badge-delete-btn-icon"></span><span class="fi-sr-only">Remove filter</span></button></span></div></div><button x-tooltip="{ content: 'Remove all filters', theme: $store.theme, allowHTML: false, }" aria-label="Remove all filters" type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" wire:loading.class.delay.default="fi-loading" wire:target="removeTableFilters,removeTableFilter" class="fi-ac-icon-btn-action fi-icon-btn fi-size-sm" wire:click="removeTableFilters"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default"></svg><svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon"><path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z"/></svg></button></div>
+{% endif %}<div
+wire:loading.attr="aria-busy"
+wire:target="activeTab,applyTableFilters,gotoPage,nextPage,previousPage,removeTableFilter,removeTableFilters,reorderTable,resetTableColumnSearch,resetTableFiltersForm,resetTableSearch,setPage,sortTable,tableColumnSearches,tableFilters,tableGrouping,tableRecordsPerPage,tableSearch,tableSort,toggleTableReordering"
+class="fi-ta-content-ctn fi-fixed-positioning-context"
+>
+<div
+role="status"
+aria-live="polite"
+aria-atomic="true"
+class="fi-sr-only"
+>
+{{ table.total }} result{% if table.total != 1 %}s{% endif %} </div>
+<div
+wire:loading.delay.default.block
+wire:target="activeTab,applyTableFilters,gotoPage,nextPage,previousPage,removeTableFilter,removeTableFilters,reorderTable,resetTableColumnSearch,resetTableFiltersForm,resetTableSearch,setPage,sortTable,tableColumnSearches,tableFilters,tableGrouping,tableRecordsPerPage,tableSearch,tableSort,toggleTableReordering"
+role="status"
+aria-live="polite"
+data-testid="table-loading-state"
+class="fi-sr-only"
+>
+Loading... </div>
+{% if table.rows %}<table
+aria-label="{{ resource.plural }}"
+class="fi-ta-table"
+>
+<thead>
+<tr>
+{% for column in table.columns %}<th
+{% if column.sortable %}aria-sort="{{ column.aria_sort }}"
+{% endif %}scope="col"
+class="fi-ta-header-cell fi-ta-header-cell-{{ column.css }}{% if column.sorted %} fi-ta-header-cell-sorted{% endif %}">
+{% if column.sortable %}<button type="button"
+data-prevent-disabled-clicks
+wire:click="sortTable('{{ column.name }}')"
+wire:loading.attr="aria-disabled"
+wire:loading.class="fi-disabled"
+wire:target="activeTab,applyTableFilters,gotoPage,nextPage,previousPage,removeTableFilter,removeTableFilters,reorderTable,resetTableColumnSearch,resetTableFiltersForm,resetTableSearch,setPage,sortTable,tableColumnSearches,tableFilters,tableGrouping,tableRecordsPerPage,tableSearch,tableSort,toggleTableReordering"
+class="fi-ta-header-cell-sort-btn"
+>
+{{ column.label }}
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" wire:loading.class.delay.default="fi-loading" wire:target="sortTable('{{ column.name }}')" class="fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default"></svg>
+{% if column.sorted == "asc" %}{% include "filament/icons/chevron_up.html" %}{% else %}{% include "filament/icons/chevron_down.html" %}{% endif %}</button>
+{% else %}{{ column.label }}
+{% endif %}</th>
+{% endfor %}<th
+aria-label="Action"
+scope="col"
+class="fi-ta-actions-header-cell fi-ta-empty-header-cell"
+></th>
+</tr>
+</thead>
+<tbody
+class="fi-ta-records"
+>
+{% for row in table.rows %}<tr
+wire:key="{{ id }}.table.records.{{ row.key }}"
+class="fi-ta-row{% if row.url %} fi-clickable{% endif %}"
+>
+{% for cell in row.cells %}<td
+wire:key="{{ id }}.table.record.{{ row.key }}.column.{{ cell.name }}"
+class="fi-ta-cell fi-ta-cell-{{ cell.css }}">
+{% if row.url %}<a href="{{ row.url }}" x-on:click="if (! ($event.altKey || $event.ctrlKey || $event.metaKey || $event.shiftKey)) { $event.preventDefault(); Alpine.navigate($el.getAttribute('href')) }" class="fi-ta-col"
+>
+<div class="fi-ta-text fi-ta-text-item fi-size-sm">{{ cell.text }}</div> </a>
+{% else %}<div class="fi-ta-col"><div class="fi-ta-text fi-ta-text-item fi-size-sm">{{ cell.text }}</div></div>
+{% endif %}</td>
+{% endfor %}<td class="fi-ta-cell">
+<div
+class="fi-ta-actions "
+>
+{% for action in row.actions %}<a href="{{ action.url }}" wire:navigate wire:key="{{ id }}.actions.{{ action.name }}.{{ action.hash }}" class="fi-ac-link-action fi-link fi-size-sm fi-color fi-color-primary fi-text-color-600 dark:fi-text-color-300">
+{% include "filament/icons/pencil_square.html" %}
+<span class="fi-link-label">
+{{ action.label }} </span>
+</a>
+{% endfor %}</div>
+</td>
+</tr>
+{% endfor %}</tbody>
+</table>
+{% else %}{% include "filament/table_empty.html" %}{% endif %}
+</div>
+{% include "filament/pagination.html" %}
+</div>
+</div>
+{% include "filament/action_modals.html" %}
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>

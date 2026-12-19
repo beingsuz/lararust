@@ -1,0 +1,120 @@
+<div wire:partial="schema-component::{{ field.key }}"
+x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:\u0022{{ field.key }}\u0022,\u0022exposedMethods\u0022:[\u0022getOptionLabel\u0022,\u0022getSearchResultsForJs\u0022,\u0022getOptionsForJs\u0022,\u0022getOptionLabelsForJs\u0022],\u0022path\u0022:\u0022{{ field.path }}\u0022,\u0022containerPath\u0022:\u0022data\u0022}'))"
+wire:key="{{ id }}.{{ field.key }}" class="fi-grid-col" style="{% if field.span_full %}--col-span-default: 1 / -1;{% else %}--col-span-default: span 1 / span 1;{% endif %}">
+<div
+class="fi-sc-component"
+>
+<div data-field-wrapper class="fi-fo-select-wrp fi-fo-field">
+<div
+class="fi-fo-field-label-col">
+<div
+class="fi-fo-field-label-ctn">
+<label for="{{ field.key }}"
+class="fi-fo-field-label"
+>
+<span class="fi-fo-field-label-content">
+{{ field.label }}{% if field.required %}<sup aria-hidden="true" class="fi-fo-field-label-required-mark">*</sup>{% endif %} </span>
+</label>
+</div>
+</div>
+<div class="fi-fo-field-content-col">
+<div x-on:focus-input.stop="$el.querySelector('.fi-select-input-btn')?.focus()" class="fi-fo-select fi-input-wrp{% if field.error %} fi-invalid{% endif %}">
+<div class="fi-input-wrp-content-ctn">
+<div
+x-data="{ isLoading: true }"
+x-on:async-component-ready.stop="isLoading = false"
+x-bind:data-loading="isLoading"
+data-loading="true"
+wire:key="{{ id }}.{{ field.key }}.{{ field.hash }}.loading"
+class="fi-async-component"
+>
+<div
+x-show="isLoading"
+role="status"
+aria-live="polite"
+aria-busy="true"
+x-bind:aria-busy="isLoading ? 'true' : 'false'"
+class="fi-async-component-loading"
+>
+<span class="fi-sr-only">Loading...</span>
+<div aria-hidden="true" class="fi-loading-placeholder-content">
+<span aria-hidden="true" class="fi-loading-placeholder">
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-sm fi-loading-indicator-default"></svg>
+<span>Loading...</span>
+</span>
+</div>
+</div>
+<div
+class="fi-hidden"
+data-select-accessibility="{&quot;aria-describedby&quot;:null,&quot;aria-invalid&quot;:null,&quot;aria-required&quot;:null}"
+x-data="{
+isDisabled: false,
+init() {
+const container = $el.nextElementSibling
+container.dispatchEvent(
+new CustomEvent('set-select-property', {
+detail: { isDisabled: this.isDisabled },
+}),
+)
+},
+}"
+></div>
+<div
+x-bind:inert="isLoading"
+x-bind:aria-hidden="isLoading"
+inert
+aria-hidden="true"
+x-load
+x-load-src="{{ base }}/js/filament/forms/components/select.js?v=5.12.5.0"
+x-data="selectFormComponent({
+canOptionLabelsWrap: true,
+canSelectPlaceholder: true,
+clearButtonLabel: 'Clear selection',
+errorMessage: 'The options could not be loaded. Please try again.',
+hasDynamicOptions: true,
+hasDynamicSearchResults: true,
+hasInitialNoOptionsMessage: true,
+id: '{{ field.key }}',
+initialOptionLabel: {{ field.initial_label_js | safe }},
+initialOptionLabels: [],
+initialState: {{ field.initial_state_js | safe }},
+isAutofocused: false,
+isDisabled: false,
+isHtmlAllowed: false,
+isMultiple: false,
+isReorderable: false,
+isSearchable: {{ field.searchable_js | safe }},
+key: '{{ field.key }}',
+livewireId: '{{ id }}',
+loadingMessage: 'Loading...',
+maxItems: null,
+maxItemsMessage: 'Only can be selected.',
+noOptionsMessage: 'No options available.',
+noSearchResultsMessage: 'No options match your search.',
+options: [],
+optionsLimit: 50,
+placeholder: 'Select an option',
+position: null,
+removeButtonLabel: 'Remove :label',
+searchDebounce: 1000,
+searchingMessage: 'Searching...',
+searchLabel: 'Search',
+searchPrompt: 'Start typing to search',
+searchableOptionFields: JSON.parse('[\u0022label\u0022]'),
+state: $wire.$entangle('{{ field.path }}', false),
+statePath: '{{ field.path }}',
+})"
+wire:ignore
+wire:key="{{ id }}.{{ field.key }}.{{ field.hash }}"
+x-on:set-select-property="$event.detail.isDisabled ? select.disable() : select.enable()"
+class="fi-select-input fi-async-component-content">
+<div x-ref="select"></div>
+</div>
+</div>
+</div>
+</div>
+{% if field.error %}<p id="{{ field.key }}-error" data-validation-error class="fi-fo-field-wrp-error-message"> {{ field.error }} </p>{% endif %}
+</div>
+</div>
+</div>
+</div>

@@ -1,0 +1,9 @@
+<div
+wire:partial="action-modals"
+x-data="filamentActionModals({
+livewireId: '{{ id }}',
+})"
+style="height: 0"
+>
+{% if modal %}{% include "filament/modal.html" %}{% endif %}
+</div>

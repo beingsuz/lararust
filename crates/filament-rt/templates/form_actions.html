@@ -1,0 +1,38 @@
+<div wire:partial="schema-component::content.form-actions"
+x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:\u0022content.form-actions\u0022,\u0022exposedMethods\u0022:[],\u0022path\u0022:\u0022\u0022,\u0022containerPath\u0022:\u0022\u0022}'))"
+wire:key="{{ id }}.content.form-actions" class="fi-grid-col" style="--col-span-default: span 1 / span 1;">
+<div
+class="fi-sc-component"
+>
+<div
+id="content.form-actions" class="fi-sc-actions">
+<div
+class="fi-ac fi-align-start">
+<button x-bind:id="$id('key-bindings')"
+x-mousetrap.global.mod-s="document.getElementById($el.id)?.click()"
+x-data="filamentFormButton"
+x-bind:class="{ 'fi-processing': isProcessing }"
+x-bind:aria-busy="isProcessing"
+type="submit" wire:loading.class="fi-disabled" wire:loading.class.delay.default="fi-loading" wire:target="{{ submit }}" x-bind:aria-disabled="isProcessing || isLoading || isDisabled" class="fi-ac-btn-action fi-btn fi-size-md fi-color fi-color-primary fi-bg-color-600 hover:fi-bg-color-500 dark:fi-bg-color-600 dark:hover:fi-bg-color-500 fi-text-color-0 hover:fi-text-color-0 dark:fi-text-color-0 dark:hover:fi-text-color-0">
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default"></svg> <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-btn-processing-indicator fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default" x-cloak="x-cloak" x-show="isProcessing"></svg>
+<span x-show="! isProcessing">
+{{ submit_label }} </span>
+<span
+x-cloak
+x-show="isProcessing"
+x-text="processingMessage"
+></span>
+</button>
+{% if another %}<button x-bind:id="$id('key-bindings')"
+x-mousetrap.global.mod-shift-s="document.getElementById($el.id)?.click()"
+type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" class="fi-ac-btn-action fi-btn fi-size-md" wire:click="createAnother">
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" wire:loading.class.delay.default="fi-loading" wire:target="createAnother" class="fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default"></svg>
+Create &amp; create another
+</button>
+{% endif %}<button type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" class="fi-ac-btn-action fi-btn fi-size-md" x-on:click="document.referrer ? window.history.back() : Livewire.navigate({{ cancel_js | safe }})">
+Cancel
+</button>
+</div>
+</div>
+</div>
+</div>
