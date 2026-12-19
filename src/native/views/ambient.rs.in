@@ -1,0 +1,46 @@
+use laravel::http::{Next, Request, Response, middleware};
+
+use crate::models::User;
+
+pub async fn navigation_links(_user: Option<&User>) -> laravel::Result<serde_json::Value> {
+    Ok(serde_json::Value::Array(Vec::new()))
+}
+
+pub async fn navigation_account_dropdown_links(_user: Option<&User>) -> laravel::Result<serde_json::Value> {
+    Ok(serde_json::Value::Array(Vec::new()))
+}
+
+pub async fn navigation_dashboard_links(_user: Option<&User>) -> laravel::Result<serde_json::Value> {
+    Ok(serde_json::Value::Array(Vec::new()))
+}
+
+pub fn route_name(path: &str) -> Option<String> {
+    let segments: Vec<&str> = path.trim_matches('/').split('/').filter(|s| !s.is_empty()).collect();
+    super::context::ROUTES.iter().find_map(|(name, uri)| {
+        let pattern: Vec<&str> = uri.trim_matches('/').split('/').filter(|s| !s.is_empty()).collect();
+        let required = pattern.iter().filter(|p| !p.ends_with("?}")).count();
+        let fits = segments.len() >= required
+            && segments.len() <= pattern.len()
+            && pattern.iter().zip(&segments).all(|(p, s)| p.starts_with('{') || p == s);
+        fits.then(|| (*name).to_owned())
+    })
+}
+
+async fn context(request: &Request, user: Option<&User>) -> laravel::Result<super::context::Ambient> {
+    let path = request.path().trim_matches('/');
+    let path = if path.is_empty() { "/".to_owned() } else { path.to_owned() };
+    super::context::Ambient::load(user, request.session().ok(), route_name(request.path()), path, request.url(), request.full_url()).await
+}
+
+#[middleware]
+pub async fn share_guest(request: Request, next: Next) -> laravel::Result<Response> {
+    laravel::view::share("ambient", context(&request, None).await?);
+    Ok(next.run(request).await)
+}
+
+#[middleware]
+pub async fn share_user(request: Request, next: Next) -> laravel::Result<Response> {
+    let user: Option<User> = request.user().await?;
+    laravel::view::share("ambient", context(&request, user.as_ref()).await?);
+    Ok(next.run(request).await)
+}

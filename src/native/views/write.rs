@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::super::ast::{self, Expr};
-use super::{NOTIFY, Report, STORED, SUPPORT};
+use super::{AMBIENT, NOTIFY, Report, STORED, SUPPORT};
 use crate::naming::rust_string;
 use crate::probe::Probe;
 
@@ -23,6 +23,7 @@ pub(super) fn write(rust_app: &Path, php_app: &Path, outputs: &BTreeMap<String, 
     std::fs::write(dir.join("mod.rs"), SUPPORT)?;
     std::fs::write(dir.join("stored.rs"), STORED)?;
     std::fs::write(dir.join("notify.rs"), NOTIFY)?;
+    std::fs::write(dir.join("ambient.rs"), AMBIENT)?;
     if !dir.join("notifications.rs").exists() {
         std::fs::write(dir.join("notifications.rs"), "use super::notify::Template;\n")?;
     }
@@ -67,11 +68,14 @@ fn add_module(rust_app: &Path, module: &str) -> Result<()> {
 
 fn configure_app(rust_app: &Path) -> Result<()> {
     let path = rust_app.join("src/app.rs");
-    let code = std::fs::read_to_string(&path)?;
-    if code.contains("crate::views::configure") {
-        return Ok(());
+    let mut code = std::fs::read_to_string(&path)?;
+    if !code.contains("crate::views::ambient::share_user") {
+        code = code
+            .replacen("            middleware.web(|web| {\n                web.append(", "            middleware.append(crate::views::ambient::share_guest);\n            middleware.web(|web| {\n                web.append(crate::views::ambient::share_user)\n                    .append(", 1);
     }
-    let code = code.replacen("Application::configure()\n", "Application::configure()\n        .with_views(crate::views::configure)\n", 1);
+    if !code.contains("crate::views::configure") {
+        code = code.replacen("Application::configure()\n", "Application::configure()\n        .with_views(crate::views::configure)\n", 1);
+    }
     std::fs::write(path, code)?;
     Ok(())
 }

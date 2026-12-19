@@ -22,7 +22,7 @@ use self::component::Library;
 use self::convert::Converter;
 pub use self::discover::discover;
 use self::inventory::{Inventory, inventory};
-use self::expr::{Env, Sigs};
+use self::expr::{Env, Facts, Sigs};
 use self::mail::Data;
 use super::lower::Gap;
 use super::schema::Schema;
@@ -31,6 +31,7 @@ use crate::probe::Probe;
 const SUPPORT: &str = include_str!("support.rs.in");
 const STORED: &str = include_str!("stored.rs.in");
 const NOTIFY: &str = include_str!("notify.rs.in");
+const AMBIENT: &str = include_str!("ambient.rs.in");
 #[derive(Debug)]
 pub struct Outcome {
     pub view: String,
@@ -53,16 +54,36 @@ pub(super) struct Closure {
     tree: Tree,
 }
 
-pub(super) fn decimal_casts(probe: &Probe) -> BTreeMap<(String, String), i64> {
-    let mut out = BTreeMap::new();
+pub(super) fn facts(probe: &Probe, php_app: &Path) -> Facts {
+    let mut facts = Facts::default();
     for model in &probe.models {
         for (column, cast) in &model.casts {
             if let Some(places) = cast.strip_prefix("decimal:").and_then(|p| p.parse().ok()) {
-                out.insert((model.short.clone(), column.clone()), places);
+                facts.decimals.insert((model.short.clone(), column.clone()), places);
             }
         }
     }
-    out
+    if let Some(super::ast::Expr::Array(items)) = std::fs::read_to_string(php_app.join("config/app.php")).ok().and_then(|s| super::ast::parse_return(&s)) {
+        for (k, v) in items {
+            if let (Some(super::ast::Expr::Str(k)), Some(literal)) = (k, literal(&v)) {
+                facts.config.insert(format!("app.{k}"), literal);
+            }
+        }
+    }
+    facts
+}
+
+fn literal(e: &super::ast::Expr) -> Option<String> {
+    use super::ast::Expr;
+    Some(match e {
+        Expr::Str(s) => expr::string(s),
+        Expr::Int(i) => i.to_string(),
+        Expr::Bool(b) => b.to_string(),
+        Expr::Array(items) if items.iter().all(|(k, _)| k.is_none()) => {
+            format!("[{}]", items.iter().map(|(_, v)| literal(v)).collect::<Option<Vec<_>>>()?.join(", "))
+        }
+        _ => return None,
+    })
 }
 
 pub(super) fn convert_root(
@@ -74,7 +95,7 @@ pub(super) fn convert_root(
     fixed: &BTreeSet<String>,
     scope: BTreeMap<String, T>,
     mixed: bool,
-    decimals: &BTreeMap<(String, String), i64>,
+    facts: &Facts,
 ) -> Result<Closure, Gap> {
     let mut tree = Tree::default();
     for (name, ty) in roots {
@@ -85,7 +106,7 @@ pub(super) fn convert_root(
         let _ = id;
     }
     let mut helpers = BTreeSet::new();
-    let env = Env { schema, sigs, tree: &mut tree, scopes: vec![scope], helpers: &mut helpers, mixed_vars: mixed, decimals };
+    let env = Env { schema, sigs, tree: &mut tree, scopes: vec![scope], helpers: &mut helpers, mixed_vars: mixed, facts };
     let mut converter = Converter { lib, env, outputs: BTreeMap::new(), stack: Vec::new(), blocks: Vec::new() };
     for view in views {
         converter.view(view)?;
@@ -99,7 +120,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let probe: Probe = serde_json::from_str(&std::fs::read_to_string(rust_app.join(".lararust/probe.json"))?)?;
     let schema = &models.schema;
     let sigs: &Sigs = &models.signatures;
-    let decimals = decimal_casts(&probe);
+    let facts = facts(&probe, php_app);
     let mut found = discover(php_app);
     let notifications = mail::notifications(php_app, schema, sigs);
     for n in &notifications {
@@ -113,7 +134,11 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let lib = &found.lib;
     let mut outputs: BTreeMap<String, String> = BTreeMap::new();
     let mut contexts = String::new();
-    let accept = |closure: Closure, root: &str, kind: &str, report: &mut Report, outputs: &mut BTreeMap<String, String>, contexts: &mut String| {
+    let mut ambient = Tree::default();
+    let accept = |closure: Closure, root: &str, kind: &str, report: &mut Report, outputs: &mut BTreeMap<String, String>, contexts: &mut String, ambient: &mut Tree| {
+        if let Some(&id) = closure.tree.roots.get("ambient") {
+            context::merge(&closure.tree, id, ambient, None, "ambient");
+        }
         let shape = context::shape(&closure.tree);
         let emitted = match context::emit(root, &closure.tree, schema) {
             Ok(emitted) => {
@@ -159,9 +184,9 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         let fixed = BTreeSet::from(["body".to_owned()]);
         let mut views = vec!["components.mail.base".to_owned()];
         views.extend(n.parts.keys().map(|part| format!("notifications.{}.{part}", n.key)));
-        match convert_root(lib, schema, sigs, &views, &roots, &fixed, BTreeMap::new(), false, &decimals) {
+        match convert_root(lib, schema, sigs, &views, &roots, &fixed, BTreeMap::new(), false, &facts) {
             Ok(closure) => {
-                if let Some((emitted, shape)) = accept(closure, &root, "mail", &mut report, &mut outputs, &mut contexts) {
+                if let Some((emitted, shape)) = accept(closure, &root, "mail", &mut report, &mut outputs, &mut contexts, &mut ambient) {
                     sends.push(notify::Context {
                         key: n.key.clone(),
                         name: emitted.name,
@@ -179,9 +204,9 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         if !matches!(kind.as_str(), "page" | "layout" | "extension view") || view.starts_with("notifications.") {
             continue;
         }
-        match convert_root(lib, schema, sigs, std::slice::from_ref(view), &BTreeMap::new(), &BTreeSet::new(), BTreeMap::new(), false, &decimals) {
+        match convert_root(lib, schema, sigs, std::slice::from_ref(view), &BTreeMap::new(), &BTreeSet::new(), BTreeMap::new(), false, &facts) {
             Ok(closure) => {
-                accept(closure, view, kind, &mut report, &mut outputs, &mut contexts);
+                accept(closure, view, kind, &mut report, &mut outputs, &mut contexts, &mut ambient);
             }
             Err(gap) => report.roots.push(Outcome { view: view.clone(), kind: kind.clone(), result: Err(gap) }),
         }
@@ -202,7 +227,12 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             continue;
         }
         let result = if kind == "anonymous component" || kind == "mail" {
-            standalone(lib, schema, sigs, view, &decimals)
+            standalone(lib, schema, sigs, view, &facts).map(|(text, tree)| {
+                if let Some(&id) = tree.roots.get("ambient") {
+                    context::merge(&tree, id, &mut ambient, None, "ambient");
+                }
+                text
+            })
         } else {
             report.roots.iter().find(|r| r.view == *view).and_then(|r| r.result.clone().err()).map_or_else(
                 || Err(Gap::Pending(format!("only reached from views that were skipped"))),
@@ -217,6 +247,13 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             Err(gap) => report.files.push(Outcome { view: view.clone(), kind: kind.clone(), result: Err(gap) }),
         }
     }
+    match context::emit_ambient(&ambient, schema) {
+        Ok(code) => contexts.push_str(&code),
+        Err(gap) => {
+            report.notes.insert(format!("ambient context: {}: {}", gap.category(), gap.detail()));
+            contexts.push_str(&context::emit_ambient(&Tree::default(), schema).unwrap_or_default());
+        }
+    }
     write::write(rust_app, php_app, &outputs, &contexts, &probe, &mut report)?;
     let mut notes = Vec::new();
     report.sends = notify::emit(php_app, rust_app, schema, sigs, &sends, &mut notes)?;
@@ -224,14 +261,15 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     Ok(report)
 }
 
-fn standalone(lib: &Library, schema: &Schema, sigs: &Sigs, view: &str, decimals: &BTreeMap<(String, String), i64>) -> Result<String, Gap> {
+fn standalone(lib: &Library, schema: &Schema, sigs: &Sigs, view: &str, facts: &Facts) -> Result<(String, Tree), Gap> {
     let source = lib.source(view).ok_or_else(|| Gap::Unbound(view.to_owned()))?;
     let mut scope = BTreeMap::from([("slot".to_owned(), T::Html), ("attrs".to_owned(), T::Attrs)]);
     for (prop, _) in component::props_of(&source)? {
         scope.insert(Env::var_name(&prop), T::Mixed);
     }
-    let closure = convert_root(lib, schema, sigs, &[view.to_owned()], &BTreeMap::new(), &BTreeSet::new(), scope, true, decimals)?;
-    closure.outputs.get(view).cloned().ok_or_else(|| Gap::Unsupported("no output".into()))
+    let closure = convert_root(lib, schema, sigs, &[view.to_owned()], &BTreeMap::new(), &BTreeSet::new(), scope, true, facts)?;
+    let text = closure.outputs.get(view).cloned().ok_or_else(|| Gap::Unsupported("no output".into()))?;
+    Ok((text, closure.tree))
 }
 
 pub fn print(report: &Report) {

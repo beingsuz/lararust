@@ -1,3 +1,4 @@
+pub mod ambient;
 pub mod context;
 pub mod notifications;
 pub mod notify;
@@ -15,6 +16,7 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
     let locale = std::env::var("APP_LOCALE").unwrap_or_else(|_| "en".to_owned());
     let translations = Arc::new(Translations::load(&config.app.base_path.join("lang"), &locale));
     let root = config.app.url.trim_end_matches('/').to_owned();
+    let public = config.app.base_path.join("public");
     let stored = stored::directory(&config.app.base_path);
     let _ = std::fs::create_dir_all(&stored);
     views.namespace("stored", stored);
@@ -31,6 +33,14 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
         environment.add_function("named_route", move |name: &str, args: Rest<Value>, params: Kwargs| named_route(&base, name, &args, &params));
         environment.add_function("now", || laravel::now().to_string());
         environment.add_filter("markdown", markdown);
+        environment.add_function("hook", |_name: &str| Value::from_safe_string(String::new()));
+        environment.add_function("livewire_styles", || Value::from_safe_string(String::new()));
+        environment.add_function("livewire_scripts", || Value::from_safe_string(String::new()));
+        environment.add_function("livewire_script_config", || Value::from_safe_string(String::new()));
+        environment.add_function("livewire", |_name: &str, _params: Kwargs| Value::from_safe_string(String::new()));
+        let public = public.clone();
+        let base = root.clone();
+        environment.add_function("theme_vite", move |entries: Vec<String>, build: &str| theme_vite(&public, &base, &entries, build));
         environment.add_filter("php_float", |value: f64| value.to_string());
         environment.add_filter("nl2br", |value: Value| {
             let text = value.to_string().replace('\n', "<br />\n");
@@ -154,4 +164,34 @@ fn markdown(text: &Value, options: Kwargs) -> Result<Value, Error> {
     let _ = safe_links;
     let html = comrak::markdown_to_html(&source, &settings);
     Ok(Value::from_safe_string(if strip { html.replace("<!-- raw HTML omitted -->", "") } else { html }))
+}
+
+fn theme_vite(public: &std::path::Path, root: &str, entries: &[String], build: &str) -> Result<Value, Error> {
+    let manifest: serde_json::Value = std::fs::read_to_string(public.join(build).join("manifest.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, format!("no Vite manifest in public/{build}")))?;
+    let url = |file: &str| format!("{root}/{build}/{file}");
+    let mut preloads: Vec<(bool, String)> = Vec::new();
+    let mut tags: Vec<(bool, String)> = Vec::new();
+    for entry in entries {
+        let chunk = manifest.get(entry).ok_or_else(|| Error::new(ErrorKind::InvalidOperation, format!("{entry} is not in the Vite manifest")))?;
+        let file = chunk.get("file").and_then(|f| f.as_str()).unwrap_or_default();
+        let css = file.ends_with(".css");
+        for sheet in chunk.get("css").and_then(|c| c.as_array()).into_iter().flatten().filter_map(|c| c.as_str()) {
+            preloads.push((true, format!("<link rel=\"preload\" as=\"style\" href=\"{}\" />", url(sheet))));
+            tags.push((true, format!("<link rel=\"stylesheet\" href=\"{}\" data-navigate-track=\"reload\" />", url(sheet))));
+        }
+        if css {
+            preloads.push((true, format!("<link rel=\"preload\" as=\"style\" href=\"{}\" />", url(file))));
+            tags.push((true, format!("<link rel=\"stylesheet\" href=\"{}\" data-navigate-track=\"reload\" />", url(file))));
+        } else {
+            preloads.push((false, format!("<link rel=\"modulepreload\" as=\"script\" href=\"{}\" />", url(file))));
+            tags.push((false, format!("<script type=\"module\" src=\"{}\" data-navigate-track=\"reload\"></script>", url(file))));
+        }
+    }
+    preloads.sort_by_key(|(css, _)| !css);
+    tags.sort_by_key(|(css, _)| !css);
+    let html: String = preloads.into_iter().chain(tags).map(|(_, tag)| tag).collect();
+    Ok(Value::from_safe_string(html))
 }
