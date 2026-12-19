@@ -84,6 +84,39 @@ impl<'a> Views<'a> {
     }
 }
 
+impl Views<'_> {
+    pub fn page(&self) -> Result<Converted, Gap> {
+        let name = "livewire_page";
+        let mut sources = self.lib.sources.clone();
+        sources.insert(name.to_owned(), "@include('layouts.app', ['slot' => $slot, 'title' => $title, 'sidebar' => $sidebar, 'description' => null, 'image' => null])".to_owned());
+        let lib = Library { files: self.lib.files.clone(), sources, jinja: self.lib.jinja.clone(), classes: self.lib.classes.clone() };
+        let roots = BTreeMap::from([
+            ("slot".to_owned(), T::Html),
+            ("title".to_owned(), T::Opt(Box::new(T::Str))),
+            ("sidebar".to_owned(), T::Bool),
+        ]);
+        let closure = super::super::views::convert_root(&lib, self.schema, self.sigs, &[name.to_owned()], &roots, &BTreeSet::new(), BTreeMap::new(), false, self.facts)?;
+        let emitted = context::emit(name, &closure.tree, self.schema)?;
+        let mut args = Vec::new();
+        for (key, &id) in &closure.tree.roots {
+            let node = &closure.tree.nodes[id];
+            if matches!(node.source, Source::Fixed | Source::Settings | Source::Ambient) || !closure.tree.used.contains(key) {
+                continue;
+            }
+            args.push(match key.as_str() {
+                "slot" => "String::new()".to_owned(),
+                "title" => "layout.title.clone()".to_owned(),
+                "sidebar" => "layout.sidebar".to_owned(),
+                other => return Err(Gap::Untyped(format!("layout root ${other}"))),
+            });
+        }
+        if emitted.code.contains("auth_user: Option<&crate::models::User>") {
+            args.push("auth_user".into());
+        }
+        Ok(Converted { outputs: closure.outputs, code: emitted.code, call: format!("{}::load({}).await?", context::struct_name(name), args.join(", ")), view: name.to_owned() })
+    }
+}
+
 fn uses_user(tree: &context::Tree, id: usize) -> bool {
     tree.nodes[id].children.values().any(|&c| match &tree.nodes[c].source {
         Source::Accessor(sig, _) => sig.ambient,

@@ -6,11 +6,8 @@ use laravel::rate_limit::{self, Limit};
 use livewire::Cx;
 use serde::{Deserialize, Serialize};
 
-pub const LAYOUT: &str = "layouts.app";
-
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default)]
 pub struct Layout {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub sidebar: bool,
 }
@@ -204,9 +201,10 @@ pub async fn must_verify_email(request: &Request) -> laravel::Result<Option<Resp
 }
 
 pub async fn page<T: livewire::Component>(request: Request, component: T, params: serde_json::Map<String, serde_json::Value>, layout: Layout) -> laravel::Result<Response> {
+    let page = super::page::layout(&request, &layout).await?;
     let mounted = livewire::page_with::<T, super::Components>(request, component, params).await?;
     if let Some(url) = mounted.redirect.clone() {
         return Ok(Redirect::to(url).into_response());
     }
-    Ok(view(LAYOUT, layout).with_html("slot", mounted.html()).into_response())
+    Ok(page.with_html("slot", mounted.html()).into_response())
 }

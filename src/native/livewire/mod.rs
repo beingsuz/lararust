@@ -84,7 +84,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         };
         report.outcomes.push(Outcome { class: class.fqcn.clone(), name, php_lines, result: outcome });
     }
-    write(rust_app, &probe, &units)?;
+    let page = views.page().map_err(|gap| anyhow::anyhow!("layouts.app for Livewire pages: {}: {}", gap.category(), gap.detail()))?;
+    write(rust_app, &probe, &units, &page)?;
     Ok(report)
 }
 
@@ -183,7 +184,7 @@ fn page_route(route: &crate::probe::Route, unit: &Unit) -> Result<PageRoute, Gap
     Ok(PageRoute { registration, handler })
 }
 
-fn write(rust_app: &Path, probe: &Probe, units: &[(Unit, Option<PageRoute>)]) -> Result<()> {
+fn write(rust_app: &Path, probe: &Probe, units: &[(Unit, Option<PageRoute>)], page: &view::Converted) -> Result<()> {
     let dir = rust_app.join("src/livewire");
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
@@ -207,8 +208,28 @@ fn write(rust_app: &Path, probe: &Probe, units: &[(Unit, Option<PageRoute>)]) ->
         }
     }
     std::fs::write(dir.join("components/mod.rs"), mods)?;
+    for (view, text) in &page.outputs {
+        let path = rust_app.join("resources/views").join(format!("{}.html", view.replace('.', "/")));
+        if !path.exists() || view == &page.view {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(path, text)?;
+        }
+    }
+    let user = if page.call.contains("auth_user") { "    let auth_user: Option<crate::models::User> = request.user().await?;\n    let auth_user = auth_user.as_ref();\n" } else { "" };
+    std::fs::write(
+        dir.join("page.rs"),
+        format!(
+            "use laravel::prelude::*;\n{}\nuse super::Layout;\n\npub async fn layout({}: &Request, layout: &Layout) -> laravel::Result<laravel::view::View> {{\n{user}    let context = {};\n    Ok(view(LivewirePage::VIEW, context))\n}}\n{}",
+            if page.code.contains("Timestamp") { "use laravel::time::Timestamp;\n" } else { "" },
+            if user.is_empty() { "_request" } else { "request" },
+            page.call,
+            page.code
+        ),
+    )?;
     let pages: Vec<&PageRoute> = units.iter().filter_map(|(_, p)| p.as_ref()).collect();
-    let mut code = String::from("pub mod components;\nmod handlers;\nmod support;\n\n");
+    let mut code = String::from("pub mod components;\nmod handlers;\nmod page;\nmod support;\n\n");
     if pages.iter().any(|p| p.registration.contains("Authenticate")) {
         code.push_str("use laravel::auth::Authenticate;\n");
     }
@@ -237,6 +258,7 @@ fn write(rust_app: &Path, probe: &Probe, units: &[(Unit, Option<PageRoute>)]) ->
     std::fs::write(dir.join("handlers.rs"), handlers)?;
     add_module(rust_app)?;
     hook_routes(rust_app)?;
+    bind_view_seams(rust_app)?;
     Ok(())
 }
 
@@ -252,6 +274,17 @@ fn add_module(rust_app: &Path) -> Result<()> {
         let provider = "        .with_providers(|providers| {\n            providers.add(\n                livewire::LivewireServiceProvider::<crate::livewire::Components>::new()\n                    .update_uri(\"/paymenter/update\")\n                    .release(\"a-a-a\")\n                    .progress_color(\"hsl(var(--color-primary))\"),\n            );\n        })\n";
         std::fs::write(&app, code.replacen("Application::configure()\n", &format!("Application::configure()\n{provider}"), 1))?;
     }
+    Ok(())
+}
+
+fn bind_view_seams(rust_app: &Path) -> Result<()> {
+    let path = rust_app.join("src/views/mod.rs");
+    let Ok(code) = std::fs::read_to_string(&path) else { return Ok(()) };
+    let kept: Vec<&str> = code
+        .lines()
+        .filter(|l| !["\"livewire_styles\"", "\"livewire_scripts\"", "\"livewire_script_config\""].iter().any(|seam| l.contains(&format!("add_function({seam}"))))
+        .collect();
+    std::fs::write(path, format!("{}\n", kept.join("\n")))?;
     Ok(())
 }
 

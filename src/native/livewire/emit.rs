@@ -354,6 +354,9 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     }
     code.push('\n');
     code.push_str(&converted.code);
+    if code.contains("Timestamp") && !code.contains("use laravel::time::Timestamp;") {
+        code = format!("use laravel::time::Timestamp;\n{code}");
+    }
     let lines = code.lines().count() + converted.outputs.values().map(|t| t.lines().count()).sum::<usize>();
     Ok(Unit { module: snake(&rust), rust, code, templates: converted.outputs, layout, notes, lines })
 }
