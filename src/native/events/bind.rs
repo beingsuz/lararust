@@ -70,6 +70,41 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
         }
         Expr::Call(f, args) if f == CHANGES_HAS || f == CHANGES_OLD => Some(changes(ctx, f == CHANGES_HAS, args)),
         Expr::Static(class, method, args) if class.trim_start_matches('\\') == "DB" && method == "afterCommit" => Some(after_commit(ctx, args)),
+        Expr::Call(f, args) if f == DRAFT_GET || f == DRAFT_SET => Some(draft(ctx, f == DRAFT_SET, args)),
+        Expr::Static(class, method, args) if class.trim_start_matches('\\') == "DB" && method == "transaction" => transaction(ctx, args),
+        Expr::Static(class, method, args) if method == "updateOrCreate" && args.len() == 2 => {
+            let key = unit_key(ctx, class).or_else(|| ctx.schema.model(class.trim_start_matches('\\')).map(|m| m.name.clone()))?;
+            ctx.schema.model(&key).filter(|i| i.is_model)?;
+            let (Expr::Array(keys), Expr::Array(values)) = (&args[0].value, &args[1].value) else { return None };
+            Some(update_or_create(ctx, &key, keys, values))
+        }
+        Expr::Call(f, args) if f == "str_pad" => Some(str_pad(ctx, args)),
+        Expr::Call(f, args) if f == "str_replace" && matches!(args.as_slice(), [Arg { value: Expr::Str(s), .. }, _, _] if s.chars().count() > 1) => {
+            let [Arg { value: Expr::Str(search), .. }, replace, subject] = args.as_slice() else { return None };
+            Some((|| {
+                let subject = ctx.expr(&subject.value, None)?;
+                let replace = ctx.expr(&replace.value, None)?;
+                let by = |v: &V| match v.ty {
+                    Ty::Str => Ok(format!("&{}", wrap(v))),
+                    Ty::StrRef => Ok(v.code.clone()),
+                    ref other => Err(Gap::Untyped(format!("str_replace() with {other}"))),
+                };
+                let (subject_code, replace_code) = (by(&subject)?, by(&replace)?);
+                let subject_code = subject_code.trim_start_matches('&').to_owned();
+                Ok(value(format!("{subject_code}.replace({:?}, {replace_code})", search), Ty::Str))
+            })())
+        }
+        Expr::Cast(kind, inner) if matches!(kind.as_str(), "int" | "integer") => {
+            let Expr::Binary(op, l, r) = &**inner else { return None };
+            let (true, Expr::Int(n)) = (op == "??", &**r) else { return None };
+            let v = ctx.expr(l, None).ok()?;
+            let read = match &v.ty {
+                Ty::Opt(t) if **t == Ty::Str => format!("{}.as_deref()", wrap(&v)),
+                Ty::Opt(t) if **t == Ty::StrRef => wrap(&v),
+                _ => return None,
+            };
+            Some(Ok(value(format!("{read}.map(|v| v.trim().parse::<i64>().unwrap_or(0)).unwrap_or({n})"), Ty::Int("i64"))))
+        }
         Expr::Call(f, args) if f.starts_with(SEND) => Some(send(ctx, &f[SEND.len()..], args)),
         Expr::Call(f, args) if f.starts_with(SHARED) => {
             let [arg] = args.as_slice() else { return None };
@@ -133,6 +168,11 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
             let owner = ctx.expr(recv, None).ok()?;
             let Ty::Query(model) = owner.ty.clone() else { return None };
             Some(create(ctx, &owner, &model, items))
+        }
+        Expr::Method(recv, name, args) if name == "lockForUpdate" && args.is_empty() => {
+            let q = ctx.expr(recv, None).ok()?;
+            let Ty::Query(_) = &q.ty else { return None };
+            Some(Ok(V { code: format!("{}.lock_for_update()", wrap(&q)), ty: q.ty.clone(), atom: true, place: false }))
         }
         Expr::Method(recv, name, args) if args.is_empty() && !matches!(&**recv, Expr::Var(v) if v == "this") => {
             if name == "getMessage" {
@@ -320,6 +360,122 @@ fn after_commit(ctx: &mut Ctx<'_>, args: &[Arg]) -> Result<V, Gap> {
         ),
         Ty::Unit,
     ))
+}
+
+fn transaction(ctx: &mut Ctx<'_>, args: &[Arg]) -> Option<Result<V, Gap>> {
+    let [Arg { value: Expr::Closure(closure), .. }] = args else { return None };
+    let super::ast::Body::Block(body) = &closure.body else { return None };
+    let (Some(super::ast::Stmt::Return(Some(result))), init) = (body.last(), &body[..body.len().saturating_sub(1)]) else { return None };
+    if super::all_stmts(init).iter().any(|s| matches!(s, super::ast::Stmt::Return(_))) {
+        return None;
+    }
+    Some((|| {
+        let mut lines = ctx.body(init)?;
+        let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+        for stmt in super::all_stmts(init) {
+            if let super::ast::Stmt::Expr(Expr::Assign(t, _) | Expr::AssignOp(_, t, _)) = stmt
+                && let Expr::Var(v) = &**t
+            {
+                *counts.entry(crate::naming::ident(v)).or_default() += 1;
+            }
+        }
+        for (name, _) in counts.iter().filter(|(_, n)| **n > 1) {
+            let from = format!("let {name} = ");
+            if let Some(line) = lines.iter_mut().find(|l| l.contains(&from)) {
+                *line = line.replacen(&from, &format!("let mut {name} = "), 1);
+            }
+        }
+        let v = ctx.expr(result, None)?;
+        ctx.is_async = true;
+        ctx.fallible = true;
+        let inner: Vec<String> = lines.iter().map(|l| super::super::lower::indent(l, 1)).collect();
+        Ok(value(
+            format!("laravel::db::transaction(async |_tx| {{\n{}\n    Ok({})\n}})\n.await?", inner.join("\n"), owned(&v)),
+            v.ty.owned(),
+        ))
+    })())
+}
+
+fn str_pad(ctx: &mut Ctx<'_>, args: &[Arg]) -> Result<V, Gap> {
+    let [text, width, Arg { value: Expr::Str(pad), .. }, Arg { value: Expr::Name(side), .. }] = args else {
+        return Err(Gap::Unsupported("str_pad() without an explicit pad side".into()));
+    };
+    let align = match side.as_str() {
+        "STR_PAD_LEFT" => '>',
+        "STR_PAD_RIGHT" => '<',
+        _ => return Err(Gap::Unsupported(format!("str_pad() with {side}"))),
+    };
+    let [fill] = pad.chars().collect::<Vec<_>>()[..] else { return Err(Gap::Unsupported("str_pad() with a multi-character pad".into())) };
+    let t = ctx.expr(&text.value, None)?;
+    let width = match &width.value {
+        Expr::Call(f, a) if f == "config" && matches!(a.as_slice(), [_, Arg { value: Expr::Int(_), .. }]) => {
+            let Expr::Int(default) = a[1].value else { unreachable!() };
+            let read = ctx.expr(&Expr::Call("config".into(), vec![a[0].clone()]), None)?;
+            let read = match &read.ty {
+                Ty::Opt(inner) if **inner == Ty::Str => format!("{}.as_deref()", wrap(&read)),
+                Ty::Opt(inner) if **inner == Ty::StrRef => wrap(&read),
+                other => return Err(Gap::Untyped(format!("str_pad() width from {other}"))),
+            };
+            format!("{read}.and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or({default})")
+        }
+        other => {
+            let w = ctx.expr(other, Some(&Ty::Int("i64")))?;
+            let w = ctx.coerce(w, &Ty::Int("i64"))?;
+            format!("usize::try_from({}).unwrap_or(0)", w.code)
+        }
+    };
+    Ok(value(format!("format!(\"{{:{fill}{align}width$}}\", {}, width = {width})", t.code), Ty::Str))
+}
+
+fn column_value(ctx: &mut Ctx<'_>, val: &Expr, ty: &Ty) -> Result<String, Gap> {
+    let v = ctx.expr(val, Some(ty))?;
+    let text = matches!(ty.base(), Ty::Str);
+    if text && matches!(v.ty, Ty::Int(_)) {
+        let s = format!("{}.to_string()", wrap(&v));
+        return Ok(if ty.is_opt() { format!("Some({s})") } else { s });
+    }
+    let v = ctx.coerce(v, ty)?;
+    Ok(owned(&v))
+}
+
+fn update_or_create(ctx: &mut Ctx<'_>, model: &str, keys: &[(Option<Expr>, Expr)], values: &[(Option<Expr>, Expr)]) -> Result<V, Gap> {
+    let info = ctx.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?.clone();
+    let mut filters = Vec::new();
+    let mut fields = Vec::new();
+    for (key, val) in keys.iter().chain(values) {
+        let Some(Expr::Str(column)) = key else { return Err(Gap::Unsupported("updateOrCreate() with a computed column".into())) };
+        let (rust, ty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
+        let code = column_value(ctx, val, &ty)?;
+        if keys.iter().any(|(k, _)| k.as_ref().is_some_and(|k| matches!(k, Expr::Str(c) if c == column))) {
+            filters.push(format!("{model}::{rust}.eq({code})"));
+        } else {
+            fields.push(format!("{rust}: {code}"));
+        }
+    }
+    ctx.uses.insert(ctx.schema.path(model));
+    ctx.is_async = true;
+    ctx.fallible = true;
+    Ok(value(
+        format!("{model}::update_or_create({}, laravel::model::create!({model} {{ {}, .. }})).await?", filters.join(" & "), fields.join(", ")),
+        Ty::Model(model.to_owned()),
+    ))
+}
+
+pub(super) const DRAFT_GET: &str = "__draft_get";
+pub(super) const DRAFT_SET: &str = "__draft_set";
+
+fn draft(ctx: &mut Ctx<'_>, set: bool, args: &[Arg]) -> Result<V, Gap> {
+    let Some(Arg { value: Expr::Str(column), .. }) = args.first() else { return Err(Gap::Unsupported("draft access".into())) };
+    let (field, ty) = ctx.model.field(column).ok_or_else(|| Gap::Unbound(format!("{}::${column}", ctx.model.name)))?;
+    if !set {
+        return Ok(match ty {
+            Ty::Opt(_) => value(format!("draft.get(Self::{field}).cloned().flatten()"), ty),
+            ty => value(format!("draft.get(Self::{field}).cloned()"), Ty::Opt(Box::new(ty))),
+        });
+    }
+    let v = ctx.expr(&args[1].value, Some(&ty))?;
+    let v = ctx.coerce(v, &ty)?;
+    Ok(value(format!("draft.set(Self::{field}, {})", owned(&v)), Ty::Unit))
 }
 
 pub(super) const SEND: &str = "__send:";

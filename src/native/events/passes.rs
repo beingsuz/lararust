@@ -12,7 +12,7 @@ pub(super) struct Prepared {
 }
 
 pub(super) fn prepare(body: &[Stmt], class: &Class, inv: &Inventory, event: Option<(&str, &str)>) -> Result<Prepared, Gap> {
-    let body = inline_private(body, class)?;
+    let body = fold_text(&inline_private(body, class)?);
     let body = qualify(&body, class);
     let body = match event {
         Some((var, fqcn)) => specialize(&body, var, fqcn, class),
@@ -133,7 +133,73 @@ pub(super) fn hoist(body: &[Stmt]) -> Vec<Stmt> {
     out
 }
 
+fn returned_expr(method: &ast::Method, args: &[Arg], class: &Class) -> Option<Expr> {
+    let mut env: BTreeMap<String, Expr> = BTreeMap::new();
+    for (p, a) in method.params.iter().zip(args) {
+        env.insert(p.name.clone(), a.value.clone());
+    }
+    let subst = |e: &Expr, env: &BTreeMap<String, Expr>| {
+        map_expr(e, &mut |x| match x {
+            Expr::Var(v) => env.get(v).cloned(),
+            _ => None,
+        })
+    };
+    let (last, init) = method.body.split_last()?;
+    for stmt in init {
+        let Stmt::Expr(Expr::Assign(l, r)) = stmt else { return None };
+        let Expr::Var(v) = &**l else { return None };
+        let value = subst(r, &env);
+        env.insert(v.clone(), value);
+    }
+    let Stmt::Return(Some(e)) = last else { return None };
+    let _ = class;
+    Some(subst(e, &env))
+}
+
+fn inline_values(body: &[Stmt], class: &Class) -> Vec<Stmt> {
+    map_stmts(body, &mut |e| match e {
+        Expr::Method(recv, name, args) if matches!(&**recv, Expr::Var(v) if v == "this") => {
+            let method = class.methods.iter().find(|m| m.name == *name)?;
+            let inlined = returned_expr(method, args, class)?;
+            Some(fold_text(&inline_values(&[Stmt::Expr(inlined)], class))).and_then(|mut v| match v.pop() {
+                Some(Stmt::Expr(e)) => Some(e),
+                _ => None,
+            })
+        }
+        _ => None,
+    })
+}
+
+pub(super) fn fold_text(body: &[Stmt]) -> Vec<Stmt> {
+    fn text(e: &Expr) -> Option<String> {
+        match e {
+            Expr::Str(s) => Some(s.clone()),
+            Expr::Int(n) => Some(n.to_string()),
+            _ => None,
+        }
+    }
+    let mut out = body.to_vec();
+    for _ in 0..4 {
+        out = map_stmts(&out, &mut |e| match e {
+            Expr::Interp(parts) => {
+                let mut joined = String::new();
+                for part in parts {
+                    match part {
+                        ast::Part::Text(t) => joined.push_str(t),
+                        ast::Part::Expr(e) => joined.push_str(&text(e)?),
+                    }
+                }
+                Some(Expr::Str(joined))
+            }
+            Expr::Binary(op, l, r) if op == "." => Some(Expr::Str(format!("{}{}", text(l)?, text(r)?))),
+            _ => None,
+        });
+    }
+    out
+}
+
 pub(super) fn inline_private(body: &[Stmt], class: &Class) -> Result<Vec<Stmt>, Gap> {
+    let body = &inline_values(body, class);
     let mut out = Vec::new();
     for stmt in body {
         match stmt {
