@@ -1,0 +1,378 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::super::ast::{self, Arg, Expr};
+use super::super::lower::{Gap, Signature};
+use super::super::schema::Schema;
+use super::context::{Source, T, Tree, retarget};
+use super::date::strftime;
+
+pub type Sigs = BTreeMap<(String, String), (Signature, Option<String>)>;
+
+#[derive(Debug, Clone)]
+pub struct Out {
+    pub code: String,
+    pub ty: T,
+    pub atom: bool,
+}
+
+impl Out {
+    pub fn new(code: impl Into<String>, ty: T) -> Out {
+        Out { code: code.into(), ty, atom: true }
+    }
+
+    pub(super) fn op(code: impl Into<String>, ty: T) -> Out {
+        Out { code: code.into(), ty, atom: false }
+    }
+
+    pub fn wrapped(&self) -> String {
+        if self.atom { self.code.clone() } else { format!("({})", self.code) }
+    }
+}
+
+pub struct Env<'a> {
+    pub schema: &'a Schema,
+    pub sigs: &'a Sigs,
+    pub tree: &'a mut Tree,
+    pub scopes: Vec<BTreeMap<String, T>>,
+    pub helpers: &'a mut BTreeSet<String>,
+    pub mixed_vars: bool,
+    pub decimals: &'a BTreeMap<(String, String), i64>,
+}
+
+type R = Result<Out, Gap>;
+
+pub fn parse(php: &str) -> Result<Expr, Gap> {
+    let source = format!("<?php return ({php});");
+    match ast::parse_return(&source) {
+        Some(Expr::Unsupported(what)) => Err(Gap::Unsupported(format!("PHP {what} in `{php}`"))),
+        Some(e) => Ok(e),
+        None => Err(Gap::Unsupported(format!("unparsable PHP `{php}`"))),
+    }
+}
+
+pub fn string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+impl Env<'_> {
+    pub fn lookup(&mut self, name: &str) -> Option<T> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(ty) = scope.get(name) {
+                return Some(ty.clone());
+            }
+        }
+        let id = *self.tree.roots.get(name)?;
+        self.tree.used.insert(name.to_owned());
+        Some(retarget(&self.tree.nodes[id].ty, id))
+    }
+
+    pub fn bind(&mut self, name: &str, ty: T) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_owned(), ty);
+        }
+    }
+
+    pub fn php(&mut self, php: &str) -> R {
+        let e = parse(php)?;
+        self.expr(&e)
+    }
+
+    pub fn var_name(name: &str) -> String {
+        match name {
+            "loop" => "loop".into(),
+            "attributes" => "attrs".into(),
+            other => crate::naming::snake(other),
+        }
+    }
+
+    pub fn expr(&mut self, e: &Expr) -> R {
+        match e {
+            Expr::Var(name) => self.var(name),
+            Expr::Str(s) => Ok(Out::new(string(s), T::Str)),
+            Expr::Int(i) => Ok(Out::new(i.to_string(), T::Int)),
+            Expr::Float(f) => Ok(Out::new(f.to_string(), T::Float)),
+            Expr::Bool(b) => Ok(Out::new(if *b { "true" } else { "false" }, T::Bool)),
+            Expr::Null => Ok(Out::new("none", T::Opt(Box::new(T::Mixed)))),
+            Expr::Interp(parts) => {
+                let mut pieces = Vec::new();
+                for part in parts {
+                    match part {
+                        ast::Part::Text(t) => pieces.push(string(t)),
+                        ast::Part::Expr(e) => pieces.push(self.expr(e)?.wrapped()),
+                    }
+                }
+                Ok(Out::op(pieces.join(" ~ "), T::Str))
+            }
+            Expr::Array(items) => self.array(items),
+            Expr::Prop(recv, name, _) => self.prop(recv, name),
+            Expr::Method(recv, name, args) => self.method(recv, name, args),
+            Expr::Call(name, args) => self.call(name, args),
+            Expr::Static(class, name, args) => self.static_call(class, name, args),
+            Expr::Binary(op, l, r) => self.binary(op, l, r),
+            Expr::Unary(op, inner) => {
+                let v = self.expr(inner)?;
+                match op.as_str() {
+                    "!" => Ok(Out::op(format!("not {}", v.wrapped()), T::Bool)),
+                    "-" => Ok(Out::op(format!("-{}", v.wrapped()), v.ty)),
+                    other => Err(Gap::Unsupported(format!("unary {other}"))),
+                }
+            }
+            Expr::Ternary(cond, then, otherwise) => {
+                let c = self.condition(cond)?;
+                let o = self.expr(otherwise)?;
+                match then {
+                    Some(t) => {
+                        let t = self.expr(t)?;
+                        let ty = if t.ty == o.ty { t.ty.clone() } else { T::Mixed };
+                        Ok(Out::op(format!("{} if {} else {}", t.wrapped(), c.wrapped(), o.wrapped()), ty))
+                    }
+                    None => {
+                        let a = self.expr(cond)?;
+                        Ok(Out::op(format!("{} or {}", a.wrapped(), o.wrapped()), a.ty))
+                    }
+                }
+            }
+            Expr::Index(base, Some(key)) => {
+                let b = self.expr(base)?;
+                let k = self.expr(key)?;
+                if b.ty == T::Attrs {
+                    return Ok(Out::new(format!("{}.get({})", b.wrapped(), k.code), T::Mixed));
+                }
+                let ty = match b.ty.base() {
+                    T::List(inner) | T::Map(inner) => (**inner).clone(),
+                    _ => T::Mixed,
+                };
+                Ok(Out::new(format!("{}[{}]", b.wrapped(), k.code), ty))
+            }
+            Expr::Cast(kind, inner) => {
+                let v = self.expr(inner)?;
+                match kind.trim_matches(|c| c == '(' || c == ')').trim() {
+                    "string" => Ok(Out::op(format!("{}|string", v.wrapped()), T::Str)),
+                    "int" | "integer" => Ok(Out::op(format!("{}|int", v.wrapped()), T::Int)),
+                    "bool" | "boolean" => Ok(Out::op(format!("{} is true", v.wrapped()), T::Bool)),
+                    other => Err(Gap::Unsupported(format!("({other}) cast"))),
+                }
+            }
+            Expr::ClassConst(class, name) => {
+                let short = class.rsplit('\\').next().unwrap_or(class);
+                match self.schema.model(short).and_then(|m| m.consts.get(name)) {
+                    Some((_, value)) => Ok(Out::new(string(value.trim_matches('"')), T::Str)),
+                    None => Err(Gap::Unbound(format!("{short}::{name}"))),
+                }
+            }
+            other => Err(Gap::Unsupported(format!("PHP expression {}", kind(other)))),
+        }
+    }
+
+    pub fn condition(&mut self, e: &Expr) -> R {
+        let v = self.expr(e)?;
+        Ok(v)
+    }
+
+    fn var(&mut self, name: &str) -> R {
+        let jinja = Self::var_name(name);
+        match self.lookup(&jinja) {
+            Some(ty) => Ok(Out::new(jinja, ty)),
+            None if self.mixed_vars => Ok(Out::new(jinja, T::Mixed)),
+            None => Err(Gap::Untyped(format!("${name}"))),
+        }
+    }
+
+    fn array(&mut self, items: &[(Option<Expr>, Expr)]) -> R {
+        if items.iter().all(|(k, _)| k.is_none()) {
+            let mut values = Vec::new();
+            let mut ty = None;
+            for (_, v) in items {
+                let v = self.expr(v)?;
+                ty = Some(match ty {
+                    None => v.ty.clone(),
+                    Some(t) if t == v.ty => t,
+                    Some(_) => T::Mixed,
+                });
+                values.push(v.code);
+            }
+            return Ok(Out::new(format!("[{}]", values.join(", ")), T::List(Box::new(ty.unwrap_or(T::Mixed)))));
+        }
+        let mut pairs = Vec::new();
+        for (k, v) in items {
+            let key = match k {
+                Some(k) => self.expr(k)?.code,
+                None => return Err(Gap::Unsupported("array mixing keyed and positional items".into())),
+            };
+            pairs.push(format!("{key}: {}", self.expr(v)?.code));
+        }
+        Ok(Out::new(format!("{{{}}}", pairs.join(", ")), T::Map(Box::new(T::Mixed))))
+    }
+
+    fn prop(&mut self, recv: &Expr, name: &str) -> R {
+        let base = self.expr(recv)?;
+        match base.ty.base().clone() {
+            T::Model(model, node) => self.model_prop(&base, &model, node, name),
+            T::Loop => {
+                let (field, ty) = match name {
+                    "index" => ("index0", T::Int),
+                    "iteration" => ("index", T::Int),
+                    "remaining" => ("revindex0", T::Int),
+                    "count" => ("length", T::Int),
+                    "first" => ("first", T::Bool),
+                    "last" => ("last", T::Bool),
+                    "even" => return Ok(Out::op(format!("{}.index is even", base.code), T::Bool)),
+                    "odd" => return Ok(Out::op(format!("{}.index is odd", base.code), T::Bool)),
+                    other => return Err(Gap::Unsupported(format!("$loop->{other}"))),
+                };
+                Ok(Out::new(format!("{}.{field}", base.code), ty))
+            }
+            T::Mixed => Ok(Out::new(format!("{}.{}", base.wrapped(), crate::naming::snake(name)), T::Mixed)),
+            other => Err(Gap::Untyped(format!("->{name} on {other:?}"))),
+        }
+    }
+
+    fn model_prop(&mut self, base: &Out, model: &str, node: usize, name: &str) -> R {
+        let info = self.schema.model(model).ok_or_else(|| Gap::Untyped(format!("model {model}")))?;
+        let key = crate::naming::snake(name);
+        let code = format!("{}.{key}", base.wrapped());
+        if let Some((rust, ty)) = info.field(name) {
+            if let (super::super::ty::Ty::Decimal, Some(places)) = (ty.base(), self.decimals.get(&(model.to_owned(), name.to_owned()))) {
+                let t = if ty.is_opt() { T::Opt(Box::new(T::Str)) } else { T::Str };
+                self.tree.add(Some(node), &key, Source::Decimal(rust, *places, ty.is_opt()), t.clone());
+                return Ok(Out::new(code, t));
+            }
+            let t = T::from_ty(&ty).ok_or_else(|| Gap::Untyped(format!("{model}::{name} of type {ty}")))?;
+            self.tree.add(Some(node), &key, Source::Field(rust, ty), t.clone());
+            return Ok(Out::new(code, t));
+        }
+        if let Some(rel) = info.relation(name) {
+            let element = T::Model(rel.related.clone(), 0);
+            let ty = match rel.kind.as_str() {
+                "BelongsTo" if !rel.nullable => element,
+                "BelongsTo" | "HasOne" | "MorphOne" => T::Opt(Box::new(element)),
+                "HasMany" | "BelongsToMany" | "MorphMany" | "HasManyThrough" => T::List(Box::new(element)),
+                other => return Err(Gap::Unsupported(format!("{other} relation {model}::{name} in a view"))),
+            };
+            let id = self.tree.add(Some(node), &key, Source::Relation(rel.clone()), ty.clone());
+            return Ok(Out::new(code, retarget(&ty, id)));
+        }
+        let accessor = self
+            .sigs
+            .iter()
+            .find(|((m, _), (_, attr))| m == model && attr.as_deref() == Some(key.as_str()))
+            .map(|(_, (sig, _))| sig.clone());
+        if let Some(sig) = accessor {
+            let ret = sig.ret.clone();
+            let (t, display) = match T::from_ty(&ret) {
+                Some(t) => (t, false),
+                None => match ret.base() {
+                    super::super::ty::Ty::Other(class) | super::super::ty::Ty::Model(class) if self.stringable(class) => (T::Str, true),
+                    other => return Err(Gap::Untyped(format!("{model}::{name} returns {other}"))),
+                },
+            };
+            self.tree.add(Some(node), &key, Source::Accessor(sig, display), t.clone());
+            return Ok(Out::new(code, t));
+        }
+        if info.is_raw_relation(name) {
+            return Err(Gap::Unsupported(format!("relation {model}::{name} has no laravel-rust field")));
+        }
+        Err(Gap::Pending(format!("{model}::{name} was not emitted")))
+    }
+
+    fn stringable(&self, class: &str) -> bool {
+        let short = class.rsplit("::").next().unwrap_or(class);
+        self.sigs.contains_key(&(short.to_owned(), "stringValue".into()))
+    }
+
+    fn method(&mut self, recv: &Expr, name: &str, args: &[Arg]) -> R {
+        if let (Expr::Call(f, fargs), true) = (recv, true)
+            && f == "app"
+            && fargs.is_empty()
+            && name == "getLocale"
+        {
+            self.helpers.insert("locale".into());
+            return Ok(Out::new("locale()", T::Str));
+        }
+        let base = self.expr(recv)?;
+        match (base.ty.base().clone(), name) {
+            (T::Time | T::Date, "format") => {
+                let format = self.literal_arg(args, 0, "date format")?;
+                let pattern = strftime(&format).ok_or_else(|| Gap::Unsupported(format!("date format `{format}`")))?;
+                Ok(Out::op(format!("{}|date({})", base.wrapped(), string(&pattern)), T::Str))
+            }
+            (T::Time | T::Date, "diffForHumans") if args.is_empty() => Ok(Out::op(format!("{}|for_humans", base.wrapped()), T::Str)),
+            (T::Time, "toDateString") => Ok(Out::op(format!("{}|date(\"%Y-%m-%d\")", base.wrapped()), T::Str)),
+            (T::List(_), "count") => Ok(Out::op(format!("{}|length", base.wrapped()), T::Int)),
+            (T::List(_), "isEmpty") => Ok(Out::op(format!("{}|length == 0", base.wrapped()), T::Bool)),
+            (T::List(_), "isNotEmpty") => Ok(Out::op(format!("{}|length > 0", base.wrapped()), T::Bool)),
+            (T::List(inner), "first") if args.is_empty() => Ok(Out::op(format!("{}|first", base.wrapped()), T::Opt(inner))),
+            (T::Html, "isEmpty") => Ok(Out::op(format!("{} == \"\"", base.wrapped()), T::Bool)),
+            (T::Html, "isNotEmpty") => Ok(Out::op(format!("{} != \"\"", base.wrapped()), T::Bool)),
+            (T::Html, "toHtml") => Ok(base),
+            (T::Attrs, method) => self.attributes(&base, method, args),
+            (T::Mixed, _) => Err(Gap::Untyped(format!("->{name}() on an untyped value"))),
+            (other, _) => Err(Gap::Unsupported(format!("->{name}() on {other:?}"))),
+        }
+    }
+
+    pub fn defined(&mut self, e: &Expr) -> Result<String, Gap> {
+        let v = self.expr(e)?;
+        let local = match e {
+            Expr::Var(name) => {
+                let jinja = Self::var_name(name);
+                self.scopes.iter().any(|s| s.contains_key(&jinja)) || self.tree.roots.contains_key(&jinja)
+            }
+            _ => true,
+        };
+        Ok(if local && !self.mixed_vars {
+            format!("{} is not none", v.wrapped())
+        } else {
+            format!("{} is defined and {} is not none", v.wrapped(), v.wrapped())
+        })
+    }
+
+    fn binary(&mut self, op: &str, l: &Expr, r: &Expr) -> R {
+        if op == "??" {
+            let test = self.defined(l)?;
+            let a = self.expr(l)?;
+            let b = self.expr(r)?;
+            let ty = if a.ty.base() == b.ty.base() { b.ty.clone() } else { T::Mixed };
+            return Ok(Out::op(format!("{} if {test} else {}", a.wrapped(), b.wrapped()), ty));
+        }
+        let a = self.expr(l)?;
+        let b = self.expr(r)?;
+        let (jinja, ty) = match op {
+            "." => ("~", T::Str),
+            "&&" | "and" => ("and", T::Bool),
+            "||" | "or" => ("or", T::Bool),
+            "===" | "==" => ("==", T::Bool),
+            "!==" | "!=" | "<>" => ("!=", T::Bool),
+            "<" | ">" | "<=" | ">=" => (op, T::Bool),
+            "+" | "-" | "*" | "%" => (op, if a.ty == T::Int && b.ty == T::Int { T::Int } else { T::Float }),
+            "/" => ("/", T::Float),
+            other => return Err(Gap::Unsupported(format!("operator {other}"))),
+        };
+        Ok(Out::op(format!("{} {jinja} {}", a.wrapped(), b.wrapped()), ty))
+    }
+}
+
+fn kind(e: &Expr) -> &'static str {
+    match e {
+        Expr::Closure(_) => "closure",
+        Expr::New(..) => "new",
+        Expr::Assign(..) | Expr::AssignOp(..) => "assignment",
+        Expr::Match(..) => "match",
+        Expr::Throw(_) => "throw",
+        Expr::Name(_) => "constant",
+        Expr::Unsupported(_) => "unsupported",
+        _ => "expression",
+    }
+}
