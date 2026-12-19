@@ -173,6 +173,14 @@ impl Schema {
                     },
                 );
             }
+            for group in groups.iter().filter(|g| g.child == model.short) {
+                if !info.relations.values().any(|r| r.kind == "MorphTo" && r.field == ident(&group.morph)) {
+                    info.relations.insert(
+                        group.morph.clone(),
+                        Rel { field: ident(&group.morph), kind: "MorphTo".into(), related: group.enum_name.clone(), nullable: group.nullable },
+                    );
+                }
+            }
             models.insert(info.name.clone(), info);
             by_fqcn.insert(model.class.clone(), model.short.clone());
         }
