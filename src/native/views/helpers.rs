@@ -120,6 +120,16 @@ impl Env<'_> {
                 self.helpers.insert("trans_choice".into());
                 Ok(Out::new(format!("trans_choice({}, {})", line.code, count.code), T::Str))
             }
+            "route" if self.literal_arg(args, 0, "route name").is_err() => {
+                let name = arg(self, 0)?;
+                match args.get(1).map(|a| &a.value) {
+                    None => {}
+                    Some(Expr::Binary(op, _, default)) if op == "??" && matches!(&**default, Expr::Array(items) if items.is_empty()) => {}
+                    Some(_) => return Err(Gap::Unsupported("route parameters for a computed route name".into())),
+                }
+                self.helpers.insert("named_route".into());
+                Ok(Out::new(format!("named_route({})", name.code), T::Str))
+            }
             "route" => {
                 let route = self.literal_arg(args, 0, "route name")?;
                 self.helpers.insert("named_route".into());
@@ -343,7 +353,7 @@ impl Env<'_> {
                 Ok(Out::new(v.code, T::Html))
             }
             ("Auth", "user" | "check" | "guest" | "id") => self.auth(name),
-            ("Navigation", "getLinks" | "getAccountDropdownLinks" | "getDashboardLinks") => {
+            ("Navigation", "getLinks" | "getAccountDropdownLinks" | "getDashboardLinks" | "breadcrumbs") => {
                 let field = crate::naming::snake(name.trim_start_matches("get"));
                 Ok(self.ambient(&format!("navigation_{field}"), Source::AmbientSeam(format!("navigation_{field}")), T::List(Box::new(T::Map(Box::new(T::Mixed))))))
             }

@@ -496,8 +496,8 @@ pub fn emit_ambient(tree: &Tree, schema: &Schema) -> Result<String, Gap> {
                     inits.push(format!("{field}: AmbientSession {{ {} }}", session_inits.join(", ")));
                 }
                 Source::AmbientSeam(seam) => {
-                    fields.push(format!("    pub {field}: serde_json::Value,"));
-                    inits.push(format!("{field}: super::ambient::{seam}(user).await?"));
+                    fields.push(format!("    pub {field}: Vec<super::ambient::NavLink>,"));
+                    inits.push(format!("{field}: super::ambient::{seam}(user, &current).await?"));
                 }
                 _ => {}
             }
@@ -505,7 +505,7 @@ pub fn emit_ambient(tree: &Tree, schema: &Schema) -> Result<String, Gap> {
     }
     let body = if lets.is_empty() { String::new() } else { format!("{}\n        ", lets.join("\n        ")) };
     let mut code = format!(
-        "#[derive(Debug, Clone, serde::Serialize)]\npub struct Ambient {{\n{}\n}}\n\nimpl Ambient {{\n    #[allow(unused_variables)]\n    pub async fn load(user: Option<&crate::models::User>, session: Option<&laravel::session::Session>, route_name: Option<String>, path: String, url: String, full_url: String) -> laravel::Result<Self> {{\n        {body}Ok(Self {{ {} }})\n    }}\n}}\n",
+        "#[derive(Debug, Clone, serde::Serialize)]\npub struct Ambient {{\n{}\n}}\n\nimpl Ambient {{\n    #[allow(unused_variables)]\n    pub async fn load(user: Option<&crate::models::User>, session: Option<&laravel::session::Session>, route_name: Option<String>, path: String, url: String, full_url: String, current: String) -> laravel::Result<Self> {{\n        {body}Ok(Self {{ {} }})\n    }}\n}}\n",
         fields.join("\n"),
         inits.join(", ")
     );

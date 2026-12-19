@@ -102,7 +102,7 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
             (
                 view,
                 format!(
-                    "{{ let mut v = serde_json::json!({}); v[\"ambient\"] = serde_json::to_value(app::views::context::Ambient::load(None, None, None, String::new(), {url:?}.into(), {url:?}.into()).await?).unwrap(); v }}",
+                    "{{ let mut v = serde_json::json!({}); v[\"ambient\"] = serde_json::to_value(app::views::context::Ambient::load(None, None, None, String::new(), {url:?}.into(), {url:?}.into(), {url:?}.into()).await?).unwrap(); v }}",
                     Value::Object(data),
                     url = APP_URL
                 ),

@@ -2,16 +2,32 @@ use laravel::http::{Next, Request, Response, middleware};
 
 use crate::models::User;
 
-pub async fn navigation_links(_user: Option<&User>) -> laravel::Result<serde_json::Value> {
-    Ok(serde_json::Value::Array(Vec::new()))
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct NavLink {
+    pub name: String,
+    pub url: Option<String>,
+    pub icon: Option<String>,
+    pub children: Vec<NavLink>,
+    pub separator: Option<bool>,
+    pub spa: Option<bool>,
+    pub priority: Option<i64>,
+    pub active: bool,
 }
 
-pub async fn navigation_account_dropdown_links(_user: Option<&User>) -> laravel::Result<serde_json::Value> {
-    Ok(serde_json::Value::Array(Vec::new()))
+pub async fn navigation_links(_user: Option<&User>, _current: &str) -> laravel::Result<Vec<NavLink>> {
+    Ok(Vec::new())
 }
 
-pub async fn navigation_dashboard_links(_user: Option<&User>) -> laravel::Result<serde_json::Value> {
-    Ok(serde_json::Value::Array(Vec::new()))
+pub async fn navigation_account_dropdown_links(_user: Option<&User>, _current: &str) -> laravel::Result<Vec<NavLink>> {
+    Ok(Vec::new())
+}
+
+pub async fn navigation_dashboard_links(_user: Option<&User>, _current: &str) -> laravel::Result<Vec<NavLink>> {
+    Ok(Vec::new())
+}
+
+pub async fn navigation_breadcrumbs(_user: Option<&User>, _current: &str) -> laravel::Result<Vec<NavLink>> {
+    Ok(Vec::new())
 }
 
 pub fn route_name(path: &str) -> Option<String> {
@@ -29,7 +45,11 @@ pub fn route_name(path: &str) -> Option<String> {
 async fn context(request: &Request, user: Option<&User>) -> laravel::Result<super::context::Ambient> {
     let path = request.path().trim_matches('/');
     let path = if path.is_empty() { "/".to_owned() } else { path.to_owned() };
-    super::context::Ambient::load(user, request.session().ok(), route_name(request.path()), path, request.url(), request.full_url()).await
+    let current = match route_name(request.path()).as_deref() {
+        Some("paymenter.livewire.update") => request.header("referer").map_or_else(|| request.full_url(), str::to_owned),
+        _ => request.full_url(),
+    };
+    super::context::Ambient::load(user, request.session().ok(), route_name(request.path()), path, request.url(), request.full_url(), current).await
 }
 
 #[middleware]
