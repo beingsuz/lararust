@@ -2425,6 +2425,8 @@ impl<'a> Ctx<'a> {
                     return Ok(V { code: ta, ty: Ty::Bool, atom: a.atom, place: false });
                 }
                 let rust = if and { "&&" } else { "||" };
+                let group = |t: String, v: &V| if and && !v.atom && t.contains(" || ") { format!("({t})") } else { t };
+                let (ta, tb) = (group(ta, &a), group(tb, &b));
                 Ok(V::op(format!("{ta} {rust} {tb}"), Ty::Bool))
             }
             "===" | "==" | "!==" | "!=" | "<>" | "<" | "<=" | ">" | ">=" => self.compare(op, l, r),
