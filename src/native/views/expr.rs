@@ -402,6 +402,18 @@ impl Env<'_> {
             (T::Time | T::Date, "longAbsoluteDiffForHumans") if args.is_empty() => Ok(Out::op(format!("{}|absolute_for_humans", base.wrapped()), T::Str)),
             (T::Time | T::Date, "diffForHumans") if args.is_empty() => Ok(Out::op(format!("{}|for_humans", base.wrapped()), T::Str)),
             (T::Time, "toDateString") => Ok(Out::op(format!("{}|date(\"%Y-%m-%d\")", base.wrapped()), T::Str)),
+            (T::List(inner), "where") => {
+                let T::Model(model, node) = inner.base().clone() else { return Err(Gap::Untyped("->where() on a list of values".into())) };
+                let column = self.literal_arg(args, 0, "where() column")?;
+                let field = self.model_prop(&Out::new("item", (*inner).clone()), &model, node, &column)?;
+                let key = field.code.trim_start_matches("item.").to_owned();
+                let test = match args.get(1).map(|a| &a.value) {
+                    Some(Expr::Null) => format!("selectattr({}, \"none\")", string(&key)),
+                    Some(other) => format!("selectattr({}, \"eq\", {})", string(&key), self.expr(other)?.wrapped()),
+                    None => return Err(Gap::Unsupported("where() arity in a view".into())),
+                };
+                Ok(Out::new(format!("({}|{test}|list)", base.wrapped()), T::List(inner)))
+            }
             (T::List(_), "count") => Ok(Out::op(format!("{}|length", base.wrapped()), T::Int)),
             (T::List(_), "isEmpty") => Ok(Out::op(format!("{}|length == 0", base.wrapped()), T::Bool)),
             (T::List(_), "isNotEmpty") => Ok(Out::op(format!("{}|length > 0", base.wrapped()), T::Bool)),
