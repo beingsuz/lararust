@@ -1,6 +1,7 @@
 mod guard;
 mod php;
 mod resource;
+mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -72,6 +73,8 @@ struct Ctx<'a> {
     authorizers: BTreeMap<String, Authorizer>,
     helpers: BTreeMap<String, Helper>,
     requests: BTreeMap<String, usize>,
+    inputs: BTreeMap<String, String>,
+    tables: &'a BTreeMap<String, crate::migrations::TableDef>,
     resources: Resources<'a>,
 }
 
@@ -81,6 +84,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         .context("reading probe.json")?;
     let state = State::load(rust_app)?;
     let classes = Classes::new(php_app);
+    let tables = crate::migrations::replay(&crate::migrations::load_all(php_app)?);
     let mut ctx = Ctx {
         schema: &models.schema,
         probe: &probe,
@@ -90,7 +94,9 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         authorizers: BTreeMap::new(),
         helpers: BTreeMap::new(),
         requests: BTreeMap::new(),
-        resources: Resources::new(&models.schema, &classes, &probe),
+        inputs: BTreeMap::new(),
+        tables: &tables,
+        resources: Resources::new(&models.schema, &classes, &probe, &models.signatures),
     };
     let mut report = Report::default();
     let mut generated: BTreeMap<String, Handler> = BTreeMap::new();
@@ -247,33 +253,21 @@ impl Ctx<'_> {
             self.requests.insert(fqcn.clone(), self.classes.lines(&fqcn));
         }
         let body = method.body.as_slice();
+        let request_fqcn = route.params.iter().find(|p| p.kind == "form_request").and_then(|p| p.types.first().cloned());
+        if let Some(code) = self.write(controller, &controller_class, route, function, body, &bound, request_fqcn.as_deref(), &mut lines, &mut uses, &mut consts, &mut args)? {
+            return Ok((Handler { function: function.to_owned(), code, uses, consts, forwarded: Vec::new() }, php_lines));
+        }
+        if let Some(fqcn) = &request_fqcn
+            && let Some((_, rules)) = self.classes.method(fqcn, "rules")
+            && !matches!(rules.body.as_slice(), [Stmt::Return(Some(Expr::Array(items)))] if items.is_empty())
+        {
+            return Err(Gap::Unsupported(format!("{} declares validation rules on a route that does not validate", php::short(fqcn))));
+        }
         let (query, ret) = match body {
             [Stmt::Expr(Expr::Assign(var, query)), Stmt::Return(Some(ret))] => match &**var {
                 Expr::Var(var) => (Some((var.clone(), query.as_ref())), ret),
                 _ => return Err(Gap::Unsupported("controller body shape".into())),
             },
-            [Stmt::Expr(Expr::Method(recv, delete, none)), Stmt::Return(Some(ret))] if delete == "delete" && none.is_empty() => {
-                let Expr::Var(var) = &**recv else { return Err(Gap::Unsupported("delete on a non-variable".into())) };
-                let (rust, model) = bound.get(var).cloned().ok_or_else(|| Gap::Untyped(format!("${var}")))?;
-                self.deletable(&model)?;
-                let Expr::Method(this, no_content, none) = ret else {
-                    return Err(Gap::Unsupported("destroy that returns something other than no content".into()));
-                };
-                if !is_this(this) || !none.is_empty() || !self.no_content(controller, no_content)? {
-                    return Err(Gap::Unsupported("destroy that returns something other than no content".into()));
-                }
-                uses.insert("crate::http::json_api".into());
-                lines.push(format!("{rust}.delete().await?;"));
-                lines.push("Ok(json_api::no_content())".into());
-                args.push(format!("{rust}: crate::models::{model}"));
-                args.push("request: Request".into());
-                let code = format!(
-                    "pub async fn {function}({}) -> laravel::Result<Response> {{\n    {}\n}}\n",
-                    args.join(", "),
-                    lines.join("\n    ")
-                );
-                return Ok((Handler { function: function.to_owned(), code, uses, consts, forwarded: Vec::new() }, php_lines));
-            }
             _ => return Err(Gap::Unsupported("controller body shape".into())),
         };
         let Some((var, query)) = query else { unreachable!() };
@@ -324,16 +318,22 @@ impl Ctx<'_> {
                 _ => return Err(Gap::Unsupported("filters or sorts on a single-model query".into())),
             }
         }
-        let render = |item: &str| match &tree.includes {
-            Some(_) => format!("includes.render({item}, params.fields())"),
-            None => format!("{}({item}, params.fields()).render()", tree.leaf),
+        let asynchronous = match &tree.includes {
+            Some(name) => self.resources.asynchronous(name),
+            None => self.resources.asynchronous(&tree.leaf),
+        };
+        let render = |item: &str| match (&tree.includes, asynchronous) {
+            (Some(_), true) => format!("includes.render({item}, params.fields()).await"),
+            (Some(_), false) => format!("includes.render({item}, params.fields())"),
+            (None, true) => format!("{}({item}, params.fields()).await?.render()", tree.leaf),
+            (None, false) => format!("{}({item}, params.fields()).render()", tree.leaf),
         };
         if let Some(name) = &tree.includes {
             uses.insert(format!("crate::http::resources::{name}"));
         } else {
             uses.insert(format!("crate::http::resources::{}", tree.leaf));
         }
-        let fallible = tree.includes.as_ref().is_some_and(|name| self.resources.fallible(name));
+        let fallible = tree.includes.as_ref().is_some_and(|name| self.resources.fallible(name)) && !(asynchronous && tree.includes.is_none());
         match &plan.terminal {
             Terminal::Paginate(default) => {
                 let rows = ident(&snake(&var));
@@ -348,10 +348,16 @@ impl Ctx<'_> {
                     lines.push(format!("includes.load(&mut {rows}).await?;"));
                 }
                 let collect = if fallible { ".collect::<laravel::Result<Vec<_>>>()?" } else { ".collect()" };
-                lines.push(format!(
-                    "json_api::page(&request, &params, &page, {rows}.iter().map(|m| {}){collect}, more)",
-                    render("m")
-                ));
+                if asynchronous {
+                    let item = if fallible { format!("{}?", render("m")) } else { render("m") };
+                    lines.push(format!("let mut rendered = Vec::new();\n    for m in {rows}.iter() {{\n        rendered.push({item});\n    }}"));
+                    lines.push("json_api::page(&request, &params, &page, rendered, more)".into());
+                } else {
+                    lines.push(format!(
+                        "json_api::page(&request, &params, &page, {rows}.iter().map(|m| {}){collect}, more)",
+                        render("m")
+                    ));
+                }
                 args.push("request: Request".into());
             }
             Terminal::Find(param) => {
@@ -386,6 +392,201 @@ impl Ctx<'_> {
         );
         let forwarded = tree.forwarded.iter().map(|f| format!("include {f}")).collect();
         Ok((Handler { function: function.to_owned(), code, uses, consts, forwarded }, php_lines))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write(
+        &mut self,
+        controller: &str,
+        class: &ast::Class,
+        route: &Route,
+        function: &str,
+        body: &[Stmt],
+        bound: &BTreeMap<String, (String, String)>,
+        request_fqcn: Option<&str>,
+        lines: &mut Vec<String>,
+        uses: &mut BTreeSet<String>,
+        consts: &mut BTreeSet<String>,
+        args: &mut Vec<String>,
+    ) -> Result<Option<String>, Gap> {
+        let validated = |e: &Expr| matches!(e, Expr::Method(r, name, a) if matches!(&**r, Expr::Var(v) if v == "request") && name == "validated" && a.is_empty());
+        enum Op<'e> {
+            Create(String, String, &'e Expr),
+            Update(String, &'e Expr),
+            Delete(String, &'e Expr),
+        }
+        let op = match body {
+            [Stmt::Expr(Expr::Assign(var, call)), Stmt::Return(Some(ret))] => match (&**var, &**call) {
+                (Expr::Var(var), Expr::Static(model, create, a)) if create == "create" && matches!(a.as_slice(), [Arg { value, .. }] if validated(value)) => {
+                    Op::Create(var.clone(), php::short(&php::resolve(class, model)).to_owned(), ret)
+                }
+                _ => return Ok(None),
+            },
+            [Stmt::Expr(Expr::Method(recv, update, a)), Stmt::Return(Some(ret))] if update == "update" && matches!(a.as_slice(), [Arg { value, .. }] if validated(value)) => {
+                let Expr::Var(var) = &**recv else { return Ok(None) };
+                Op::Update(var.clone(), ret)
+            }
+            [Stmt::Expr(Expr::Method(recv, delete, none)), Stmt::Return(Some(ret))] if delete == "delete" && none.is_empty() => {
+                let Expr::Var(var) = &**recv else { return Ok(None) };
+                Op::Delete(var.clone(), ret)
+            }
+            _ => return Ok(None),
+        };
+        let wctx = write::Ctx { schema: self.schema, probe: self.probe, classes: self.classes, tables: self.tables };
+        let (var, model, ret) = match &op {
+            Op::Create(var, model, ret) => (var.clone(), model.clone(), *ret),
+            Op::Update(var, ret) | Op::Delete(var, ret) => {
+                let (_, model) = bound.get(var).cloned().ok_or_else(|| Gap::Untyped(format!("${var}")))?;
+                (var.clone(), model, *ret)
+            }
+        };
+        let events: &[&str] = match op {
+            Op::Create(..) => &["creating", "created", "saving", "saved"],
+            Op::Update(..) => &["updating", "updated", "saving", "saved"],
+            Op::Delete(..) => &["deleting", "deleted"],
+        };
+        wctx.observer_gap(&model, events)?;
+        let info = self.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
+        let (key_field, _) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{model} key")))?;
+        let morph = self.probe.models.iter().find(|m| m.short == model).map(|m| m.class.clone()).unwrap_or_default();
+        let auditable = wctx.auditable(&model);
+        let rust = ident(&snake(&var));
+        uses.insert("crate::http::json_api".into());
+        if auditable {
+            uses.insert("crate::http::json_api::Attribute as _".into());
+        }
+        if let Op::Delete(..) = op {
+            let Expr::Method(this, no_content, none) = ret else {
+                return Err(Gap::Unsupported("destroy that returns something other than no content".into()));
+            };
+            if !is_this(this) || !none.is_empty() || !self.no_content(controller, no_content)? {
+                return Err(Gap::Unsupported("destroy that returns something other than no content".into()));
+            }
+            if auditable {
+                let mut values = Vec::new();
+                for (column, field, ty) in wctx.audit_columns(&model, false)? {
+                    values.push(format!("({}, {})", rust_string(&column), write::raw_value(&rust, &field, &ty)?));
+                }
+                lines.push(format!("let old = json_api::values(vec![{}]);", values.join(", ")));
+                lines.push(format!("let id = {rust}.{key_field};"));
+            }
+            lines.push(format!("{rust}.delete().await?;"));
+            if auditable {
+                lines.push(format!("json_api::audit(&request, \"deleted\", {}, id, old, Default::default()).await?;", rust_string(&morph)));
+            }
+            lines.push("Ok(json_api::no_content())".into());
+            args.push(format!("{rust}: crate::models::{model}"));
+            args.push("request: Request".into());
+            return Ok(Some(format!("pub async fn {function}({}) -> laravel::Result<Response> {{\n    {}\n}}\n", args.join(", "), lines.join("\n    "))));
+        }
+        let Expr::New(resource, resource_args) = ret else {
+            return Err(Gap::Unsupported("write that does not return a JSON:API resource".into()));
+        };
+        let [Arg { value: Expr::Method(this, load, load_args), .. }] = resource_args.as_slice() else {
+            return Err(Gap::Unsupported("write that does not reload its includes".into()));
+        };
+        let [Arg { value: Expr::Var(loaded), .. }, Arg { value: Expr::ClassConst(owner, const_name), .. }] = load_args.as_slice() else {
+            return Err(Gap::Unsupported("loadAllowedIncludes arguments".into()));
+        };
+        if !is_this(this) || load != "loadAllowedIncludes" || *loaded != var || owner != "self" {
+            return Err(Gap::Unsupported("write that does not reload its includes".into()));
+        }
+        self.reload_helper(controller, load)?;
+        let fqcn = request_fqcn.ok_or_else(|| Gap::Unsupported("write without a form request".into()))?;
+        let route_param = route.uri.rsplit('/').next().and_then(|s| s.strip_prefix('{')).and_then(|s| s.strip_suffix('}')).map(str::to_owned);
+        let bound_rule = route_param.as_deref().map(|p| (p, model.as_str()));
+        let input = wctx.input(fqcn, &model, bound_rule)?;
+        uses.insert(format!("crate::http::requests::{}", input.name));
+        let keys: Vec<String> = input.keys.iter().map(|k| rust_string(k)).collect();
+        self.inputs.insert(input.name.clone(), input.code.clone());
+        let list = self
+            .classes
+            .constant(controller, const_name)
+            .and_then(|e| php::strings(&e))
+            .ok_or_else(|| Gap::Unsupported(format!("{const_name} is not a list of include names")))?;
+        let resource_class = php::resolve(class, resource);
+        let prefix = studly(&function_module(route));
+        let tree = self.resources.tree(&prefix, &resource_class, &model, Some(&list))?;
+        let name = tree.includes.clone().unwrap_or_default();
+        uses.insert(format!("crate::http::resources::{name}"));
+        uses.insert("crate::http::json_api::Params".into());
+        lines.push("let params = Params::parse(&request);".into());
+        lines.push(format!("let includes = {name}::parse(&params.includes());"));
+        if !tree.forwarded.is_empty() {
+            lines.push("if includes.forwards() {\n        return crate::http::front_door::forward(request).await;\n    }".into());
+        }
+        if auditable {
+            lines.push("let raw = json_api::raw_input(&request);".into());
+        }
+        lines.push(format!("let input: {} = request.validate().await?;", input.name));
+        match op {
+            Op::Create(..) => {
+                lines.push(format!("let {rust} = laravel::model::create!(crate::models::{model} {{ ..input }}).await?;"));
+                if auditable {
+                    lines.push(format!(
+                        "json_api::audit(&request, \"created\", {}, {rust}.{key_field}, Default::default(), json_api::created(&raw, &[{}], {}, {rust}.{key_field})).await?;",
+                        rust_string(&morph),
+                        keys.join(", "),
+                        rust_string(&info.key)
+                    ));
+                }
+                args.push("request: Request".into());
+            }
+            Op::Update(..) => {
+                if auditable {
+                    let mut original = Vec::new();
+                    for (column, field, ty) in wctx.audit_columns(&model, false)? {
+                        if input.keys.contains(&column) {
+                            original.push(format!("({}, {})", rust_string(&column), write::raw_value(&rust, &field, &ty)?));
+                        }
+                    }
+                    lines.push(format!("let original = vec![{}];", original.join(", ")));
+                }
+                lines.push(format!("laravel::model::update!({rust} {{ ..input }}).await?;"));
+                if auditable {
+                    lines.push("let (old, new) = json_api::dirty(&raw, original);".into());
+                    lines.push(format!("json_api::audit(&request, \"updated\", {}, {rust}.{key_field}, old, new).await?;", rust_string(&morph)));
+                }
+                args.push(format!("mut {rust}: crate::models::{model}"));
+                args.push("request: Request".into());
+            }
+            Op::Delete(..) => unreachable!(),
+        }
+        let helper = self.helpers.values().next().map(|h| h.name.clone()).unwrap_or_default();
+        uses.insert(format!("crate::http::api_controller::{helper}"));
+        consts.insert(format!("const {const_name}: &[&str] = &[{}];", list.iter().map(|i| rust_string(i)).collect::<Vec<_>>().join(", ")));
+        lines.push(format!("params.check_includes(&{helper}(&api, {const_name})?)?;"));
+        lines.push(format!("let mut {rust} = crate::models::{model}::query().find_or_fail({rust}.{key_field}).await?;"));
+        lines.push(format!("includes.load(std::slice::from_mut(&mut {rust})).await?;"));
+        let fallible = self.resources.fallible(&name);
+        let awaited = if self.resources.asynchronous(&name) { ".await" } else { "" };
+        lines.push(format!("json_api::single(&params, includes.render(&{rust}, params.fields()){awaited}{})", if fallible { "?" } else { "" }));
+        Ok(Some(format!("pub async fn {function}({}) -> laravel::Result<Response> {{\n    {}\n}}\n", args.join(", "), lines.join("\n    "))))
+    }
+
+    fn reload_helper(&mut self, controller: &str, load: &str) -> Result<(), Gap> {
+        let (_, method) = self.classes.method(controller, load).ok_or_else(|| Gap::Unbound(format!("{controller}::{load}")))?;
+        let [Stmt::Return(Some(chain))] = method.body.as_slice() else {
+            return Err(Gap::Unsupported(format!("{load} is not a single query")));
+        };
+        let (_, calls) = php::chain(chain);
+        let names: Vec<&str> = calls.iter().map(|(n, _)| *n).collect();
+        if names != ["allowedIncludes", "findOrFail"] {
+            return Err(Gap::Unsupported(format!("{load} is not QueryBuilder::for()->allowedIncludes()->findOrFail()")));
+        }
+        let Some((_, [Arg { value: Expr::Method(this, helper, _), .. }])) = calls.first().map(|(n, a)| (*n, *a)) else {
+            return Err(Gap::Unsupported(format!("{load} does not filter includes by permission")));
+        };
+        if !is_this(this) {
+            return Err(Gap::Unsupported(format!("{load} does not filter includes by permission")));
+        }
+        if !self.helpers.contains_key(helper) {
+            let (owner, method) = self.classes.method(controller, helper).ok_or_else(|| Gap::Unbound(format!("{controller}::{helper}")))?;
+            let guard = self.guards.values().find_map(|g| g.as_ref().ok()).ok_or_else(|| Gap::Unsupported("include permissions without a middleware".into()))?;
+            let lowered = guard::includes_helper(self.schema, self.classes, guard, &owner, &method)?;
+            self.helpers.insert(helper.clone(), lowered);
+        }
+        Ok(())
     }
 
     fn plan(&mut self, class: &ast::Class, controller: &str, query: &Expr, bound: &BTreeMap<String, (String, String)>) -> Result<Plan, Gap> {
@@ -479,14 +680,6 @@ impl Ctx<'_> {
         Ok(Plan { model, steps, terminal, includes_const })
     }
 
-    fn deletable(&self, model: &str) -> Result<(), Gap> {
-        let probe = self.probe.models.iter().find(|m| m.short == model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
-        if let Some(t) = probe.traits.iter().find(|t| t.contains("Auditing") || t.ends_with("\\Auditable")) {
-            return Err(Gap::Unbound(format!("deleting {model} writes an audit through {t}")));
-        }
-        Ok(())
-    }
-
     fn no_content(&self, controller: &str, method: &str) -> Result<bool, Gap> {
         let (_, method) = self.classes.method(controller, method).ok_or_else(|| Gap::Unbound(format!("{controller}::{method}")))?;
         Ok(matches!(method.body.as_slice(), [Stmt::Return(Some(Expr::New(class, args)))]
@@ -521,6 +714,13 @@ fn write(rust_app: &Path, state: &State, ctx: &Ctx<'_>, generated: &BTreeMap<Str
             code.push('\n');
             code.push_str(&authorizer.code.replace("crate::http::json_api::in_array", "super::in_array"));
             report.php_inputs.push((format!("request {}", authorizer.module), authorizer.php_lines));
+        }
+        for input in ctx.inputs.values() {
+            code.push('\n');
+            code.push_str(input);
+        }
+        if !ctx.inputs.is_empty() {
+            code = code.replacen("use crate::http::json_api::in_array;\n", "use laravel::prelude::*;\n\nuse crate::http::json_api::in_array;\n", 1);
         }
         files.push(("src/http/requests.rs".into(), code));
         modules.push("requests");

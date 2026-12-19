@@ -539,11 +539,6 @@ pub struct Authorizer {
 pub fn authorizer(schema: &Schema, classes: &Classes, guard: &Guard, fqcn: &str) -> Lowered<Authorizer> {
     let chain = classes.chain(fqcn);
     let (owner, authorize) = classes.method(fqcn, "authorize").ok_or_else(|| Gap::Unbound(format!("{fqcn}::authorize")))?;
-    if let Some((_, rules)) = classes.method(fqcn, "rules")
-        && !matches!(rules.body.as_slice(), [Stmt::Return(Some(Expr::Array(items)))] if items.is_empty())
-    {
-        return Err(Gap::Unsupported(format!("{} declares validation rules", php::short(fqcn))));
-    }
     let _ = chain;
     let module = snake(php::short(&owner));
     let mut code = String::new();

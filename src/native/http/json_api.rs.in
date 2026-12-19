@@ -593,3 +593,131 @@ pub fn authorized(allowed: bool) -> laravel::Result<()> {
 pub fn json_response(status: u16, body: Value) -> Response {
     Json(body).with_status(status)
 }
+
+pub struct RawTime<'a>(pub &'a Timestamp);
+
+impl Attribute for RawTime<'_> {
+    fn attribute(&self) -> Value {
+        Value::from(self.0.strftime("%Y-%m-%d %H:%M:%S").to_string())
+    }
+}
+
+pub struct RawDate<'a>(pub &'a Date);
+
+impl Attribute for RawDate<'_> {
+    fn attribute(&self) -> Value {
+        Value::from(self.0.strftime("%Y-%m-%d").to_string())
+    }
+}
+
+pub struct RawJson<'a>(pub &'a Value);
+
+impl Attribute for RawJson<'_> {
+    fn attribute(&self) -> Value {
+        Value::from(php_json(self.0))
+    }
+}
+
+fn php_json(value: &Value) -> String {
+    let text = serde_json::to_string(value).unwrap_or_default();
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '/' => out.push_str("\\/"),
+            c if !c.is_ascii() => {
+                let mut units = [0u16; 2];
+                for unit in c.encode_utf16(&mut units) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn audit_json(values: Map<String, Value>) -> String {
+    if values.is_empty() { "[]".to_owned() } else { php_json(&Value::Object(values)) }
+}
+
+pub fn raw_input(request: &Request) -> Map<String, Value> {
+    request.json::<Map<String, Value>>().unwrap_or_default()
+}
+
+fn php_equivalent(old: &Value, new: &Value) -> bool {
+    if old == new {
+        return true;
+    }
+    let text = |v: &Value| match v {
+        Value::Number(n) => Some(n.as_i64().map_or_else(|| n.as_f64().map(|f| f.to_string()).unwrap_or_default(), |i| i.to_string())),
+        Value::String(s) if s.trim().parse::<f64>().is_ok_and(f64::is_finite) => Some(s.clone()),
+        _ => None,
+    };
+    matches!((text(old), text(new)), (Some(a), Some(b)) if a == b)
+}
+
+pub async fn audit(
+    request: &Request,
+    event: &str,
+    auditable_type: &str,
+    auditable_id: u64,
+    old: Map<String, Value>,
+    new: Map<String, Value>,
+) -> laravel::Result<()> {
+    if old.is_empty() && new.is_empty() {
+        return Ok(());
+    }
+    let url = request.full_url();
+    let tags = request.url().contains("/admin").then_some("admin");
+    let now = laravel::now().timestamp();
+    laravel::db::table("audits")
+        .insert(laravel::db::values! {
+            "user_type": None::<String>,
+            "user_id": None::<u64>,
+            "event": event,
+            "auditable_type": auditable_type,
+            "auditable_id": auditable_id,
+            "old_values": audit_json(old),
+            "new_values": audit_json(new),
+            "url": url,
+            "ip_address": request.ip().to_string(),
+            "user_agent": request.header("user-agent").map(str::to_owned),
+            "tags": tags,
+            "created_at": now,
+            "updated_at": now,
+        })
+        .await?;
+    Ok(())
+}
+
+pub fn created(raw: &Map<String, Value>, keys: &[&str], key: &str, id: u64) -> Map<String, Value> {
+    let mut values: Map<String, Value> = keys.iter().filter_map(|k| raw.get(*k).map(|v| ((*k).to_owned(), v.clone()))).collect();
+    values.insert(key.to_owned(), Value::from(id));
+    values
+}
+
+pub fn dirty(raw: &Map<String, Value>, original: Vec<(&str, Value)>) -> (Map<String, Value>, Map<String, Value>) {
+    let mut old = Map::new();
+    let mut new = Map::new();
+    for (key, before) in original {
+        if let Some(after) = raw.get(key)
+            && !php_equivalent(&before, after)
+        {
+            old.insert(key.to_owned(), before);
+            new.insert(key.to_owned(), after.clone());
+        }
+    }
+    (old, new)
+}
+
+pub fn values(pairs: Vec<(&str, Value)>) -> Map<String, Value> {
+    pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+}
+
+pub struct DateOf<'a>(pub &'a Timestamp);
+
+impl Attribute for DateOf<'_> {
+    fn attribute(&self) -> Value {
+        Value::from(self.0.strftime("%Y-%m-%dT00:00:00.000000Z").to_string())
+    }
+}

@@ -23,6 +23,7 @@ struct Shape {
     fqcn: String,
     model: String,
     leaf: String,
+    asynchronous: bool,
     relationships: Vec<(String, Rel)>,
     meta: Option<Meta>,
 }
@@ -47,6 +48,7 @@ struct Node {
     children: Vec<(String, Child)>,
     fallible: bool,
     forwards: bool,
+    asynchronous: bool,
 }
 
 pub struct Resources<'a> {
@@ -59,7 +61,9 @@ pub struct Resources<'a> {
     pub notes: Vec<String>,
     pub php_lines: BTreeMap<String, usize>,
     fallible: std::collections::BTreeSet<String>,
+    asynchronous: std::collections::BTreeSet<String>,
     forwarded: Vec<String>,
+    signatures: &'a BTreeMap<(String, String), (crate::native::lower::Signature, Option<String>)>,
 }
 
 pub struct Tree {
@@ -69,7 +73,12 @@ pub struct Tree {
 }
 
 impl<'a> Resources<'a> {
-    pub fn new(schema: &'a Schema, classes: &'a Classes, probe: &'a Probe) -> Self {
+    pub fn new(
+        schema: &'a Schema,
+        classes: &'a Classes,
+        probe: &'a Probe,
+        signatures: &'a BTreeMap<(String, String), (crate::native::lower::Signature, Option<String>)>,
+    ) -> Self {
         Resources {
             schema,
             classes,
@@ -80,7 +89,9 @@ impl<'a> Resources<'a> {
             notes: Vec::new(),
             php_lines: BTreeMap::new(),
             fallible: std::collections::BTreeSet::new(),
+            asynchronous: std::collections::BTreeSet::new(),
             forwarded: Vec::new(),
+            signatures,
         }
     }
 
@@ -91,7 +102,7 @@ impl<'a> Resources<'a> {
             body.push_str(item);
         }
         let models: std::collections::BTreeSet<&str> = self.shapes.values().map(|s| s.model.as_str()).collect();
-        let support: Vec<&str> = [("Attribute as _", ".attribute()"), ("Fields", "Fields"), ("Flag", "Flag("), ("Number", "Number"), ("Rendered", "Rendered"), ("Resource", "Resource<"), ("Scaled", "Scaled"), ("has", "has("), ("keyed", "keyed("), ("nested", "nested(")]
+        let support: Vec<&str> = [("Attribute as _", ".attribute()"), ("DateOf", "DateOf"), ("Fields", "Fields"), ("Flag", "Flag("), ("Number", "Number"), ("Rendered", "Rendered"), ("Resource", "Resource<"), ("Scaled", "Scaled"), ("has", "has("), ("keyed", "keyed("), ("nested", "nested(")]
             .into_iter()
             .filter(|(_, needle)| body.contains(needle))
             .map(|(name, _)| name)
@@ -106,6 +117,10 @@ impl<'a> Resources<'a> {
 
     pub fn fallible(&self, name: &str) -> bool {
         self.fallible.contains(name)
+    }
+
+    pub fn asynchronous(&self, name: &str) -> bool {
+        self.asynchronous.contains(name)
     }
 
     fn model_info(&self, model: &str) -> Lowered<&'a ModelInfo> {
@@ -149,7 +164,7 @@ impl<'a> Resources<'a> {
         let kind = camel(&self.table(model)?);
         let leaf = snake(class.name.strip_suffix("Resource").unwrap_or(&class.name));
         let mut lines = vec![
-            format!("pub fn {leaf}<'f>(model: &{model}, fields: &'f Fields) -> Resource<'f> {{"),
+            String::new(),
             format!("    let mut resource = Resource::new({}, &model.{}, fields);", rust_string(&kind), self.key_field(info)?),
             "    resource".to_owned(),
         ];
@@ -160,8 +175,17 @@ impl<'a> Resources<'a> {
         if let Some(last) = lines.last_mut() {
             last.push(';');
         }
-        lines.push("    resource".to_owned());
+        let asynchronous = lines.iter().any(|l| l.contains(".await"));
+        lines[0] = if asynchronous {
+            format!("pub async fn {leaf}<'f>(model: &{model}, fields: &'f Fields) -> laravel::Result<Resource<'f>> {{")
+        } else {
+            format!("pub fn {leaf}<'f>(model: &{model}, fields: &'f Fields) -> Resource<'f> {{")
+        };
+        lines.push(if asynchronous { "    Ok(resource)".to_owned() } else { "    resource".to_owned() });
         lines.push("}\n".to_owned());
+        if asynchronous {
+            self.asynchronous.insert(leaf.clone());
+        }
         let mut relationships = Vec::new();
         if let Some(e) = self.classes.property(fqcn, "relationships") {
             let Expr::Array(items) = e else {
@@ -204,7 +228,7 @@ impl<'a> Resources<'a> {
         self.leaves.insert(leaf.clone(), lines.join("\n"));
         self.shapes.insert(
             fqcn.to_owned(),
-            Shape { fqcn: fqcn.to_owned(), model: model.to_owned(), leaf, relationships, meta },
+            Shape { fqcn: fqcn.to_owned(), model: model.to_owned(), leaf, asynchronous, relationships, meta },
         );
         Ok(fqcn.to_owned())
     }
@@ -241,7 +265,20 @@ impl<'a> Resources<'a> {
         if model_class.as_ref().is_some_and(|c| {
             c.methods.iter().any(|m| m.name == accessor || (m.name == attribute && m.returns.as_deref().is_some_and(|r| r.ends_with("Attribute"))))
         }) {
-            return Err(Gap::Unbound(format!("{}::$attributes '{name}' reads the untranslated {model} accessor", class.name)));
+            let found = self.signatures.iter().find(|((m, _), (_, attr))| m == model && attr.as_deref() == Some(name));
+            let Some((_, (sig, _))) = found else {
+                return Err(Gap::Unbound(format!("{}::$attributes '{name}' reads the untranslated {model} accessor", class.name)));
+            };
+            if sig.ambient_request || !sig.params.is_empty() || sig.receiver != crate::native::lower::Receiver::Ref {
+                return Err(Gap::Unsupported(format!("{}::$attributes '{name}' reads an accessor that needs the request", class.name)));
+            }
+            let call = format!("{var}.{}({})", sig.name, if sig.ambient { "None" } else { "" });
+            let call = if sig.is_async { format!("{call}.await") } else { call };
+            let call = if sig.fallible { format!("{call}?") } else { call };
+            return match sig.ret.base() {
+                Ty::Str | Ty::Int(_) | Ty::Bool | Ty::Float => Ok(format!("&{call}")),
+                other => Err(Gap::Untyped(format!("{}::$attributes '{name}' accessor returns {other}", class.name))),
+            };
         }
         let Some((field, ty)) = info.field(name) else {
             if info.relation(name).is_some() || info.is_raw_relation(name) {
@@ -259,6 +296,7 @@ impl<'a> Resources<'a> {
         let fits: Result<String, String> = match (&base, cast.as_deref()) {
             (Ty::Timestamp, Some("datetime" | "immutable_datetime" | "timestamp")) => Ok(format!("&{place}")),
             (Ty::Date, Some("date" | "immutable_date")) => Ok(format!("&{place}")),
+            (Ty::Timestamp, Some("date" | "immutable_date")) => Ok(wrap("DateOf")),
             (Ty::Timestamp | Ty::Date, other) => Err(format!("{} cast {other:?}", base)),
             (Ty::Bool, Some("bool" | "boolean")) => Ok(format!("&{place}")),
             (Ty::Bool, None) => Ok(if optional { format!("{place}.map(Flag)") } else { format!("Flag({place})") }),
@@ -368,7 +406,14 @@ impl<'a> Resources<'a> {
             };
             children.push((child, kind));
         }
-        Ok(Node { name: name.to_owned(), shape: shape.to_owned(), children, fallible, forwards })
+        let asynchronous = self.shapes[shape].asynchronous
+            || children.iter().any(|(_, c)| match c {
+                Child::Loaded { node: Some(n), .. } => n.asynchronous,
+                Child::Loaded { shape, .. } => self.shapes[shape].asynchronous,
+                _ => false,
+            });
+        let fallible = fallible || asynchronous;
+        Ok(Node { name: name.to_owned(), shape: shape.to_owned(), children, fallible, forwards, asynchronous })
     }
 
     fn loaded(&mut self, name: &str, model: &str, child: &str, target: &str, sub: &[Vec<String>], at: &str) -> Lowered<Child> {
@@ -465,10 +510,26 @@ impl<'a> Resources<'a> {
             };
             let field = ident(name);
             let leaf = self.shapes[target].leaf.clone();
+            let leaf_async = self.shapes[target].asynchronous;
             let (guard, item) = match inner {
+                Some(inner) if inner.asynchronous => (format!("if let Some(next) = &self.{field}"), (true, "next.render(m, fields).await?".to_owned())),
                 Some(inner) => (format!("if let Some(next) = &self.{field}"), (inner.fallible, "next.render(m, fields)".to_owned())),
+                None if leaf_async => (format!("if self.{field}"), (true, format!("{leaf}(m, fields).await?.render()"))),
                 None => (format!("if self.{field}"), (false, format!("{leaf}(m, fields).render()"))),
             };
+            let awaits = item.1.contains(".await");
+            let method = if *many { "many" } else { "one" };
+            if awaits {
+                let value = if *many {
+                    format!("let mut items = Vec::new();\n            for m in model.{rel}.iter() {{\n                items.push({});\n            }}", item.1)
+                } else if *nullable {
+                    format!("let items = match model.{rel}.as_ref() {{\n                Some(m) => Some({}),\n                None => None,\n            }};", item.1)
+                } else {
+                    format!("let m = &*model.{rel};\n            let items = Some({});", item.1)
+                };
+                render.push(format!("        {guard} {{\n            {value}\n            resource.{method}({}, items);\n        }}", rust_string(name)));
+                continue;
+            }
             let value = if *many {
                 let iter = format!("model.{rel}.iter().map(|m| {})", item.1);
                 if item.0 { format!("{iter}.collect::<laravel::Result<Vec<_>>>()?") } else { iter }
@@ -479,7 +540,6 @@ impl<'a> Resources<'a> {
                 let one = format!("{{ let m = &*model.{rel}; {} }}", item.1);
                 format!("Some({})", wrap(item.0, one))
             };
-            let method = if *many { "many" } else { "one" };
             render.push(format!("        {guard} {{ resource.{method}({}, {value}); }}", rust_string(name)));
         }
         if let Some(meta) = &shape.meta {
@@ -521,19 +581,22 @@ impl<'a> Resources<'a> {
         };
         let ret = if node.fallible { "laravel::Result<Rendered>" } else { "Rendered" };
         let done = if node.fallible { "Ok(resource.render())" } else { "resource.render()" };
+        let (render_kw, leaf_call) = if shape.asynchronous { ("pub async fn render", format!("{}(model, fields).await?", shape.leaf)) } else if node.asynchronous { ("pub async fn render", format!("{}(model, fields)", shape.leaf)) } else { ("pub fn render", format!("{}(model, fields)", shape.leaf)) };
         let name = &node.name;
         let code = format!(
-            "pub struct {name} {{\n{}\n}}\n\nimpl {name} {{\n    pub fn parse(paths: &[String]) -> Self {{\n        {name} {{\n{}\n        }}\n    }}\n{forwards}\n    pub async fn load(&self, models: &mut [{model}]) -> laravel::Result<()> {{\n{}\n        Ok(())\n    }}\n\n    pub fn render(&self, model: &{model}, fields: &Fields) -> {ret} {{\n        let mut resource = {}(model, fields);\n{}\n        {done}\n    }}\n}}\n",
+            "pub struct {name} {{\n{}\n}}\n\nimpl {name} {{\n    pub fn parse(paths: &[String]) -> Self {{\n        {name} {{\n{}\n        }}\n    }}\n{forwards}\n    pub async fn load(&self, models: &mut [{model}]) -> laravel::Result<()> {{\n{}\n        Ok(())\n    }}\n\n    {render_kw}(&self, model: &{model}, fields: &Fields) -> {ret} {{\n        let mut resource = {leaf_call};\n{}\n        {done}\n    }}\n}}\n",
             fields.join("\n"),
             parse.join("\n"),
             load.join("\n"),
-            shape.leaf,
             render.join("\n"),
         );
         let code = if load.is_empty() { code.replace("load(&self, models:", "load(&self, _models:") } else { code };
         let code = code.replace("{\n\n}", "{}").replace("    {\n\n        }", "    {}").replace("{\n\n        Ok(())", "{\n        Ok(())");
         if node.fallible {
             self.fallible.insert(name.clone());
+        }
+        if node.asynchronous {
+            self.asynchronous.insert(name.clone());
         }
         self.nodes.insert(name.clone(), code);
         Ok(())
