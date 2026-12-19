@@ -1,5 +1,6 @@
 mod ast;
 mod bind;
+mod classes;
 pub mod diff;
 mod lower;
 mod schema;
@@ -32,6 +33,7 @@ pub struct Report {
     pub hooks: Vec<(String, String, String)>,
     pub signatures: BTreeMap<(String, String), (Signature, Option<String>)>,
     pub schema: Schema,
+    pub dirs: BTreeMap<String, String>,
     pub notes: BTreeSet<String>,
 }
 
@@ -95,6 +97,69 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             classes.insert(model.short.clone(), class);
         }
     }
+    let taken: BTreeSet<String> = schema.models.keys().chain(schema.enums.keys()).cloned().collect();
+    let apps = classes::load(php_app, &taken);
+    for app in &apps {
+        schema.by_fqcn.insert(app.fqcn.clone(), app.key.clone());
+        schema.models.insert(
+            app.key.clone(),
+            ModelInfo { name: app.key.clone(), key: String::new(), dir: app.dir.clone(), ..Default::default() },
+        );
+    }
+    for (short, class) in &classes {
+        let aliases = classes::aliases(class, &schema);
+        if let Some(info) = schema.models.get_mut(short) {
+            info.aliases = aliases;
+        }
+    }
+    for app in &apps {
+        let aliases = classes::aliases(&app.class, &schema);
+        if let Some(info) = schema.models.get_mut(&app.key) {
+            info.aliases = aliases;
+            declare(info, &app.class);
+            for c in &app.class.consts {
+                if let Some(value) = const_value(&c.value) {
+                    info.consts.insert(c.name.clone(), value);
+                }
+            }
+        }
+    }
+    let mut sites = Vec::new();
+    for (short, class) in &classes {
+        if let Some(info) = schema.model(short) {
+            classes::call_sites(short, class, &info.aliases, &mut sites);
+        }
+    }
+    for app in &apps {
+        if let Some(info) = schema.model(&app.key) {
+            classes::call_sites(&app.key, &app.class, &info.aliases, &mut sites);
+        }
+    }
+    let mut class_plans = Vec::new();
+    for app in &apps {
+        let base = schema.models[&app.key].clone();
+        let mut plan = classes::infer(&schema, app, base, &sites);
+        for (prop, _, default) in &app.class.props {
+            if let Some(default) = default {
+                plan.info.defaults.insert(prop.clone(), default.clone());
+            }
+        }
+        for (name, fields) in &plan.structs {
+            let mut info = ModelInfo { name: name.clone(), dir: app.dir.clone(), plain: true, ..Default::default() };
+            for (php, rust, ty) in fields {
+                info.fields.insert(php.clone(), (rust.clone(), ty.clone()));
+            }
+            schema.models.insert(name.clone(), info);
+        }
+        report.notes.extend(plan.notes.iter().cloned());
+        schema.models.insert(app.key.clone(), plan.info.clone());
+        let hints = classes::param_hints(&schema, &plan.info, &app.class);
+        plan.info.param_hints = hints.clone();
+        if let Some(info) = schema.models.get_mut(&app.key) {
+            info.param_hints = hints;
+        }
+        class_plans.push((app, plan, synthetic(&app.class)));
+    }
     let schema = schema;
     let mut plans = Vec::new();
     for model in &probe.models {
@@ -105,8 +170,52 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         let (pending, hooks) = plan_unit(&schema, info, class, &mut report);
         plans.push((model, info, class, pending, hooks));
     }
-    let units: Vec<(&ModelInfo, &Pending<'_>)> = plans.iter().map(|(_, info, _, pending, _)| (*info, pending)).collect();
+    let mut class_units = Vec::new();
+    for (app, plan, class) in &class_plans {
+        let info = schema.model(&app.key).expect("inserted");
+        let mut pending: Pending<'_> = Vec::new();
+        for method in &class.methods {
+            report.total += 1;
+            report.dirs.insert(info.name.clone(), app.dir.clone());
+            if let Some(gap) = &plan.blocked {
+                report.skipped.push((info.name.clone(), method.name.clone(), gap.clone()));
+                continue;
+            }
+            match classify(info, method) {
+                Kind::Accessor(attr) => pending.push((method, Some(attr))),
+                _ => pending.push((method, None)),
+            }
+        }
+        class_units.push((*app, plan, class, info, pending));
+    }
+    let mut units: Vec<(&ModelInfo, &Pending<'_>)> = plans.iter().map(|(_, info, _, pending, _)| (*info, pending)).collect();
+    units.extend(class_units.iter().map(|(_, _, _, info, pending)| (*info, pending)));
     let mut state = lower_all(&schema, &units, &mut report);
+    let mut class_mods = Vec::new();
+    for (app, plan, class, info, pending) in &class_units {
+        if plan.blocked.is_some() {
+            continue;
+        }
+        let generated = emit_unit(info, class, pending, Hooks::default(), &mut state, rust_app, &mut report);
+        let code = class_file(&schema, info, plan, class, generated, &report);
+        let module = snake(&app.key);
+        std::fs::create_dir_all(rust_app.join("src/classes"))?;
+        std::fs::write(rust_app.join(format!("src/classes/{module}.rs")), code)?;
+        class_mods.push((module, app.key.clone()));
+    }
+    if !class_mods.is_empty() {
+        let mut mods = String::new();
+        for (m, _) in &class_mods {
+            let _ = writeln!(mods, "mod {m};");
+        }
+        mods.push('\n');
+        for (m, key) in &class_mods {
+            let _ = writeln!(mods, "pub use {m}::*;");
+            let _ = key;
+        }
+        std::fs::write(rust_app.join("src/classes/mod.rs"), mods)?;
+        add_module(rust_app, "classes")?;
+    }
     for (model, info, class, pending, hooks) in plans {
         let impl_block = emit_unit(info, class, &pending, hooks, &mut state, rust_app, &mut report);
         let generated = models_gen::generate(model, &probe, &tables);
@@ -250,7 +359,45 @@ pub async fn flag(key: &str) -> laravel::Result<Option<bool>> {
 }
 ";
 
-const SUPPORT_RS: &str = "pub fn ucfirst(text: &str) -> String {
+const SUPPORT_RS: &str = "pub fn number_string(value: &laravel::numeric::Decimal) -> String {
+    let text = value.to_string();
+    match text.split_once('.') {
+        Some((whole, fraction)) => {
+            let fraction = fraction.trim_end_matches('0');
+            if fraction.is_empty() { whole.to_owned() } else { format!(\"{whole}.{fraction}\") }
+        }
+        None => text,
+    }
+}
+
+pub fn number_format(value: &laravel::numeric::Decimal, decimals: i64, point: &str, separator: &str) -> String {
+    let rounded = value.round(decimals).to_string();
+    let (negative, digits) = match rounded.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, rounded.as_str()),
+    };
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, \"\"));
+    let mut grouped = String::new();
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            grouped.push_str(separator);
+        }
+        grouped.push(c);
+    }
+    let zero = digits.chars().all(|c| c == '0' || c == '.');
+    let mut out = String::new();
+    if negative && !zero {
+        out.push('-');
+    }
+    out.push_str(&grouped);
+    if decimals > 0 {
+        out.push_str(point);
+        out.push_str(fraction);
+    }
+    out
+}
+
+pub fn ucfirst(text: &str) -> String {
     let mut text = text.to_owned();
     if let Some(first) = text.get_mut(..1) {
         first.make_ascii_uppercase();
@@ -319,6 +466,90 @@ fn write_enums(schema: &Schema, rust_app: &Path, report: &mut Report) -> Result<
     }
     std::fs::write(dir.join("mod.rs"), format!("{mods}\n{exports}"))?;
     add_module(rust_app, "enums")
+}
+
+fn synthetic(class: &Class) -> Class {
+    let mut out = class.clone();
+    out.methods.clear();
+    for method in &class.methods {
+        match method.name.as_str() {
+            "__get" => {
+                if let [Stmt::Return(Some(Expr::Match(subject, arms, _)))] = method.body.as_slice()
+                    && matches!(&**subject, Expr::Var(_))
+                {
+                    for (conditions, value) in arms {
+                        let [Expr::Str(name)] = conditions.as_slice() else { continue };
+                        out.methods.push(Method {
+                            name: format!("get{}Attribute", classes::studly(name)),
+                            is_static: false,
+                            visibility: "public".into(),
+                            params: Vec::new(),
+                            returns: None,
+                            body: vec![Stmt::Return(Some(value.clone()))],
+                            lines: 1,
+                        });
+                    }
+                    continue;
+                }
+                out.methods.push(method.clone());
+            }
+            "__toString" => out.methods.push(Method { name: "stringValue".into(), ..method.clone() }),
+            _ => out.methods.push(method.clone()),
+        }
+    }
+    out
+}
+
+fn class_file(schema: &Schema, info: &ModelInfo, plan: &classes::ClassPlan, class: &Class, generated: Generated, report: &Report) -> String {
+    let mut uses: BTreeSet<String> = generated.uses.clone();
+    let mut code = String::new();
+    let mut structs = vec![(info.name.clone(), plan.field_order.clone(), false)];
+    for (name, fields) in &plan.structs {
+        structs.push((name.clone(), fields.iter().map(|(k, _, _)| k.clone()).collect(), true));
+    }
+    for (name, order, plain) in &structs {
+        let Some(sinfo) = schema.model(name) else { continue };
+        let derives = if *plain { "Clone, Debug, Default, serde::Serialize" } else { "Clone, Debug, serde::Serialize" };
+        let _ = writeln!(code, "#[derive({derives})]\npub struct {name} {{");
+        for php in order {
+            let Some((rust, ty)) = sinfo.fields.get(php) else { continue };
+            for model in models_in(ty) {
+                uses.insert(schema.path(&model));
+            }
+            let _ = writeln!(code, "    pub {rust}: {ty},");
+        }
+        code.push_str("}\n\n");
+    }
+    let items: Vec<String> = generated.items.iter().map(|i| indent(i, 1)).collect();
+    if !items.is_empty() {
+        let _ = writeln!(code, "impl {} {{\n{}\n}}\n", info.name, items.join("\n\n"));
+    }
+    if class.methods.iter().any(|m| m.name == "stringValue")
+        && report.signatures.contains_key(&(info.name.clone(), "stringValue".into()))
+    {
+        let _ = writeln!(
+            code,
+            "impl std::fmt::Display for {} {{\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        f.write_str(&self.string_value())\n    }}\n}}",
+            info.name
+        );
+    }
+    let mut head = String::new();
+    let local: BTreeSet<String> = structs.iter().map(|(n, _, _)| n.clone()).collect();
+    for u in uses.iter().filter(|u| !local.contains(u.rsplit("::").next().unwrap_or(u))) {
+        let _ = writeln!(head, "use {u};");
+    }
+    if !head.is_empty() {
+        head.push('\n');
+    }
+    format!("{head}{code}")
+}
+
+fn models_in(ty: &Ty) -> Vec<String> {
+    match ty {
+        Ty::Opt(inner) => models_in(inner),
+        Ty::Model(m) | Ty::Models(m) => vec![m.clone()],
+        _ => Vec::new(),
+    }
 }
 
 fn declare(info: &mut ModelInfo, class: &Class) {
@@ -819,8 +1050,30 @@ fn lower_method(
 ) -> Result<LoweredMethod, Gap> {
     let body = if attr.is_some() { accessor_body(&method.body)? } else { method.body.clone() };
     let mut params = Vec::new();
-    for p in &method.params {
-        let mut ty = param_ty(p.ty.as_deref(), &info.name)?;
+    for (index, p) in method.params.iter().enumerate() {
+        let mut ty = match (p.ty.as_deref(), info.inputs.get(&p.name)) {
+            (None, Some(input)) => Ty::Opt(Box::new(Ty::Model(input.clone()))),
+            (Some(declared), _) if param_ty(Some(declared), &info.name).is_err() => {
+                let ty = classes::declared_ty(schema, info, declared)
+                    .ok_or_else(|| Gap::Unbound(format!("parameter type {declared}")))?;
+                match ty {
+                    Ty::Str => Ty::StrRef,
+                    other => other,
+                }
+            }
+            (declared, _) => param_ty(declared, &info.name)?,
+        };
+        if ty == Ty::Infer {
+            if let Some(hint) = assigned_prop(&body, &p.name).and_then(|prop| info.field(&prop)).map(|(_, t)| t)
+                .or_else(|| info.param_hints.get(&format!("{}:{index}", method.name)).cloned())
+            {
+                ty = match hint {
+                    Ty::Str => Ty::StrRef,
+                    Ty::Opt(inner) if *inner == Ty::Str => Ty::Opt(Box::new(Ty::StrRef)),
+                    other => other,
+                };
+            }
+        }
         if ty == Ty::Infer {
             ty = match &p.default {
                 Some(Expr::Str(_)) => Ty::StrRef,
@@ -850,7 +1103,10 @@ fn lower_method(
         Ty::Opt(inner) if matches!(&*inner, Ty::Model(m) if m == "Self") => Ty::Opt(Box::new(Ty::Model(info.name.clone()))),
         other => other,
     });
+    let constructing = method.name == "__construct";
+    let declared = if constructing { Some(Ty::Model(info.name.clone())) } else { declared };
     let mut first = Ctx::new(schema, info, signatures, method.is_static, params, declared.clone(), &body);
+    first.constructing = constructing;
     first.body(&body)?;
     let is_async = first.is_async;
     let params = first.params.clone();
@@ -863,24 +1119,31 @@ fn lower_method(
     };
     let mut ctx = Ctx::new(schema, info, signatures, method.is_static, params.clone(), Some(ret.clone()), &body);
     ctx.is_async = is_async;
+    ctx.constructing = constructing;
     let mut lines = ctx.body(&body)?;
     for (i, (local, code)) in ctx.hoisted.iter().enumerate() {
         lines.insert(i, format!("let {local} = {code};"));
     }
-    if ret != Ty::Unit && !matches!(body.last(), Some(Stmt::Return(_))) && !ends_in_returns(&body) {
+    if constructing {
+        let mutable = if lines.iter().any(|l| l.contains("this.")) { "mut " } else { "" };
+        lines.insert(0, format!("let {mutable}this = Self {{ {} }};", field_defaults(schema, info)?));
+        if !matches!(body.last(), Some(Stmt::Return(_))) {
+            lines.push(if is_async { "Ok(this)".into() } else { "this".into() });
+        }
+    } else if ret != Ty::Unit && !matches!(body.last(), Some(Stmt::Return(_))) && !ends_in_returns(&body) {
         return Err(Gap::Unsupported("implicit null return".into()));
     }
     if ret == Ty::Unit && is_async {
         lines.push("Ok(())".into());
     }
-    let receiver = if method.is_static {
+    let receiver = if method.is_static || constructing {
         Receiver::None
     } else if ctx.mut_self {
         Receiver::Mut
     } else {
         Receiver::Ref
     };
-    let mut name = method_name(attr.unwrap_or(&method.name));
+    let mut name = if constructing { "new".to_owned() } else { method_name(attr.unwrap_or(&method.name)) };
     if info.taken(&name) {
         name = format!("{name}_{}", if attr.is_some() { "attribute" } else { "value" });
     }
@@ -889,8 +1152,14 @@ fn lower_method(
         Receiver::Ref => vec!["&self".into()],
         Receiver::Mut => vec!["&mut self".into()],
     };
+    let assigned = assigned_names(&body);
+    let body_code = lines.join("\n");
     for p in &params {
-        args.push(format!("{}: {}", p.rust, signature_ty(&p.ty, &info.name)));
+        let without_lets = body_code.replace(&format!("let {} =", p.rust), "");
+        let written = regex::Regex::new(&format!(r"(^|[^.\w]){}( [-+*/]?= [^=]|\.push_str\()", regex::escape(&p.rust)))
+            .is_ok_and(|r| r.is_match(&without_lets));
+        let mutable = if assigned.contains(&p.php) && written { "mut " } else { "" };
+        args.push(format!("{mutable}{}: {}", p.rust, param_signature_ty(&p.ty, &info.name)));
     }
     let ret_code = signature_ty(&ret, &info.name);
     let ret_code = if is_async { format!("laravel::Result<{ret_code}>") } else { ret_code };
@@ -921,6 +1190,75 @@ fn lower_method(
         ret,
     };
     Ok((sig, Emitted { code, php_lines: method.lines }, uses, notes))
+}
+
+fn assigned_prop(body: &[Stmt], param: &str) -> Option<String> {
+    body.iter().find_map(|stmt| match stmt {
+        Stmt::Expr(Expr::Assign(target, value)) => match (&**target, &**value) {
+            (Expr::Prop(recv, prop, _), Expr::Var(v)) if v == param && matches!(&**recv, Expr::Var(t) if t == "this") => Some(prop.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn assigned_names(body: &[Stmt]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    fn walk(stmts: &[Stmt], out: &mut BTreeSet<String>) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Expr(Expr::Assign(t, _) | Expr::AssignOp(_, t, _)) => {
+                    if let Expr::Var(v) = &**t {
+                        out.insert(v.clone());
+                    }
+                }
+                Stmt::If(arms, otherwise) => {
+                    arms.iter().for_each(|(_, b)| walk(b, out));
+                    if let Some(b) = otherwise {
+                        walk(b, out);
+                    }
+                }
+                Stmt::Try(b, c) => {
+                    walk(b, out);
+                    c.iter().for_each(|(_, _, b)| walk(b, out));
+                }
+                Stmt::Foreach(_, _, _, b) => walk(b, out),
+                _ => {}
+            }
+        }
+    }
+    walk(body, &mut out);
+    out
+}
+
+fn field_defaults(schema: &Schema, info: &ModelInfo) -> Result<String, Gap> {
+    let mut fields = Vec::new();
+    for (php, (rust, ty)) in &info.fields {
+        let default = info.defaults.get(php);
+        let value = match (ty, default) {
+            (Ty::Decimal, Some(Expr::Int(n))) => format!("laravel::numeric::Decimal::from({n})"),
+            (Ty::Decimal, Some(Expr::Float(f))) => format!("{:?}.parse::<laravel::numeric::Decimal>().unwrap_or_default()", f.to_string()),
+            (Ty::Bool, Some(Expr::Bool(b))) => b.to_string(),
+            (Ty::Str, Some(Expr::Str(v))) => format!("{}.to_owned()", rust_string(v)),
+            (Ty::Decimal | Ty::Bool | Ty::Str | Ty::Int(_) | Ty::Float, _) => "Default::default()".into(),
+            (Ty::Opt(_), _) => "None".into(),
+            (Ty::Model(m), _) if schema.model(m).is_some_and(|i| i.plain) => "Default::default()".into(),
+            (other, _) => return Err(Gap::Untyped(format!("no starting value for ${php} of {other}"))),
+        };
+        fields.push(format!("{rust}: {value}"));
+    }
+    Ok(fields.join(", "))
+}
+
+fn param_signature_ty(ty: &Ty, model: &str) -> String {
+    match ty {
+        Ty::Model(m) if m != model => format!("&{m}"),
+        Ty::Opt(inner) if matches!(&**inner, Ty::Model(m) if m != model) => {
+            let Ty::Model(m) = &**inner else { unreachable!() };
+            format!("Option<&{m}>")
+        }
+        other => signature_ty(other, model),
+    }
 }
 
 fn ends_in_returns(body: &[Stmt]) -> bool {

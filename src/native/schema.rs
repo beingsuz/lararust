@@ -25,6 +25,11 @@ pub struct ModelInfo {
     pub declared: BTreeSet<String>,
     pub is_model: bool,
     pub dir: String,
+    pub aliases: BTreeMap<String, String>,
+    pub inputs: BTreeMap<String, String>,
+    pub plain: bool,
+    pub defaults: BTreeMap<String, super::ast::Expr>,
+    pub param_hints: BTreeMap<String, Ty>,
 }
 
 impl ModelInfo {
@@ -60,6 +65,7 @@ pub struct Schema {
     pub enums: BTreeMap<String, Vec<(String, String)>>,
     pub classes: BTreeMap<String, String>,
     pub settings: BTreeMap<String, String>,
+    pub by_fqcn: BTreeMap<String, String>,
 }
 
 impl Schema {
@@ -77,6 +83,7 @@ impl Schema {
     pub fn build(probe: &Probe, tables: &BTreeMap<String, TableDef>) -> Schema {
         let mut models = BTreeMap::new();
         let groups = crate::morphs::groups(probe, tables);
+        let mut by_fqcn = BTreeMap::new();
         for model in &probe.models {
             let Some(table) = tables.get(&model.table) else { continue };
             let mut info = ModelInfo {
@@ -161,7 +168,8 @@ impl Schema {
                 );
             }
             models.insert(info.name.clone(), info);
+            by_fqcn.insert(model.class.clone(), model.short.clone());
         }
-        Schema { models, enums: BTreeMap::new(), classes: BTreeMap::new(), settings: BTreeMap::new() }
+        Schema { models, enums: BTreeMap::new(), classes: BTreeMap::new(), settings: BTreeMap::new(), by_fqcn }
     }
 }

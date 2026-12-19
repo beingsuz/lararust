@@ -113,6 +113,8 @@ pub struct Ctx<'a> {
     pub returns: Vec<Ty>,
     pub ret: Option<Ty>,
     pub hoisted: Vec<(String, String)>,
+    pub constructing: bool,
+    pub probing: bool,
     scopes: Vec<BTreeMap<String, V>>,
     narrowed: BTreeMap<String, V>,
     writes: Vec<(String, String)>,
@@ -148,6 +150,8 @@ impl<'a> Ctx<'a> {
             returns: Vec::new(),
             ret,
             hoisted: Vec::new(),
+            constructing: false,
+            probing: false,
             scopes: vec![BTreeMap::new()],
             narrowed: BTreeMap::new(),
             writes: Vec::new(),
@@ -186,8 +190,31 @@ impl<'a> Ctx<'a> {
     fn model_named(&self, class: &str) -> Option<&'a ModelInfo> {
         match class {
             "self" | "static" => Some(self.model),
-            other => self.schema.model(other.trim_start_matches('\\').rsplit('\\').next()?),
+            other => {
+                let other = other.trim_start_matches('\\');
+                if let Some(key) = self.model.aliases.get(other).or_else(|| self.schema.by_fqcn.get(other)) {
+                    return self.schema.model(key);
+                }
+                self.schema.model(other.rsplit('\\').next()?).filter(|m| m.is_model)
+            }
         }
+    }
+
+    fn new_object(&mut self, class: &str, args: &[Arg]) -> Lowered<V> {
+        let Some(target) = self.model_named(class) else {
+            return Err(Gap::Unbound(format!("new {class}")));
+        };
+        if target.is_model {
+            return Err(Gap::Unsupported(format!("new {class} model instance")));
+        }
+        let name = target.name.clone();
+        let Some(sig) = self.other_signature(&name, "__construct")? else {
+            return Err(Gap::Unbound(format!("new {name}: no constructor")));
+        };
+        let values = self.call_args(&sig, args)?;
+        let path = self.schema.path(&name);
+        self.uses.insert(path);
+        self.call_on(&sig, values, &format!("{name}::"))
     }
 
     fn model_path(&mut self, model: &ModelInfo) -> String {
@@ -201,7 +228,7 @@ impl<'a> Ctx<'a> {
 
     pub fn body(&mut self, stmts: &[Stmt]) -> Lowered<Vec<String>> {
         let mut out = Vec::new();
-        if self.depth == 0 {
+        if self.depth == 0 && self.model.is_model {
             out.extend(self.write_prelude()?);
         }
         let last = stmts.len().saturating_sub(1);
@@ -220,6 +247,7 @@ impl<'a> Ctx<'a> {
         match stmt {
             Stmt::Return(value) => self.ret_stmt(value.as_ref(), tail),
             Stmt::Expr(Expr::Assign(target, value)) => self.assign(target, value),
+            Stmt::Expr(Expr::AssignOp(op, target, value)) => self.assign_op(op, target, value),
             Stmt::Expr(Expr::Method(recv, name, args))
                 if matches!(&**recv, Expr::Var(v) if v == "this") && name == "save" && args.is_empty() =>
             {
@@ -253,6 +281,7 @@ impl<'a> Ctx<'a> {
         }
         let v = match value {
             Some(e) => self.expr(e, self.ret.clone().as_ref())?,
+            None if self.constructing => V::new("this", Ty::Model(self.model.name.clone())),
             None => V::new("()", Ty::Unit),
         };
         let v = match self.ret.clone() {
@@ -280,6 +309,9 @@ impl<'a> Ctx<'a> {
                 let v = self.expr(value, existing.as_ref().map(|e| &e.ty))?;
                 match existing {
                     Some(local) => {
+                        if v.code == local.code {
+                            return Ok(Vec::new());
+                        }
                         let v = self.coerce(v, &local.ty)?;
                         Ok(vec![format!("{} = {};", local.code, v.owned())])
                     }
@@ -303,6 +335,12 @@ impl<'a> Ctx<'a> {
                     .ok_or_else(|| Gap::Unbound(format!("{}::${field}", self.model.name)))?;
                 let v = self.expr(value, Some(&ty))?;
                 let v = self.coerce(v, &ty)?;
+                if !self.model.is_model {
+                    if !self.constructing {
+                        self.mut_self = true;
+                    }
+                    return Ok(vec![format!("{}.{rust} = {};", self.this_name(), v.owned())]);
+                }
                 let local = self.write_local(field);
                 if self.written.get(field).copied().unwrap_or(false) {
                     return Ok(vec![format!("{local} = {};", v.owned())]);
@@ -313,6 +351,43 @@ impl<'a> Ctx<'a> {
             }
             _ => Err(Gap::Unsupported("assignment target".into())),
         }
+    }
+
+    fn assign_op(&mut self, op: &str, target: &Expr, value: &Expr) -> Lowered<Vec<String>> {
+        let place = match target {
+            Expr::Var(name) if name != "this" => self.lookup(name).ok_or_else(|| Gap::Untyped(format!("${name}")))?,
+            Expr::Prop(recv, field, _) if matches!(&**recv, Expr::Var(v) if v == "this") && !self.model.is_model => {
+                self.this()?;
+                let (rust, ty) = self.model.field(field).ok_or_else(|| Gap::Unbound(format!("{}::${field}", self.model.name)))?;
+                self.mut_self = true;
+                V::place(format!("{}.{rust}", self.this_name()), ty)
+            }
+            _ => return Err(Gap::Unsupported(format!("{op}= target"))),
+        };
+        match op {
+            "??" => {
+                let Ty::Opt(inner) = place.ty.clone() else {
+                    return Err(Gap::Untyped(format!("??= on {}", place.ty)));
+                };
+                let v = self.expr(value, Some(&place.ty))?;
+                let v = if v.ty == place.ty { v } else { self.coerce(v, &inner).map(|v| V::new(format!("Some({})", v.owned()), place.ty.clone()))? };
+                Ok(vec![format!("if {}.is_none() {{\n    {} = {};\n}}", place.code, place.code, v.code)])
+            }
+            "." => {
+                let v = self.text(value)?;
+                Ok(vec![format!("{}.push_str(&{});", place.code, v.wrapped())])
+            }
+            "+" | "-" | "*" | "/" => {
+                let v = self.expr(value, Some(&place.ty))?;
+                let v = self.coerce(v, &place.ty)?;
+                Ok(vec![format!("{} {op}= {};", place.code, v.code)])
+            }
+            other => Err(Gap::Unsupported(format!("{other}= operator"))),
+        }
+    }
+
+    pub fn this_name(&self) -> &'static str {
+        if self.constructing { "this" } else { "self" }
     }
 
     fn write_local(&self, field: &str) -> String {
@@ -369,22 +444,45 @@ impl<'a> Ctx<'a> {
 
     fn if_stmt(&mut self, arms: &[(Expr, Vec<Stmt>)], otherwise: Option<&[Stmt]>) -> Lowered<Vec<String>> {
         let mut code = String::new();
-        for (i, (cond, body)) in arms.iter().enumerate() {
+        let mut first = true;
+        for (cond, body) in arms {
             let c = self.expr(cond, Some(&Ty::Bool))?;
             let c = self.truthy(&c)?;
-            if i > 0 {
+            if c == "false" {
+                continue;
+            }
+            if !first {
                 code.push_str(" else ");
             }
+            first = false;
             code.push_str(&format!("if {c} {}", self.block(body)?));
         }
         if let Some(body) = otherwise {
+            if first {
+                self.depth += 1;
+                let lines = self.body(body);
+                self.depth -= 1;
+                return lines;
+            }
             code.push_str(&format!(" else {}", self.block(body)?));
+        }
+        if first {
+            return Ok(Vec::new());
         }
         Ok(vec![code])
     }
 
     fn assign_chain(&mut self, arms: &[(Expr, Vec<Stmt>)], otherwise: Option<&[Stmt]>) -> Lowered<Option<String>> {
-        let Some(otherwise) = otherwise else { return Ok(None) };
+        let single = |stmts: &[Stmt]| match stmts {
+            [Stmt::Expr(Expr::Assign(target, value))] => match &**target {
+                Expr::Var(name) if name != "this" => Some((name.clone(), (**value).clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(otherwise) = otherwise else {
+            return self.retyping_chain(arms, &single);
+        };
         let single = |stmts: &[Stmt]| match stmts {
             [Stmt::Expr(Expr::Assign(target, value))] => match &**target {
                 Expr::Var(name) if name != "this" => Some((name.clone(), (**value).clone())),
@@ -429,6 +527,47 @@ impl<'a> Ctx<'a> {
                 None => code.push_str(&format!(" else {{\n    {}\n}}", v.code)),
             }
         }
+        let rust = ident(&name);
+        self.declare(&name, V::place(rust.clone(), ty));
+        Ok(Some(format!("let {rust} = {code};")))
+    }
+
+    fn retyping_chain(
+        &mut self,
+        arms: &[(Expr, Vec<Stmt>)],
+        single: &dyn Fn(&[Stmt]) -> Option<(String, Expr)>,
+    ) -> Lowered<Option<String>> {
+        let Some((name, _)) = arms.first().and_then(|(_, b)| single(b)) else { return Ok(None) };
+        let Some(current) = self.lookup(&name) else { return Ok(None) };
+        let mut lowered = Vec::new();
+        for (cond, body) in arms {
+            let Some((n, value)) = single(body) else { return Ok(None) };
+            if n != name {
+                return Ok(None);
+            }
+            let Ok(c) = self.expr(cond, Some(&Ty::Bool)) else { return Ok(None) };
+            let Ok(c) = self.truthy(&c) else { return Ok(None) };
+            if c == "false" {
+                return Ok(None);
+            }
+            let Ok(v) = self.expr(&value, None) else { return Ok(None) };
+            lowered.push((c, v));
+        }
+        let ty = lowered[0].1.ty.clone();
+        if ty == current.ty || lowered.iter().any(|(_, v)| v.ty != ty) {
+            return Ok(None);
+        }
+        let fallback = match (&current.ty, &ty) {
+            (Ty::Decimal, Ty::Str) => format!("crate::support::number_string(&{})", current.code),
+            (Ty::Int(_) | Ty::Float, Ty::Str) => format!("{}.to_string()", current.code),
+            _ => return Err(Gap::Untyped(format!("${name} changes from {} to {ty}", current.ty))),
+        };
+        let mut code = String::new();
+        for (i, (c, v)) in lowered.iter().enumerate() {
+            let kw = if i == 0 { "if" } else { " else if" };
+            code.push_str(&format!("{kw} {c} {{\n    {}\n}}", v.code));
+        }
+        code.push_str(&format!(" else {{\n    {fallback}\n}}"));
         let rust = ident(&name);
         self.declare(&name, V::place(rust.clone(), ty));
         Ok(Some(format!("let {rust} = {code};")))
@@ -504,12 +643,17 @@ impl<'a> Ctx<'a> {
             Expr::Unary(op, inner) => self.unary(op, inner),
             Expr::Ternary(c, Some(then), otherwise) => self.ternary(c, then, otherwise, want),
             Expr::Ternary(c, None, otherwise) => self.elvis(c, otherwise, want),
+            Expr::Cast(t, _) if t == "object" && matches!(want, Some(Ty::Model(_) | Ty::Opt(_))) => {
+                let want = want.cloned().unwrap_or(Ty::Infer);
+                self.arg_value(e, &want)
+            }
+            Expr::Cast(t, inner) if matches!(t.as_str(), "float" | "double") && want == Some(&Ty::Decimal) => {
+                let v = self.expr(inner, Some(&Ty::Decimal))?;
+                self.decimal(v)
+            }
             Expr::Cast(ty, inner) => self.cast(ty, inner),
             Expr::Closure(_) => Err(Gap::Unsupported("closure outside a query".into())),
-            Expr::New(class, _) => Err(match self.schema.classes.get(class.rsplit('\\').next().unwrap_or(class)) {
-                Some(reason) => Gap::Untyped(format!("new {class}: {reason}")),
-                None => Gap::Unbound(format!("new {class}")),
-            }),
+            Expr::New(class, args) => self.new_object(class, args),
             Expr::Name(name) => Err(Gap::Unbound(format!("constant {name}"))),
             Expr::Array(_) => Err(Gap::Untyped("array literal".into())),
             Expr::Assign(..) | Expr::AssignOp(..) => Err(Gap::Unsupported("assignment inside an expression".into())),
@@ -582,7 +726,7 @@ impl<'a> Ctx<'a> {
                 return Ok(v.clone());
             }
             if let Some((rust, ty)) = self.model.field(name) {
-                return Ok(V::place(format!("self.{rust}"), ty));
+                return Ok(V::place(format!("{}.{rust}", self.this_name()), ty));
             }
             if let Some(rel) = self.model.relation(name) {
                 return self.loaded(rel);
@@ -708,13 +852,62 @@ impl<'a> Ctx<'a> {
                     .ok_or_else(|| Gap::Unsupported(format!("{}() missing an argument", sig.name)))?,
             };
             let ty = sig.params[i].1.clone();
-            values.push(self.expr(expr, Some(&ty))?);
+            values.push(self.arg_value(expr, &ty)?);
         }
         Ok(values)
     }
 
+    fn arg_value(&mut self, expr: &Expr, ty: &Ty) -> Lowered<V> {
+        let items = match expr {
+            Expr::Array(items) => Some(items),
+            Expr::Cast(t, inner) if t == "object" => match &**inner {
+                Expr::Array(items) => Some(items),
+                _ => None,
+            },
+            _ => None,
+        };
+        let target = match ty {
+            Ty::Opt(inner) => match &**inner {
+                Ty::Model(m) => Some((m.clone(), true)),
+                _ => None,
+            },
+            Ty::Model(m) => Some((m.clone(), false)),
+            _ => None,
+        };
+        if let (Some(items), Some((name, optional))) = (items, target)
+            && let Some(info) = self.schema.model(&name).filter(|i| i.plain)
+        {
+            let mut given: BTreeMap<String, &Expr> = BTreeMap::new();
+            for (k, v) in items {
+                let Some(Expr::Str(k)) = k else { return Err(Gap::Untyped("array key".into())) };
+                if info.field(k).is_none() {
+                    return Err(Gap::Unbound(format!("{name} has no field `{k}`")));
+                }
+                given.insert(k.clone(), v);
+            }
+            let mut fields = Vec::new();
+            for (php, (rust, fty)) in &info.fields {
+                let value = match given.get(php) {
+                    Some(v) => {
+                        let v = self.expr(v, Some(fty))?;
+                        let v = self.coerce(v, fty)?;
+                        v.owned()
+                    }
+                    None if fty.is_opt() => "None".into(),
+                    None => return Err(Gap::Untyped(format!("{name} needs `{php}`"))),
+                };
+                fields.push(format!("{rust}: {value}"));
+            }
+            let path = self.schema.path(&name);
+            self.uses.insert(path);
+            let literal = format!("{name} {{ {} }}", fields.join(", "));
+            return Ok(if optional { V::new(format!("Some({literal})"), ty.clone()) } else { V::new(literal, ty.clone()) });
+        }
+        self.expr(expr, Some(ty))
+    }
+
     fn call_signature(&mut self, sig: &Signature, args: Vec<V>) -> Lowered<V> {
-        let recv = if sig.receiver == Receiver::None { "Self::".to_string() } else { "self.".to_string() };
+        let recv = if sig.receiver == Receiver::None { "Self::".to_string() } else { format!("{}.", self.this_name()) };
         self.call_on(sig, args, &recv)
     }
 
@@ -1039,6 +1232,37 @@ impl<'a> Ctx<'a> {
                 let (code, ty) = bind::config(key).ok_or_else(|| Gap::Unbound(format!("config('{key}')")))?;
                 Ok(V::op(code, ty))
             }
+            "number_format" => {
+                let value = args.first().ok_or_else(|| Gap::Unsupported("number_format arity".into()))?;
+                let decimals = match args.get(1).map(|a| &a.value) {
+                    None => 0,
+                    Some(Expr::Int(n)) => *n,
+                    _ => return Err(Gap::Untyped("number_format precision".into())),
+                };
+                let text = |e: Option<&Arg>, default: &str| match e.map(|a| &a.value) {
+                    None => Some(default.to_owned()),
+                    Some(Expr::Str(s)) => Some(s.clone()),
+                    _ => None,
+                };
+                let (Some(point), Some(sep)) = (text(args.get(2), "."), text(args.get(3), ",")) else {
+                    return Err(Gap::Untyped("number_format separators".into()));
+                };
+                let v = self.expr(&value.value, Some(&Ty::Decimal))?;
+                let v = self.decimal(v)?;
+                if point == "." && sep.is_empty() {
+                    return Ok(V::new(format!("{}.round({decimals})", v.wrapped()), Ty::Decimal));
+                }
+                Ok(V::new(
+                    format!("crate::support::number_format(&{}, {decimals}, {}, {})", v.wrapped(), rust_string(&point), rust_string(&sep)),
+                    Ty::Str,
+                ))
+            }
+            "is_array" | "is_object" => {
+                let [arg] = args else { return Err(Gap::Unsupported(format!("{name} arity"))) };
+                let v = self.expr(&arg.value, None)?;
+                let object = matches!(v.ty, Ty::Model(_));
+                Ok(V::new(if lower == "is_object" && object { "true" } else { "false" }, Ty::Bool))
+            }
             "is_null" => {
                 let [arg] = args else { return Err(Gap::Unsupported("is_null arity".into())) };
                 let v = self.expr(&arg.value, None)?;
@@ -1170,6 +1394,16 @@ impl<'a> Ctx<'a> {
             format!("{read}.unwrap_or_else(|| {})", fallback.owned())
         };
         Ok(V::new(code, inner))
+    }
+
+    fn decimal(&mut self, v: V) -> Lowered<V> {
+        match &v.ty {
+            Ty::Decimal => Ok(v),
+            Ty::Opt(inner) if **inner == Ty::Decimal => Ok(V::new(format!("{}.clone().unwrap_or_default()", v.wrapped()), Ty::Decimal)),
+            Ty::Int(_) => Ok(V::new(format!("laravel::numeric::Decimal::from({})", v.code), Ty::Decimal)),
+            Ty::Float => Ok(V::new(format!("laravel::numeric::Decimal::try_from({}).unwrap_or_default()", v.code), Ty::Decimal)),
+            other => Err(Gap::Untyped(format!("{other} where a decimal is expected"))),
+        }
     }
 
     fn in_array(&mut self, needle: &Expr, list: &Expr) -> Lowered<V> {
@@ -1419,7 +1653,13 @@ impl<'a> Ctx<'a> {
             }
             "===" | "==" | "!==" | "!=" | "<>" | "<" | "<=" | ">" | ">=" => self.compare(op, l, r),
             "??" => {
-                let a = self.expr(l, None)?;
+                let a = match self.expr(l, None) {
+                    Err(Gap::Untyped(reason)) if reason.starts_with("property ->") => return self.expr(r, want),
+                    other => other?,
+                };
+                if matches!(r, Expr::Null) && a.ty.is_opt() || !a.ty.is_opt() && a.place {
+                    return Ok(a);
+                }
                 let Ty::Opt(inner) = a.ty.clone() else { return Err(Gap::Untyped(format!("?? on {}", a.ty))) };
                 let want_inner = if *inner == Ty::Str { Ty::StrRef } else { (*inner).clone() };
                 let b = self.expr(r, Some(&want_inner))?;
@@ -1839,7 +2079,7 @@ fn count_writes(stmts: &[Stmt], depth: usize, out: &mut BTreeMap<String, bool>) 
 fn count_assignments(stmts: &[Stmt], out: &mut BTreeMap<String, usize>) {
     for stmt in stmts {
         match stmt {
-            Stmt::Expr(Expr::Assign(target, _)) => {
+            Stmt::Expr(Expr::Assign(target, _) | Expr::AssignOp(_, target, _)) => {
                 if let Expr::Var(name) = &**target {
                     *out.entry(name.clone()).or_default() += 1;
                 }
