@@ -85,6 +85,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         let Ok(source) = std::fs::read_to_string(&path) else { continue };
         if let Some(class) = ast::parse_class(&source) {
             if let Some(info) = schema.models.get_mut(&model.short) {
+                declare(info, &class);
                 for c in &class.consts {
                     if let Some(value) = const_value(&c.value) {
                         info.consts.insert(c.name.clone(), value);
@@ -95,12 +96,19 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         }
     }
     let schema = schema;
+    let mut plans = Vec::new();
     for model in &probe.models {
         let (Some(class), Some(info)) = (classes.get(&model.short), schema.model(&model.short)) else {
             continue;
         };
         report.models += 1;
-        let impl_block = model_impl(&schema, info, class, rust_app, &mut report);
+        let (pending, hooks) = plan_unit(&schema, info, class, &mut report);
+        plans.push((model, info, class, pending, hooks));
+    }
+    let units: Vec<(&ModelInfo, &Pending<'_>)> = plans.iter().map(|(_, info, _, pending, _)| (*info, pending)).collect();
+    let mut state = lower_all(&schema, &units, &mut report);
+    for (model, info, class, pending, hooks) in plans {
+        let impl_block = emit_unit(info, class, &pending, hooks, &mut state, rust_app, &mut report);
         let generated = models_gen::generate(model, &probe, &tables);
         let code = merge(&generated.code, impl_block);
         let file = rust_app.join(&generated.file);
@@ -313,6 +321,15 @@ fn write_enums(schema: &Schema, rust_app: &Path, report: &mut Report) -> Result<
     add_module(rust_app, "enums")
 }
 
+fn declare(info: &mut ModelInfo, class: &Class) {
+    for method in &class.methods {
+        info.declared.insert(method.name.clone());
+        if let Kind::Accessor(attr) = classify(info, method) {
+            info.declared.insert(format!("attr:{attr}"));
+        }
+    }
+}
+
 fn const_value(e: &Expr) -> Option<(Ty, String)> {
     match e {
         Expr::Str(s) => Some((Ty::StrRef, rust_string(s))),
@@ -505,17 +522,11 @@ fn draft_write(
     Ok(format!("draft.set(Self::{field}, {});", value.code))
 }
 
-fn model_impl(
-    schema: &Schema,
-    info: &ModelInfo,
-    class: &Class,
-    rust_app: &Path,
-    report: &mut Report,
-) -> Generated {
-    let mut items = Vec::new();
-    let mut uses = BTreeSet::new();
+type Pending<'c> = Vec<(&'c Method, Option<String>)>;
+
+fn plan_unit<'c>(schema: &Schema, info: &ModelInfo, class: &'c Class, report: &mut Report) -> (Pending<'c>, Hooks) {
     let mut out = Hooks::default();
-    let mut pending: Vec<(&Method, Option<String>)> = Vec::new();
+    let mut pending: Pending<'c> = Vec::new();
     for method in &class.methods {
         report.total += 1;
         match classify(info, method) {
@@ -540,29 +551,39 @@ fn model_impl(
             Kind::Plain => pending.push((method, None)),
         }
     }
-    let mut signatures: BTreeMap<String, Signature> = BTreeMap::new();
-    let mut done: BTreeMap<String, Emitted> = BTreeMap::new();
-    let mut failures: BTreeMap<String, Gap> = BTreeMap::new();
+    (pending, out)
+}
+
+struct Lowered {
+    signatures: BTreeMap<String, Signature>,
+    done: BTreeMap<String, (Emitted, BTreeSet<String>)>,
+    failures: BTreeMap<String, Gap>,
+}
+
+fn lower_all(schema: &Schema, units: &[(&ModelInfo, &Pending<'_>)], report: &mut Report) -> Lowered {
+    let mut state = Lowered { signatures: BTreeMap::new(), done: BTreeMap::new(), failures: BTreeMap::new() };
     loop {
         let mut progress = false;
-        for (method, attr) in &pending {
-            if done.contains_key(&method.name) {
-                continue;
-            }
-            match lower_method(schema, info, method, attr.as_deref(), &signatures) {
-                Ok((sig, emitted, method_uses, notes)) => {
-                    if let Some(attr) = attr {
-                        signatures.insert(format!("attr:{attr}"), sig.clone());
-                    }
-                    signatures.insert(method.name.clone(), sig);
-                    done.insert(method.name.clone(), emitted);
-                    failures.remove(&method.name);
-                    uses.extend(method_uses);
-                    report.notes.extend(notes);
-                    progress = true;
+        for (info, pending) in units {
+            for (method, attr) in pending.iter() {
+                let key = format!("{}::{}", info.name, method.name);
+                if state.done.contains_key(&key) {
+                    continue;
                 }
-                Err(gap) => {
-                    failures.insert(method.name.clone(), gap);
+                match lower_method(schema, info, method, attr.as_deref(), &state.signatures) {
+                    Ok((sig, emitted, method_uses, notes)) => {
+                        if let Some(attr) = attr {
+                            state.signatures.insert(format!("{}::attr:{attr}", info.name), sig.clone());
+                        }
+                        state.signatures.insert(key.clone(), sig);
+                        state.done.insert(key.clone(), (emitted, method_uses));
+                        state.failures.remove(&key);
+                        report.notes.extend(notes);
+                        progress = true;
+                    }
+                    Err(gap) => {
+                        state.failures.insert(key, gap);
+                    }
                 }
             }
         }
@@ -570,10 +591,26 @@ fn model_impl(
             break;
         }
     }
-    for (method, attr) in &pending {
-        match done.remove(&method.name) {
-            Some(mut emitted) => {
-                if let Some(sig) = signatures.get(&method.name) {
+    state
+}
+
+fn emit_unit(
+    info: &ModelInfo,
+    class: &Class,
+    pending: &Pending<'_>,
+    out: Hooks,
+    state: &mut Lowered,
+    rust_app: &Path,
+    report: &mut Report,
+) -> Generated {
+    let mut items = Vec::new();
+    let mut uses = BTreeSet::new();
+    for (method, attr) in pending {
+        let key = format!("{}::{}", info.name, method.name);
+        match state.done.remove(&key) {
+            Some((mut emitted, method_uses)) => {
+                uses.extend(method_uses);
+                if let Some(sig) = state.signatures.get(&key) {
                     report
                         .signatures
                         .insert((info.name.clone(), method.name.clone()), (sig.clone(), attr.clone()));
@@ -586,8 +623,9 @@ fn model_impl(
                 items.push(emitted.code);
             }
             None => {
-                let gap = failures
-                    .remove(&method.name)
+                let gap = state
+                    .failures
+                    .remove(&key)
                     .unwrap_or_else(|| Gap::Unsupported("not lowered".into()));
                 report.skipped.push((info.name.clone(), method.name.clone(), gap));
             }
@@ -950,7 +988,10 @@ fn merge(scaffold: &str, generated: Generated) -> String {
 
 fn extra_lines(uses: &BTreeSet<String>, existing: &BTreeSet<String>, name: &str) -> Vec<String> {
     uses.iter()
-        .filter(|u| **u != format!("super::{name}") && !existing.contains(*u))
+        .filter(|u| {
+            let short = u.rsplit("::").next().unwrap_or(u);
+            short != name && !existing.contains(*u) && !existing.contains(&format!("super::{short}"))
+        })
         .map(|u| format!("use {u};\n"))
         .collect()
 }

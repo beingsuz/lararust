@@ -194,7 +194,7 @@ impl<'a> Ctx<'a> {
         if model.name == self.model.name {
             "Self".into()
         } else {
-            self.uses.insert(format!("super::{}", model.name));
+            self.uses.insert(self.schema.path(&model.name));
             model.name.clone()
         }
     }
@@ -584,8 +584,9 @@ impl<'a> Ctx<'a> {
             if let Some(rel) = self.model.relation(name) {
                 return self.loaded(rel);
             }
-            if let Some(sig) = self.signatures.get(&format!("attr:{name}")) {
-                return self.call_signature(sig, Vec::new());
+            let model = self.model.name.clone();
+            if let Some(sig) = self.other_signature(&model, &format!("attr:{name}"))? {
+                return self.call_signature(&sig, Vec::new());
             }
             return Err(Gap::Unbound(format!("{}::${name}", self.model.name)));
         }
@@ -604,17 +605,29 @@ impl<'a> Ctx<'a> {
                 if let Some(rel) = info.relation(name).cloned() {
                     return self.loaded_on(&owner.wrapped(), info, &rel);
                 }
-                let (rust, ty) = info
-                    .field(name)
-                    .ok_or_else(|| Gap::Unbound(format!("{model}::${name}")))?;
-                Ok(V::place(format!("{}.{rust}", owner.wrapped()), ty))
+                if let Some((rust, ty)) = info.field(name) {
+                    return Ok(V::place(format!("{}.{rust}", owner.wrapped()), ty));
+                }
+                match self.other_signature(&model, &format!("attr:{name}"))? {
+                    Some(sig) if sig.receiver == Receiver::Ref => self.call_on(&sig, Vec::new(), &format!("{}.", owner.wrapped())),
+                    _ => Err(Gap::Unbound(format!("{model}::${name}"))),
+                }
             }
             Ty::Opt(inner) if matches!(*inner, Ty::Model(_)) => {
                 let Ty::Model(model) = *inner else { unreachable!() };
                 let info = self.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
-                let (rust, ty) = info
-                    .field(name)
-                    .ok_or_else(|| Gap::Unbound(format!("{model}::${name}")))?;
+                let Some((rust, ty)) = info.field(name) else {
+                    let sig = self
+                        .other_signature(&model, &format!("attr:{name}"))?
+                        .filter(|s| s.receiver == Receiver::Ref && !s.is_async)
+                        .ok_or_else(|| Gap::Unbound(format!("{model}::${name}")))?;
+                    let call = self.call_on(&sig, Vec::new(), "m.")?;
+                    let (method, ty) = match sig.ret.clone() {
+                        ty @ Ty::Opt(_) => ("and_then", ty),
+                        other => ("map", Ty::Opt(Box::new(other))),
+                    };
+                    return Ok(V::new(format!("{}.as_ref().{method}(|m| {})", owner.wrapped(), call.code), ty));
+                };
                 if ty == Ty::Str {
                     return Ok(V::new(format!("{}.as_ref().map(|m| m.{rust}.as_str())", owner.wrapped()), Ty::Opt(Box::new(Ty::StrRef))));
                 }
@@ -644,7 +657,7 @@ impl<'a> Ctx<'a> {
             _ => return Err(Gap::Unsupported(format!("reading loaded {} relation", rel.kind))),
         };
         if rel.related != self.model.name {
-            self.uses.insert(format!("super::{}", rel.related));
+            self.uses.insert(self.schema.path(&rel.related));
         }
         let field = &rel.field;
         if owner != "self" && !self.hoisted.iter().any(|(l, _)| l == owner) {
@@ -698,6 +711,21 @@ impl<'a> Ctx<'a> {
     }
 
     fn call_signature(&mut self, sig: &Signature, args: Vec<V>) -> Lowered<V> {
+        let recv = if sig.receiver == Receiver::None { "Self::".to_string() } else { "self.".to_string() };
+        self.call_on(sig, args, &recv)
+    }
+
+    fn other_signature(&self, model: &str, key: &str) -> Lowered<Option<Signature>> {
+        if let Some(sig) = self.signatures.get(&format!("{model}::{key}")) {
+            return Ok(Some(sig.clone()));
+        }
+        if self.schema.model(model).is_some_and(|m| m.declared.contains(key)) {
+            return Err(Gap::Pending(format!("{model}::{}", key.trim_start_matches("attr:"))));
+        }
+        Ok(None)
+    }
+
+    fn call_on(&mut self, sig: &Signature, args: Vec<V>, recv: &str) -> Lowered<V> {
         if sig.receiver == Receiver::Mut {
             return Err(Gap::Unsupported("call to a mutating method".into()));
         }
@@ -706,7 +734,6 @@ impl<'a> Ctx<'a> {
             let v = self.coerce(v, ty)?;
             lowered.push(if *ty == Ty::StrRef || !ty.is_copy() { v.borrowed() } else { v.code.clone() });
         }
-        let recv = if sig.receiver == Receiver::None { "Self::".to_string() } else { "self.".to_string() };
         let mut code = format!("{recv}{}({})", sig.name, lowered.join(", "));
         if sig.is_async {
             self.is_async = true;
@@ -723,19 +750,26 @@ impl<'a> Ctx<'a> {
                 if !args.is_empty() {
                     return Err(Gap::Unsupported("relation call with arguments".into()));
                 }
-                self.uses.insert(format!("super::{}", related.name));
+                self.uses.insert(self.schema.path(&related.name));
                 return Ok(V::new(format!("self.{}()", rel.field), Ty::Query(related.name.clone())));
             }
             if self.model.is_raw_relation(name) {
                 return Err(Gap::Unbound(format!("{}::{name}() relation without a scaffold field", self.model.name)));
             }
-            let Some(sig) = self.signatures.get(name).cloned() else {
+            let Some(sig) = self.signatures.get(&format!("{}::{name}", self.model.name)).cloned() else {
                 return Err(Gap::Pending(format!("{}::{name}", self.model.name)));
             };
             let values = self.call_args(&sig, args)?;
             return self.call_signature(&sig, values);
         }
         let receiver = self.expr(recv, None)?;
+        if let Ty::Model(model) = &receiver.ty
+            && let Some(sig) = self.other_signature(model, name)?
+            && sig.receiver == Receiver::Ref
+        {
+            let values = self.call_args(&sig, args)?;
+            return self.call_on(&sig, values, &format!("{}.", receiver.wrapped()));
+        }
         match receiver.ty.clone() {
             Ty::Query(model) => self.query_method(receiver, &model, name, args),
             Ty::Zoned | Ty::Timestamp | Ty::Date => self.date_method(receiver, name, args),
@@ -913,11 +947,14 @@ impl<'a> Ctx<'a> {
         }
         if let Some(model) = self.model_named(class) {
             if matches!(class, "self" | "static") || model.name != self.model.name || short == self.model.name {
-                if let Some(sig) = self.signatures.get(method).filter(|s| s.receiver == Receiver::None && model.name == self.model.name).cloned() {
-                    let values = self.call_args(&sig, args)?;
-                    return self.call_signature(&sig, values);
-                }
                 let path = self.model_path(model);
+                if let Some(sig) = self.other_signature(&model.name, method)?.filter(|s| s.receiver == Receiver::None) {
+                    let values = self.call_args(&sig, args)?;
+                    return self.call_on(&sig, values, &format!("{path}::"));
+                }
+                if !model.is_model {
+                    return Err(Gap::Unbound(format!("{}::{method}()", model.name)));
+                }
                 let base = V::new(format!("{path}::query()"), Ty::Query(model.name.clone()));
                 if method == "query" && args.is_empty() {
                     return Ok(base);

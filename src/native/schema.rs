@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::ty::Ty;
 use crate::migrations::TableDef;
@@ -22,6 +22,9 @@ pub struct ModelInfo {
     pub relations: BTreeMap<String, Rel>,
     pub raw_relations: BTreeMap<String, String>,
     pub consts: BTreeMap<String, (Ty, String)>,
+    pub declared: BTreeSet<String>,
+    pub is_model: bool,
+    pub dir: String,
 }
 
 impl ModelInfo {
@@ -64,6 +67,13 @@ impl Schema {
         self.models.get(name)
     }
 
+    pub fn path(&self, name: &str) -> String {
+        match self.models.get(name) {
+            Some(info) if !info.is_model => format!("crate::classes::{name}"),
+            _ => format!("crate::models::{name}"),
+        }
+    }
+
     pub fn build(probe: &Probe, tables: &BTreeMap<String, TableDef>) -> Schema {
         let mut models = BTreeMap::new();
         let groups = crate::morphs::groups(probe, tables);
@@ -72,6 +82,8 @@ impl Schema {
             let mut info = ModelInfo {
                 name: model.short.clone(),
                 key: model.key.clone(),
+                is_model: true,
+                dir: "app/Models".into(),
                 ..Default::default()
             };
             for column in &table.columns {
