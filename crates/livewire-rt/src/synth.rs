@@ -16,6 +16,27 @@ pub trait Synth: Sized + Send + Sync + 'static {
     fn hydrate_synth(data: Value, meta: Map<String, Value>) -> impl Future<Output = laravel::Result<Self>> + Send;
 }
 
+pub fn number(value: &laravel::numeric::Decimal) -> Value {
+    let text = value.to_string();
+    text.parse::<i64>().map(Value::from).or_else(|_| text.parse::<f64>().map(|f| json!(f))).unwrap_or(Value::Null)
+}
+
+pub fn decimal(data: &Value, key: &str) -> laravel::numeric::Decimal {
+    match data.get(key) {
+        Some(Value::Number(n)) => n.to_string().parse().unwrap_or_default(),
+        Some(Value::String(s)) => s.parse().unwrap_or_default(),
+        _ => laravel::numeric::Decimal::from(0),
+    }
+}
+
+pub fn flag(data: &Value, key: &str) -> bool {
+    data.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+pub fn field<T: DeserializeOwned>(data: &Value, key: &str) -> laravel::Result<T> {
+    serde_json::from_value(data.get(key).cloned().unwrap_or(Value::Null)).map_err(|e| laravel::Error::msg(format!("synth field {key}: {e}")))
+}
+
 pub fn tuple(key: &str, data: Value, mut meta: Map<String, Value>) -> Value {
     meta.insert("s".into(), Value::String(key.to_owned()));
     Value::Array(vec![data, Value::Object(meta)])

@@ -23,6 +23,7 @@ pub struct Unit {
     pub layout: Layout,
     pub notes: BTreeSet<String>,
     pub lines: usize,
+    pub synths: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -83,6 +84,7 @@ pub struct Env<'a> {
     pub actions: &'a BTreeMap<String, super::hook::Action>,
     pub class: Option<&'a super::super::ast::Class>,
     pub uploads: &'a BTreeMap<String, String>,
+    pub synths: &'a BTreeMap<String, super::synths::Synth>,
 }
 
 fn dynamic_locals(class: &LwClass) -> LwClass {
@@ -138,6 +140,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     }
     let mut fields = Vec::new();
     let mut to_infer = Vec::new();
+    let mut synthetic = BTreeSet::new();
     for prop in &class.props {
         let marker = format!("Prop(Var(\"this\"), \"{}\"", prop.name);
         let assigned = class.funcs.iter().any(|f| {
@@ -281,7 +284,16 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
             let ty = if collection || ty.is_opt() || (!null && !matches!(prop.default, None | Some(Expr::Null))) { ty.clone() } else { Ty::Opt(Box::new(ty.clone())) };
             notes.insert(format!("{name}: untyped ${php} is typed {ty} from its assignments"));
             let field = fields.iter_mut().find(|f| f.php == *php).ok_or_else(|| Gap::Untyped(format!("untyped property ${php}")))?;
-            field.typed = types::Typed { rust: ty.to_string(), view: T::from_ty(&ty), ty: ty.clone(), default: None };
+            let rust = match ty.base() {
+                Ty::Model(model) if env.synths.contains_key(model) => {
+                    synthetic.insert(model.clone());
+                    info.synthetic.insert(php.clone());
+                    let wrapped = format!("livewire::Synthetic<{}>", env.schema.path(model));
+                    if ty.is_opt() { format!("Option<{wrapped}>") } else { wrapped }
+                }
+                _ => ty.to_string(),
+            };
+            field.typed = types::Typed { rust, view: T::from_ty(&ty), ty: ty.clone(), default: None };
             if let Some(entry) = info.fields.get_mut(php) {
                 entry.1 = ty;
             }
@@ -566,7 +578,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         Ty::Other(t) if t.starts_with("livewire::Input<") => t.trim_end_matches('>').rsplit("::").next().map(str::to_owned),
         _ => None,
     }));
-    Ok(Unit { ambient: converted.ambient, records: record_models, module: snake(&rust), rust, code, templates: converted.outputs, layout, notes, lines })
+    Ok(Unit { ambient: converted.ambient, records: record_models, module: snake(&rust), rust, code, templates: converted.outputs, layout, notes, lines, synths: synthetic })
 }
 
 #[allow(clippy::too_many_arguments)]

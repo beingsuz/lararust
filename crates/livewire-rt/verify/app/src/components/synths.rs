@@ -1,96 +1,13 @@
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use laravel::view::View;
-use livewire::{Records, Synth, Synthetic};
-use serde_json::{Map, Value, json};
+use livewire::{Records, Synthetic};
 
-use crate::classes::{PriceClass, PriceClassFormatted, PriceClassPriceAndCurrency};
+use crate::classes::{PriceClass, PriceClassPriceAndCurrency};
 use crate::enums::InvoiceTransactionStatus;
 use crate::models::{Currency, Invoice};
 
 livewire::enums!(InvoiceTransactionStatus => "App\\Enums\\InvoiceTransactionStatus");
-
-fn number(value: &Decimal) -> Value {
-    let text = value.to_string();
-    text.parse::<i64>().map(Value::from).or_else(|_| text.parse::<f64>().map(|f| json!(f))).unwrap_or(Value::Null)
-}
-
-fn decimal(value: &Value) -> Decimal {
-    match value {
-        Value::Number(n) => n.to_string().parse().unwrap_or_default(),
-        Value::String(s) => s.parse().unwrap_or_default(),
-        _ => Decimal::from(0),
-    }
-}
-
-impl Synth for PriceClass {
-    const KEY: &'static str = "price";
-
-    fn dehydrate_synth(&self) -> (Value, Map<String, Value>) {
-        let f = &self.formatted;
-        let (setup_fee, has_setup_fee, is_free, dont_show, original_price, original_setup_fee, formatted) = if self.is_free {
-            let formatted = json!({"price": f.price, "setup_fee": f.setup_fee, "tax": f.tax, "setup_fee_tax": f.setup_fee_tax, "total": f.total, "total_tax": f.total_tax});
-            (Value::Null, Value::Null, json!(true), Value::Null, Value::Null, Value::Null, formatted)
-        } else {
-            let formatted = json!({"total": f.total, "price": f.price, "setup_fee": f.setup_fee, "tax": f.tax, "setup_fee_tax": f.setup_fee_tax, "total_tax": f.total_tax});
-            (
-                number(&self.setup_fee),
-                json!(self.has_setup_fee),
-                Value::Null,
-                json!(self.dont_show_unavailable_price),
-                number(&self.original_price),
-                number(&self.original_setup_fee),
-                formatted,
-            )
-        };
-        let data = json!({
-            "price": number(&self.price),
-            "currency": self.currency,
-            "setup_fee": setup_fee,
-            "has_setup_fee": has_setup_fee,
-            "is_free": is_free,
-            "dontShowUnavailablePrice": dont_show,
-            "tax": number(&self.tax),
-            "setup_fee_tax": number(&self.setup_fee_tax),
-            "discount": number(&self.discount),
-            "original_price": original_price,
-            "original_setup_fee": original_setup_fee,
-            "formatted": formatted,
-        });
-        (data, Map::new())
-    }
-
-    async fn hydrate_synth(data: Value, _meta: Map<String, Value>) -> laravel::Result<Self> {
-        let currency = match data["currency"]["code"].as_str() {
-            Some(code) => Currency::find(code.to_owned()).await?,
-            None => None,
-        };
-        let mut price = PriceClass {
-            price: decimal(&data["price"]),
-            currency,
-            setup_fee: decimal(&data["setup_fee"]),
-            has_setup_fee: false,
-            is_free: data["is_free"].as_bool().unwrap_or(false),
-            dont_show_unavailable_price: data["dontShowUnavailablePrice"].as_bool().unwrap_or(false),
-            formatted: PriceClassFormatted::default(),
-            tax: decimal(&data["tax"]),
-            setup_fee_tax: decimal(&data["setup_fee_tax"]),
-            discount: decimal(&data["discount"]),
-            original_price: decimal(&data["original_price"]),
-            original_setup_fee: decimal(&data["original_setup_fee"]),
-        };
-        price.has_setup_fee = price.setup_fee > Decimal::from(0);
-        price.formatted = PriceClassFormatted {
-            total: price.format(price.total()),
-            price: price.format(price.price.clone()),
-            setup_fee: price.format(price.setup_fee.clone()),
-            tax: price.format(price.tax.clone()),
-            setup_fee_tax: price.format(price.setup_fee_tax.clone()),
-            total_tax: price.format(price.total_tax()),
-        };
-        Ok(price)
-    }
-}
 
 #[derive(Default, livewire::State)]
 #[livewire(name = "probe.synths")]

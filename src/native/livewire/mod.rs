@@ -8,6 +8,7 @@ mod properties;
 mod rules;
 mod runtime;
 pub(crate) mod senders;
+mod synths;
 mod types;
 mod uploads;
 mod view;
@@ -20,6 +21,7 @@ use anyhow::Result;
 
 use self::class::LwClass;
 use self::emit::Unit;
+use super::ast::{Expr, Stmt};
 use super::lower::Gap;
 use crate::naming::{ident, rust_string};
 use crate::probe::Probe;
@@ -87,7 +89,15 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         }
     }
     let senders = super::views::notify::seams(rust_app).into_iter().map(|s| (s.name, s.params.into_iter().map(|(_, t)| t).collect())).collect();
-    let env = emit::Env { senders: &senders, route_keys: &route_keys, policies: &policies, signatures: &signatures, auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened, validation: None, rule_keys: &[], actions: &actions, class: None, uploads: &std::collections::BTreeMap::new() };
+    let synths = synths::load(php_app, &models.schema);
+    let page_middleware: std::collections::BTreeMap<String, Result<String, Gap>> = super::classes::route_aliases(php_app)
+        .into_iter()
+        .map(|(alias, fqcn)| {
+            let guard = page_guard(php_app, &models.schema, &signatures, &fqcn);
+            (alias, guard)
+        })
+        .collect();
+    let env = emit::Env { senders: &senders, route_keys: &route_keys, policies: &policies, signatures: &signatures, auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened, validation: None, rule_keys: &[], actions: &actions, class: None, uploads: &std::collections::BTreeMap::new(), synths: &synths };
     let mut units = Vec::new();
     let mut classes: Vec<LwClass> = class::load_all(php_app);
     classes.extend(class::load_extensions(php_app));
@@ -108,7 +118,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
                     .routes
                     .iter()
                     .find(|r| r.controller.as_deref() == Some(class.fqcn.as_str()) && r.methods.iter().any(|m| m == "GET"))
-                    .map(|route| page_route(route, &unit, generated_auth));
+                    .map(|route| page_route(route, &unit, generated_auth, &page_middleware));
                 let route = page.as_ref().map(|p| p.as_ref().map(|p| p.registration.clone()).map_err(Clone::clone));
                 let fresh: usize = unit.templates.iter().filter(|(v, _)| counted.insert((*v).clone())).map(|(_, t)| t.lines().count()).sum();
                 let lines = unit.lines + fresh + page.as_ref().and_then(|p| p.as_ref().ok()).map_or(0, |p| p.handler.lines().count() + 1);
@@ -125,7 +135,18 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             super::views::context::merge(tree, id, &mut ambient, None, "ambient");
         }
     }
+    let used: BTreeSet<String> = units.iter().flat_map(|(u, _)| u.synths.iter().cloned()).collect();
+    let synth_code = synths::emit(&models.schema, &synths, &used).map_err(|gap| anyhow::anyhow!("livewire synths: {}", gap.detail()))?;
     write(rust_app, &probe, &models.schema, &units, &page)?;
+    let synth_path = rust_app.join("src/livewire/synths.rs");
+    if used.is_empty() {
+        let _ = std::fs::remove_file(&synth_path);
+    } else {
+        std::fs::write(&synth_path, synth_code)?;
+        let mod_path = rust_app.join("src/livewire/mod.rs");
+        let code = std::fs::read_to_string(&mod_path)?;
+        std::fs::write(&mod_path, code.replacen("mod support;\n", "mod support;\nmod synths;\n", 1))?;
+    }
     if let Ok(code) = super::views::context::emit_ambient(&ambient, &models.schema) {
         let path = rust_app.join("src/views/context.rs");
         let current = std::fs::read_to_string(&path)?;
@@ -217,7 +238,50 @@ fn view_lines(php_app: &Path, class: &LwClass) -> usize {
     std::fs::read_to_string(path).map(|s| s.lines().filter(|l| !l.trim().is_empty()).count()).unwrap_or(0)
 }
 
-fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool) -> Result<PageRoute, Gap> {
+fn page_guard(php_app: &Path, schema: &super::schema::Schema, signatures: &std::collections::BTreeMap<String, super::lower::Signature>, fqcn: &str) -> Result<String, Gap> {
+    let file = php_app.join("app").join(fqcn.trim_start_matches("App\\").replace('\\', "/")).with_extension("php");
+    let class = std::fs::read_to_string(&file).ok().and_then(|s| super::ast::parse_class(&s)).ok_or_else(|| Gap::Unbound(format!("middleware {fqcn}")))?;
+    let key = schema.by_fqcn.get(fqcn).ok_or_else(|| Gap::Pending(format!("middleware {fqcn} was not lowered")))?;
+    let info = schema.model(key).ok_or_else(|| Gap::Pending(format!("middleware {fqcn} was not lowered")))?;
+    if !info.fields.is_empty() {
+        return Err(Gap::Unsupported(format!("middleware {fqcn} with properties")));
+    }
+    let handle = class.methods.iter().find(|m| m.name == "handle").ok_or_else(|| Gap::Unbound(format!("{fqcn}::handle")))?;
+    let request = handle.params.first().map(|p| p.name.clone()).unwrap_or_default();
+    let Some((Stmt::Return(Some(_)), steps)) = handle.body.split_last() else { return Err(Gap::Unsupported(format!("{fqcn}::handle that does not end by passing the request on"))) };
+    let mut lines = Vec::new();
+    let (mut user, mut session) = (false, false);
+    for step in steps {
+        let Stmt::Expr(Expr::Method(recv, method, args)) = step else { return Err(Gap::Unsupported(format!("{fqcn}::handle beyond calls to its own methods"))) };
+        if !matches!(&**recv, Expr::Var(v) if v == "this") || !matches!(args.as_slice(), [a] if matches!(&a.value, Expr::Var(v) if *v == request)) {
+            return Err(Gap::Unsupported(format!("{fqcn}::handle beyond calls to its own methods")));
+        }
+        let sig = signatures.get(&format!("{key}::{method}")).ok_or_else(|| Gap::Pending(format!("{key}::{method}")))?;
+        let mut call = vec!["&request".to_owned()];
+        if sig.ambient {
+            user = true;
+            call.push("auth_user.as_ref()".into());
+        }
+        if sig.ambient_session {
+            session = true;
+            call.push("session".into());
+        }
+        if sig.ambient_request {
+            return Err(Gap::Unsupported(format!("{key}::{method} reads the request twice")));
+        }
+        lines.push(format!("    middleware.{}({}){};", sig.name, call.join(", "), if sig.is_async { ".await?" } else if sig.fallible { "?" } else { "" }));
+    }
+    let mut prelude = vec![format!("    let middleware = {} {{}};", schema.path(key))];
+    if user {
+        prelude.push("    let auth_user = request.user::<crate::models::User>().await?;".into());
+    }
+    if session {
+        prelude.push("    let session = request.session().ok();".into());
+    }
+    Ok(prelude.into_iter().chain(lines).collect::<Vec<_>>().join("\n"))
+}
+
+fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool, page_middleware: &std::collections::BTreeMap<String, Result<String, Gap>>) -> Result<PageRoute, Gap> {
     if unit.layout.computed_title {
         return Err(Gap::Untyped(format!("a layout title computed from component state on /{}", route.uri)));
     }
@@ -225,6 +289,7 @@ fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool) ->
         return Err(Gap::Unsupported(format!("route model binding on /{}", route.uri)));
     }
     let mut guards = Vec::new();
+    let mut steps: Vec<String> = Vec::new();
     let (mut auth, mut verified) = (false, false);
     for middleware in &route.middleware {
         match middleware.rsplit('\\').next().unwrap_or(middleware) {
@@ -232,7 +297,11 @@ fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool) ->
             "guest" => guards.push("crate::livewire::guest(&request)"),
             "auth" => auth = true,
             "MustVerfiyEmail" => verified = true,
-            other => return Err(Gap::Unbound(format!("route middleware {other} on /{}", route.uri))),
+            other => match page_middleware.get(other) {
+                Some(Ok(code)) => steps.push(code.clone()),
+                Some(Err(gap)) => return Err(prefix_gap(gap.clone(), &format!("route middleware {other} on /{}", route.uri))),
+                None => return Err(Gap::Unbound(format!("route middleware {other} on /{}", route.uri))),
+            },
         }
     }
     if (auth || verified) && !generated_auth {
@@ -252,6 +321,9 @@ fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool) ->
     let mut body = String::new();
     for guard in &guards {
         let _ = writeln!(body, "    if let Some(response) = {guard}.await? {{\n        return Ok(response);\n    }}");
+    }
+    for code in &steps {
+        let _ = writeln!(body, "{code}");
     }
     let map = if route.parameters.is_empty() {
         "serde_json::Map::new()".to_owned()
@@ -277,6 +349,16 @@ fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool) ->
     }
     registration.push(';');
     Ok(PageRoute { registration, handler, uri: route.uri.trim_matches('/').to_owned(), authenticated: auth, verified })
+}
+
+fn prefix_gap(gap: Gap, at: &str) -> Gap {
+    match gap {
+        Gap::Unbound(s) => Gap::Unbound(format!("{s} ({at})")),
+        Gap::Untyped(s) => Gap::Untyped(format!("{s} ({at})")),
+        Gap::Unsupported(s) => Gap::Unsupported(format!("{s} ({at})")),
+        Gap::Pending(s) => Gap::Pending(format!("{s} ({at})")),
+        Gap::Hook(s) => Gap::Hook(format!("{s} ({at})")),
+    }
 }
 
 fn write(rust_app: &Path, probe: &Probe, schema: &super::schema::Schema, units: &[(Unit, Option<PageRoute>)], page: &view::Converted) -> Result<()> {

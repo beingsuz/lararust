@@ -814,7 +814,12 @@ impl<'a> Ctx<'a> {
                     if !self.constructing {
                         self.mut_self = true;
                     }
-                    return Ok(vec![format!("{}.{rust} = {};", self.this_name(), v.owned())]);
+                    let value = match (self.model.synthetic.contains(field.as_str()), ty.is_opt()) {
+                        (true, true) => format!("{}.map(livewire::Synthetic::new)", v.owned()),
+                        (true, false) => format!("livewire::Synthetic::new({})", v.owned()),
+                        _ => v.owned(),
+                    };
+                    return Ok(vec![format!("{}.{rust} = {value};", self.this_name())]);
                 }
                 let local = self.write_local(field);
                 if self.written.get(field).copied().unwrap_or(false) {

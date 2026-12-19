@@ -732,7 +732,7 @@ impl Hook for Livewire<'_> {
                     for (k, v) in items {
                         let Some(Expr::Str(k)) = k else { return Err(Gap::Untyped("translation replacement with a computed key".into())) };
                         let v = cx.expr(v, None)?;
-                        pairs.push(format!("({}, {}.to_string())", rust_string(k), v.wrapped()));
+                        pairs.push(format!("({}, {})", rust_string(k), super::super::cart::bind::replacement(&v)));
                     }
                 }
                 Ok(V::new(format!("crate::livewire::trans({key}, &[{}])", pairs.join(", ")), Ty::Str))
