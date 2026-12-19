@@ -33,7 +33,25 @@ impl Gap {
     }
 }
 
-type Lowered<T> = Result<T, Gap>;
+pub(crate) type Lowered<T> = Result<T, Gap>;
+
+pub(crate) trait Hook {
+    fn method(&self, _cx: &mut Ctx<'_>, _recv: &Expr, _name: &str, _args: &[Arg]) -> Option<Lowered<V>> {
+        None
+    }
+
+    fn static_call(&self, _cx: &mut Ctx<'_>, _class: &str, _name: &str, _args: &[Arg]) -> Option<Lowered<V>> {
+        None
+    }
+
+    fn call(&self, _cx: &mut Ctx<'_>, _name: &str, _args: &[Arg]) -> Option<Lowered<V>> {
+        None
+    }
+
+    fn class_const(&self, _cx: &mut Ctx<'_>, _class: &str, _name: &str) -> Option<Lowered<V>> {
+        None
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct V {
@@ -44,27 +62,27 @@ pub struct V {
 }
 
 impl V {
-    fn new(code: impl Into<String>, ty: Ty) -> V {
+    pub(crate) fn new(code: impl Into<String>, ty: Ty) -> V {
         V { code: code.into(), ty, atom: true, place: false }
     }
 
-    fn op(code: impl Into<String>, ty: Ty) -> V {
+    pub(crate) fn op(code: impl Into<String>, ty: Ty) -> V {
         V { code: code.into(), ty, atom: false, place: false }
     }
 
-    fn place(code: impl Into<String>, ty: Ty) -> V {
+    pub(crate) fn place(code: impl Into<String>, ty: Ty) -> V {
         V { code: code.into(), ty, atom: true, place: true }
     }
 
-    fn wrapped(&self) -> String {
+    pub(crate) fn wrapped(&self) -> String {
         if self.atom { self.code.clone() } else { format!("({})", self.code) }
     }
 
-    fn borrowed(&self) -> String {
+    pub(crate) fn borrowed(&self) -> String {
         if self.place && !self.ty.is_copy() { format!("&{}", self.code) } else { self.code.clone() }
     }
 
-    fn owned(&self) -> String {
+    pub(crate) fn owned(&self) -> String {
         match &self.ty {
             Ty::StrRef => format!("{}.to_owned()", self.wrapped()),
             Ty::Opt(inner) if **inner == Ty::StrRef => format!("{}.map(str::to_owned)", self.wrapped()),
@@ -123,6 +141,7 @@ pub struct Ctx<'a> {
     pub ambient: bool,
     pub ambient_request: bool,
     pub fallible: bool,
+    pub(crate) hook: Option<&'a dyn Hook>,
     scopes: Vec<BTreeMap<String, V>>,
     narrowed: BTreeMap<String, V>,
     writes: Vec<(String, String)>,
@@ -169,6 +188,7 @@ impl<'a> Ctx<'a> {
             ambient: false,
             ambient_request: false,
             fallible: false,
+            hook: None,
             scopes: vec![BTreeMap::new()],
             narrowed: BTreeMap::new(),
             writes: Vec::new(),
@@ -646,6 +666,15 @@ impl<'a> Ctx<'a> {
         let handler = self.block(handler);
         self.scopes.pop();
         Ok(vec![attempt, format!("if let Err({binding}) = attempt {}", handler?)])
+    }
+
+    pub(crate) fn block_with(&mut self, binds: Vec<(String, V)>, body: &[Stmt]) -> Lowered<Vec<String>> {
+        self.depth += 1;
+        self.scopes.push(binds.into_iter().collect());
+        let lines = self.body(body);
+        self.scopes.pop();
+        self.depth -= 1;
+        lines
     }
 
     fn refine(&mut self, name: &str, ty: Ty) {
@@ -1143,7 +1172,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn text(&mut self, e: &Expr) -> Lowered<V> {
+    pub(crate) fn text(&mut self, e: &Expr) -> Lowered<V> {
         let v = self.expr(e, Some(&Ty::Str))?;
         match &v.ty {
             Ty::Str | Ty::StrRef => Ok(v),
@@ -1428,6 +1457,11 @@ impl<'a> Ctx<'a> {
     }
 
     fn method(&mut self, recv: &Expr, name: &str, args: &[Arg]) -> Lowered<V> {
+        if let Some(hook) = self.hook
+            && let Some(lowered) = hook.method(self, recv, name, args)
+        {
+            return lowered;
+        }
         if matches!(recv, Expr::Var(v) if v == "this") {
             self.this()?;
             if let Some(rel) = self.model.relation(name) {
@@ -1767,6 +1801,11 @@ impl<'a> Ctx<'a> {
     }
 
     fn static_call(&mut self, class: &str, method: &str, args: &[Arg]) -> Lowered<V> {
+        if let Some(hook) = self.hook
+            && let Some(lowered) = hook.static_call(self, class, method, args)
+        {
+            return lowered;
+        }
         let short = class.trim_start_matches('\\').rsplit('\\').next().unwrap_or(class);
         if let Some(binding) = bind::STATICS.iter().find(|b| b.php == format!("{short}::{method}")) {
             if args.len() != binding.args.len() {
@@ -1914,6 +1953,11 @@ impl<'a> Ctx<'a> {
     }
 
     fn class_const(&mut self, class: &str, name: &str) -> Lowered<V> {
+        if let Some(hook) = self.hook
+            && let Some(lowered) = hook.class_const(self, class, name)
+        {
+            return lowered;
+        }
         let short = class.trim_start_matches('\\').rsplit('\\').next().unwrap_or(class);
         let short = if matches!(short, "self" | "static") && self.model.enum_unit { self.model.name.as_str() } else { short };
         let short = self.model.aliases.get(short).map(String::as_str).unwrap_or(short);
@@ -1935,6 +1979,11 @@ impl<'a> Ctx<'a> {
     }
 
     fn call(&mut self, name: &str, args: &[Arg], want: Option<&Ty>) -> Lowered<V> {
+        if let Some(hook) = self.hook
+            && let Some(lowered) = hook.call(self, name, args)
+        {
+            return lowered;
+        }
         let lower = name.to_ascii_lowercase();
         if let Some(binding) = bind::FUNCTIONS.iter().find(|b| b.php == lower) {
             if args.len() != binding.args.len() {
