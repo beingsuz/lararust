@@ -154,7 +154,11 @@ shop() {
 }
 
 client() {
-    flow client.js "select id, user_id, currency_code, status from invoices where id > 23 order by id; select invoice_id, price, quantity, description, reference_type from invoice_items where invoice_id > 23 order by id; select user_id, currency_code, amount from credits order by id;" "$verify/db/client.sql"
+    flow client.js "select id, user_id, currency_code, status from invoices where id > 23 order by id; select invoice_id, price, quantity, description, reference_type from invoice_items where invoice_id > 23 order by id; select user_id, currency_code, amount from credits order by id; select id, status from tickets order by id; select ticket_id, user_id, message from ticket_messages order by id; select a.ticket_message_id, a.filename, a.mime_type, a.filesize from ticket_message_attachments a order by a.id;" "$verify/db/client.sql"
+    for side in php:php/storage/app rust:rust/storage/app/private; do
+        for f in $(sqlite3 "$work/${side%%:*}.sqlite" "select path from ticket_message_attachments order by id"); do sha1sum < "$work/${side#*:}/$f"; done > "$work/client-${side%%:*}.sha"
+    done
+    if cmp -s "$work/client-php.sha" "$work/client-rust.sha"; then echo "stored files: SAME" >> "$work/client.js.txt"; else echo "stored files: DIFF" >> "$work/client.js.txt"; fi
 }
 
 stack() {
@@ -202,7 +206,7 @@ summary() {
     for f in flow.js flow-native.js flow-expired.js client.js; do
         echo "browser $f ($work/$f.txt):"
         if grep -q "^steps " "$work/$f.txt"; then
-            grep -E "^steps |^database rows" "$work/$f.txt" | sed 's/^/  /'
+            grep -E "^steps |^database rows|^stored files" "$work/$f.txt" | sed 's/^/  /'
         else
             echo "  FAILED"; grep -E "Error|waiting for" "$work/$f.txt" | head -3 | sed 's/^/  /'
         fi

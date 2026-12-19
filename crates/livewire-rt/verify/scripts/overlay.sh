@@ -25,6 +25,15 @@ if "crate::components::Components" not in text:
     text, count = re.subn(r"forward_foreign_updates::<(.+?)>\(", r"forward_foreign_updates::<(\1, crate::components::Components)>(", text, count=1)
     open(session, "w").write(text)
 PY
+python3 - "$app/src/livewire/mod.rs" "$app/src/components" <<'PY'
+import os, re, sys
+generated = open(sys.argv[1]).read() if os.path.exists(sys.argv[1]) else ""
+for name in os.listdir(sys.argv[2]):
+    path = os.path.join(sys.argv[2], name)
+    code = open(path).read()
+    kept = [line for line in code.split("\n") if not ((m := re.match(r"livewire::records!\((\S+) =>", line)) and f"    {m.group(1)} =>" in generated)]
+    open(path, "w").write("\n".join(kept))
+PY
 python3 - "$app/src/routes/web.rs" <<'PY'
 import sys
 path = sys.argv[1]
