@@ -57,3 +57,16 @@ fn a_session_rotated_or_emptied_elsewhere_keeps_this_requests_new_keys_only() {
     let theirs = map(json!({ "_token": "b", "_flash": { "old": [], "new": [] } }));
     assert_eq!(Value::Object(merge_sessions(&read, &mine, &theirs)), json!({ "_token": "b", "_flash": { "old": [], "new": [] }, "url": { "intended": "/x" } }));
 }
+
+#[test]
+fn json_sessions_wrap_error_bags_like_laravel() {
+    let stored: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
+        r#"{"_token":"t","errors":{"default":{"format":":message","messages":{"email":["bad email"]}},"empty":{"format":":message","messages":[]}}}"#,
+    )
+    .expect("json");
+    let rust = php_serial::json_session_to_rust(stored.clone());
+    assert_eq!(serde_json::to_string(&rust).expect("json"), r#"{"_token":"t","errors":{"default":{"email":["bad email"]},"empty":{}}}"#);
+    let back = php_serial::json_session_from_rust(rust);
+    assert_eq!(back["errors"]["default"], stored["errors"]["default"]);
+    assert_eq!(back["errors"]["empty"]["format"], ":message");
+}

@@ -96,6 +96,33 @@ fn errors_from_json(json: &Json) -> Option<Value> {
     Some(Value::Object { class: VIEW_ERROR_BAG.to_vec(), props: vec![(Key::Str(BAGS.to_vec()), Value::Array(entries))] })
 }
 
+pub fn json_session_to_rust(mut attributes: Map<String, Json>) -> Map<String, Json> {
+    if let Some(Json::Object(bags)) = attributes.get_mut(ERRORS) {
+        for bag in bags.values_mut() {
+            let plain = bag.get("format").and_then(Json::as_str).is_some_and(|format| format.as_bytes() == DEFAULT_FORMAT);
+            if let Some(messages) = bag.get_mut("messages").filter(|_| plain).map(Json::take) {
+                *bag = match messages {
+                    Json::Array(list) if list.is_empty() => Json::Object(Map::new()),
+                    other => other,
+                };
+            }
+        }
+    }
+    attributes
+}
+
+pub fn json_session_from_rust(mut attributes: Map<String, Json>) -> Map<String, Json> {
+    if let Some(Json::Object(bags)) = attributes.get_mut(ERRORS) {
+        for bag in bags.values_mut() {
+            let mut wrapped = Map::new();
+            wrapped.insert("format".into(), Json::String(":message".into()));
+            wrapped.insert("messages".into(), bag.take());
+            *bag = Json::Object(wrapped);
+        }
+    }
+    attributes
+}
+
 pub fn merge_sessions(read: &Map<String, Json>, mine: &Map<String, Json>, theirs: &Map<String, Json>) -> Map<String, Json> {
     merge_maps(&aged(read), mine, theirs)
 }
