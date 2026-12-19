@@ -1378,6 +1378,7 @@ fn lower_method(
             ty = cart::hints::hint(&info.name, &method.name, index)
                 .or_else(|| cart::hints::column(schema, &body, &p.name))
                 .or_else(|| cart::hints::passed(signatures, &info.name, &body, &p.name))
+                .or_else(|| cart::hints::json_param(schema, &body, &p.name))
                 .unwrap_or(Ty::Infer);
         }
         if ty == Ty::Infer && matches!(p.default, Some(Expr::Null)) && coalesced_with_text(&body, &p.name) {

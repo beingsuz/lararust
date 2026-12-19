@@ -118,3 +118,25 @@ pub fn passed(
     }
     Some(if first == Ty::Str { Ty::StrRef } else { first })
 }
+
+pub fn json_param(schema: &super::super::schema::Schema, body: &[super::super::ast::Stmt], param: &str) -> Option<Ty> {
+    let mut columns = Vec::new();
+    super::super::events::map_stmts(body, &mut |e| {
+        if let Expr::Array(items) = e {
+            for (k, v) in items {
+                if let (Some(Expr::Str(column)), Expr::Var(v)) = (k, v)
+                    && v == param
+                {
+                    columns.push(column.clone());
+                }
+            }
+        }
+        None
+    });
+    let [column] = columns.as_slice() else { return None };
+    if let Some(shape) = super::json::shaped_column_anywhere(column) {
+        return Some(Ty::Models(shape));
+    }
+    let json = typed(schema, column);
+    (!json.is_empty() && json.iter().all(|t| t.base() == &Ty::Json)).then(|| Ty::Map(Box::new(Ty::Str), Box::new(Ty::Opt(Box::new(Ty::Str)))))
+}

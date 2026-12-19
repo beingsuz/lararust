@@ -88,6 +88,17 @@ pub fn infer(php_app: &Path, schema: &Schema) -> Vec<Shape> {
                     keys.extend(c.iter().skip(1).flatten().map(|m| m.as_str().to_owned()));
                 }
             }
+            let literal = re(r"\(object\)\s*\[([^\]]*)\]");
+            let named = re(r"'(\w+)'\s*=>");
+            let read: Vec<String> = keys.clone();
+            for text in &files {
+                for block in literal.captures_iter(text) {
+                    let inner: Vec<String> = named.captures_iter(&block[1]).map(|k| k[1].to_owned()).collect();
+                    if !read.is_empty() && read.iter().all(|k| inner.contains(k)) {
+                        keys.extend(inner);
+                    }
+                }
+            }
             keys.retain(|k| k != "exists");
             keys.sort();
             keys.dedup();
@@ -144,10 +155,17 @@ pub fn emit(shapes: &[Shape]) -> String {
                 Ty::Bool => "bool".into(),
                 _ => "String".into(),
             };
-            let _ = writeln!(code, "    #[serde(default, deserialize_with = \"crate::support::lenient\", skip_serializing_if = \"Option::is_none\", rename = {})]", rust_string(key));
+            let _ = writeln!(code, "    #[serde(default, deserialize_with = \"crate::support::lenient\", rename = {})]", rust_string(key));
             let _ = writeln!(code, "    pub {}: Option<{rust}>,", ident(key));
         }
         let _ = writeln!(code, "}}\n");
     }
     code
+}
+
+pub fn shaped_column_anywhere(column: &str) -> Option<String> {
+    let known = SHAPES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut found = known.iter().filter(|((_, c), _)| c == column).map(|(_, s)| s.clone());
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
 }

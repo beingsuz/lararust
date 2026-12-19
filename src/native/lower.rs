@@ -3514,6 +3514,10 @@ impl<'a> Ctx<'a> {
                 self.fallible = true;
                 Ok(V::new(format!("{}.clone().map(serde_json::from_value::<{to}>).transpose()?.unwrap_or_default()", v.wrapped()), to.clone()))
             }
+            (Ty::Models(m), Ty::Json) if self.schema.model(m).is_some_and(|i| i.plain) => {
+                self.fallible = true;
+                Ok(V::new(format!("serde_json::to_value(&{})?", v.wrapped()), Ty::Json))
+            }
             (Ty::Map(..) | Ty::List(_), Ty::Json) => {
                 self.fallible = true;
                 Ok(V::new(format!("if {0}.is_empty() {{ serde_json::Value::Array(Vec::new()) }} else {{ serde_json::to_value(&{0})? }}", v.wrapped()), Ty::Json))

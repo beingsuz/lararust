@@ -27,6 +27,12 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
         Expr::Method(recv, name, args) if matches!(&**recv, Expr::Call(f, a) if f == super::ast::NULLSAFE && a.len() == 1) => Some(nullsafe(ctx, recv, name, args, want)),
         Expr::Call(f, args) if f == super::ast::NULLSAFE && args.len() == 1 => Some(ctx.expr(&args[0].value, want)),
         Expr::Method(recv, name, args) if name == "delete" && args.is_empty() => delete(ctx, recv),
+        Expr::Method(recv, name, args) if name == "updateOrCreate" && matches!(&**recv, Expr::Method(..)) => match args.as_slice() {
+            [Arg { value: Expr::Array(keys), .. }, Arg { value: Expr::Array(values), .. }] => {
+                super::events::intercept(ctx, e, want).or_else(|| update_or_create(ctx, recv, keys, values))
+            }
+            _ => None,
+        },
         Expr::Method(recv, name, args) if name == "update" => match (&**recv, args.as_slice()) {
             (Expr::Static(class, method, given), [Arg { value: Expr::Array(items), name: None }])
                 if matches!(class.as_str(), "self" | "static") && given.is_empty() && memo::memoized(&ctx.model.name, method) =>
@@ -37,6 +43,11 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
         },
         Expr::Method(recv, name, args) if name == "contains" && args.len() == 1 && !matches!(args[0].value, Expr::Closure(_)) => contains_key(ctx, recv, &args[0].value),
         Expr::Prop(recv, name, _) if name == "exists" => exists(ctx, recv),
+        Expr::Prop(recv, name, false)
+            if want.is_some_and(|w| !w.is_opt() && *w != Ty::Infer) && !matches!(&**recv, Expr::Var(v) if v == "this") && !ctx.model.dir.starts_with("extensions") =>
+        {
+            required_read(ctx, recv, name, want)
+        }
         Expr::Prop(recv, name, _) if shaped_column(ctx, recv, name).is_some() => shaped_read(ctx, recv, name),
         Expr::Cast(kind, inner) if kind == "object" && probe(ctx, inner).is_some_and(|t| matches!(t.base(), Ty::Model(m) if ctx.schema.model(m).is_some_and(|i| i.plain))) => Some(ctx.expr(inner, want)),
         Expr::Call(f, args) if f == guards::UNSAVED && args.len() == 1 => Some(unsaved_read(ctx, &args[0].value, want)),
@@ -278,6 +289,78 @@ fn nullsafe(ctx: &mut Ctx<'_>, recv: &Expr, name: &str, args: &[Arg], want: Opti
         other => (format!("Some({})", call.owned()), Ty::Opt(Box::new(other.owned()))),
     };
     Ok(V::new(format!("match {source} {{\n    Some(found) => {some},\n    None => None,\n}}"), ty))
+}
+
+fn update_or_create(ctx: &mut Ctx<'_>, recv: &Expr, keys: &[(Option<Expr>, Expr)], values: &[(Option<Expr>, Expr)]) -> Option<Result<V, Gap>> {
+    let Ty::Query(model) = probe(ctx, recv)? else { return None };
+    let info = ctx.schema.model(&model).filter(|i| i.is_model)?.clone();
+    Some((|| {
+        let q = ctx.expr(recv, None)?;
+        let mut lines = Vec::new();
+        let mut lookup = String::new();
+        let mut optional = Vec::new();
+        let mut fields = Vec::new();
+        for (i, (key, value)) in keys.iter().chain(values).enumerate() {
+            let Some(Expr::Str(column)) = key else { return Err(Gap::Unsupported("updateOrCreate() with a computed column".into())) };
+            let (rust, ty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
+            let is_key = i < keys.len();
+            let v = ctx.expr(value, Some(&ty))?;
+            let local = format!("given_{rust}");
+            if is_key && v.ty.is_opt() && !ty.is_opt() {
+                lines.push(format!("let {local} = {};", v.owned()));
+                optional.push(format!("{model}::{rust}.eq({local})"));
+                continue;
+            }
+            let v = ctx.coerce(v, &ty)?;
+            lines.push(format!("let {local} = {};", v.owned()));
+            if is_key {
+                lookup.push_str(&format!(".filter({model}::{rust}.eq({local}.clone()))"));
+            }
+            fields.push(format!("{rust}: {local}"));
+        }
+        ctx.is_async = true;
+        ctx.fallible = true;
+        ctx.uses.insert(ctx.schema.path(&model));
+        let found = match optional.as_slice() {
+            [] => format!("{}{lookup}.first().await?", q.code),
+            [test] => {
+                let name = test.split(".eq(").nth(1).unwrap_or_default().trim_end_matches(')');
+                let filter = test.replace(&format!(".eq({name})"), ".eq(key)");
+                format!("match {name} {{\n    Some(key) => {}{lookup}.filter({filter}).first().await?,\n    None => None,\n}}", q.code)
+            }
+            _ => return Err(Gap::Unsupported("updateOrCreate() with several optional keys".into())),
+        };
+        ctx.notes.insert(format!("{}: updateOrCreate() through a relation looks the row up by its keys and lets the database assign a key it does not find", ctx.model.name));
+        let set = fields.join(", ");
+        let set_cloned: Vec<String> = fields.iter().map(|f| format!("{f}.clone()")).collect();
+        lines.push(format!(
+            "match {found} {{\n    Some(mut existing) => {{\n        laravel::model::update!(existing {{ {} }}).await?;\n        existing\n    }}\n    None => laravel::model::create!({} {{ {set} }}).await?,\n}}",
+            set_cloned.join(", "),
+            q.code
+        ));
+        Ok(V::new(format!("{{\n{}\n}}", lines.iter().map(|l| super::lower::indent(l, 1)).collect::<Vec<_>>().join("\n")), Ty::Model(model.clone())))
+    })())
+}
+
+fn required_read(ctx: &mut Ctx<'_>, recv: &Expr, name: &str, want: Option<&Ty>) -> Option<Result<V, Gap>> {
+    let Ty::Opt(inner) = probe(ctx, recv)? else { return None };
+    let Ty::Model(model) = *inner else { return None };
+    let (field, ty) = ctx.schema.model(&model)?.field(name)?;
+    if ty.is_opt() {
+        return None;
+    }
+    Some((|| {
+        let owner = ctx.expr(recv, None)?;
+        let source = if owner.place { format!("{}.as_ref()", owner.code) } else { owner.wrapped() };
+        ctx.fallible = true;
+        let message = crate::naming::rust_string(&format!("Attempt to read property \"{name}\" on null"));
+        let read = format!("{source}.ok_or_else(|| laravel::Error::msg({message}))?.{field}");
+        let v = if ty.is_copy() { V::new(read, ty.clone()) } else { V::new(format!("{read}.clone()"), ty.clone()) };
+        match want {
+            Some(w) => ctx.coerce(v, w),
+            None => Ok(v),
+        }
+    })())
 }
 
 fn delete(ctx: &mut Ctx<'_>, recv: &Expr) -> Option<Result<V, Gap>> {
