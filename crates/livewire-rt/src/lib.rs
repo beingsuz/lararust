@@ -12,7 +12,7 @@ mod wire;
 
 pub use component::{Component, PropertyError, State, UrlProperty};
 pub use config::Config;
-pub use cx::{Cx, ErrorBag};
+pub use cx::{Cx, ErrorBag, Http};
 pub use effects::{Dispatch, Effects};
 pub use http::{LivewireServiceProvider, endpoint_prefix, update as update_endpoint};
 pub use lifecycle::{BoxFuture, Call, Mounted, Parent, Registry, mount, update};
@@ -52,6 +52,11 @@ pub mod __private {
     }
 }
 
+pub async fn page<T: Component, R: Registry>(request: laravel::http::Request, component: T) -> laravel::Result<Mounted> {
+    let http = Http::new(request);
+    mount::<T, R>(&http, component, serde_json::Map::new(), None).await
+}
+
 impl Mounted {
     pub fn html(&self) -> laravel::view::Html {
         laravel::view::Html::raw(self.html.clone())
@@ -65,7 +70,7 @@ macro_rules! components {
 
         impl $crate::Registry for $name {
             fn mount<'a>(
-                request: &'a $crate::__private::Request,
+                request: &'a $crate::Http,
                 name: &'a str,
                 params: $crate::__private::Map<String, $crate::__private::Value>,
                 parent: Option<$crate::Parent>,
@@ -82,7 +87,7 @@ macro_rules! components {
             }
 
             fn update<'a>(
-                request: &'a $crate::__private::Request,
+                request: &'a $crate::Http,
                 snapshot: $crate::__private::Map<String, $crate::__private::Value>,
                 updates: $crate::__private::Map<String, $crate::__private::Value>,
                 calls: Vec<$crate::Call>,

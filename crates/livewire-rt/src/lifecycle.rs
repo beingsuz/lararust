@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::component::{Component, PropertyError};
 use crate::config;
-use crate::cx::{ChildRequest, Cx, ErrorBag};
+use crate::cx::{ChildRequest, Cx, ErrorBag, Http};
 use crate::effects::{Effects, UrlEffect};
 use crate::{checksum, html, php_json};
 
@@ -42,14 +42,14 @@ pub struct Parent {
 
 pub trait Registry: Send + Sync + 'static {
     fn mount<'a>(
-        request: &'a Request,
+        request: &'a Http,
         name: &'a str,
         params: Map<String, Value>,
         parent: Option<Parent>,
     ) -> BoxFuture<'a, laravel::Result<Option<Mounted>>>;
 
     fn update<'a>(
-        request: &'a Request,
+        request: &'a Http,
         snapshot: Map<String, Value>,
         updates: Map<String, Value>,
         calls: Vec<Call>,
@@ -200,7 +200,7 @@ async fn render<T: Component, R: Registry>(component: &mut T, cx: &mut Cx<'_>) -
             }
             _ => {
                 let parent = Parent { id: cx.id().to_owned(), key: child.key.clone() };
-                let mounted = R::mount(cx.request(), &child.name, child.params, Some(parent))
+                let mounted = R::mount(cx.http(), &child.name, child.params, Some(parent))
                     .await?
                     .ok_or_else(|| laravel::abort_with(500, format!("Unable to find component: [{}]", child.name)))?;
                 cx.children.insert(child.key.clone(), (mounted.tag.clone(), mounted.id.clone()));
@@ -241,7 +241,7 @@ fn effects_value(effects: &Effects) -> Value {
 }
 
 pub async fn mount<T: Component, R: Registry>(
-    request: &Request,
+    request: &Http,
     mut component: T,
     params: Map<String, Value>,
     parent: Option<Parent>,
@@ -284,7 +284,7 @@ pub async fn mount<T: Component, R: Registry>(
 }
 
 pub async fn update<T: Component, R: Registry>(
-    request: &Request,
+    request: &Http,
     snapshot_in: Map<String, Value>,
     updates: Map<String, Value>,
     calls: Vec<Call>,

@@ -1,6 +1,10 @@
+use std::ops::Deref;
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
+use laravel::auth::{Auth, Authenticatable};
+use laravel::axum::extract::FromRequestParts;
+use laravel::axum::http::request::Parts;
 use laravel::prelude::*;
 use laravel::validation::{Validate, ValidationError};
 use serde::Serialize;
@@ -17,8 +21,29 @@ pub struct ChildRequest {
     pub key: String,
 }
 
+pub struct Http {
+    request: Request,
+    parts: Parts,
+}
+
+impl Http {
+    pub fn new(request: Request) -> Self {
+        let (parts, body) = request.into_http().into_parts();
+        let request = Request::from_http(laravel::axum::http::Request::from_parts(parts.clone(), body));
+        Self { request, parts }
+    }
+}
+
+impl Deref for Http {
+    type Target = Request;
+
+    fn deref(&self) -> &Request {
+        &self.request
+    }
+}
+
 pub struct Cx<'r> {
-    request: &'r Request,
+    request: &'r Http,
     id: String,
     name: &'static str,
     mounting: bool,
@@ -32,7 +57,7 @@ pub struct Cx<'r> {
 }
 
 impl<'r> Cx<'r> {
-    pub(crate) fn new(request: &'r Request, id: String, name: &'static str, mounting: bool) -> Self {
+    pub(crate) fn new(request: &'r Http, id: String, name: &'static str, mounting: bool) -> Self {
         Self {
             request,
             id,
@@ -49,7 +74,16 @@ impl<'r> Cx<'r> {
     }
 
     pub fn request(&self) -> &'r Request {
+        &self.request.request
+    }
+
+    pub(crate) fn http(&self) -> &'r Http {
         self.request
+    }
+
+    pub async fn auth<U: Authenticatable>(&self) -> laravel::Result<Auth<U>> {
+        let mut parts = self.request.parts.clone();
+        Auth::<U>::from_request_parts(&mut parts, &()).await
     }
 
     pub fn id(&self) -> &str {

@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::config::{self, Config};
+use crate::cx::Http;
 use crate::lifecycle::{Call, Registry, verify};
 use crate::{html, php_json};
 
@@ -44,6 +45,7 @@ fn valid_structure(snapshot: &Map<String, Value>) -> bool {
 }
 
 pub async fn update<R: Registry>(request: Request) -> laravel::Result<Response> {
+    let request = Http::new(request);
     let body = request.content().cloned().or_abort(404)?;
     let payload: UpdatePayload = serde_json::from_slice(&body).map_err(|_| laravel::abort(404))?;
     if payload.components.is_empty() {
