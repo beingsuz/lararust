@@ -154,6 +154,10 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
             default: None,
         });
         let typed = match upload.or_else(|| super::properties::typed(env.schema, class, prop)).map_or_else(|| types::prop(env.schema, class, prop, assigned), Ok) {
+            Ok(typed) if prop.ty.is_none() && typed.rust == "Option<String>" && render_view(class).is_some_and(|view| env.views.binds_checkbox(&view, &prop.name)) => {
+                notes.insert(format!("{name}: untyped ${} is a checkbox set from the browser, so it is typed Option<bool>", prop.name));
+                types::Typed { ty: Ty::Opt(Box::new(Ty::Bool)), rust: "Option<bool>".into(), view: Some(T::Opt(Box::new(T::Bool))), default: None }
+            }
             Ok(typed) => {
                 if prop.ty.is_none() && typed.rust == "Option<String>" {
                     notes.insert(format!("{name}: untyped ${} is only set from the browser or mount parameters, so it is typed Option<String>", prop.name));

@@ -421,9 +421,14 @@ impl Livewire<'_> {
                                         }
                                         _ => target.wrapped(),
                                     };
-                                    let info = cx.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
-                                    let (field, _) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{model} key")))?;
-                                    format!("{source}.{field}.to_string()")
+                                    match self.route_keys.get(&model) {
+                                        Some(code) => format!("{{ let m = &{source}; {code} }}"),
+                                        None => {
+                                            let info = cx.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
+                                            let (field, _) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{model} key")))?;
+                                            format!("{source}.{field}.to_string()")
+                                        }
+                                    }
                                 }
                                 _ => format!("{}.to_string()", cx.text(other)?.wrapped()),
                             }

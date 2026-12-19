@@ -57,6 +57,12 @@ impl<'a> Views<'a> {
         self.marked.get(view).is_some_and(|source| regex::Regex::new(&pattern).is_ok_and(|r| r.is_match(source)))
     }
 
+    pub fn binds_checkbox(&self, view: &str, property: &str) -> bool {
+        let model = format!(r#"wire:model(\.[\w.-]+)?="{}""#, regex::escape(property));
+        let patterns = [format!(r"<x-form\.checkbox\b[^>]*{model}"), format!(r#"<input\b[^>]*type="checkbox"[^>]*{model}"#), format!(r#"<input\b[^>]*{model}[^>]*type="checkbox""#)];
+        self.marked.get(view).is_some_and(|source| patterns.iter().any(|p| regex::Regex::new(p).is_ok_and(|r| r.is_match(source))))
+    }
+
     pub fn uses_cart_items(&self, view: &str) -> bool {
         self.marked.get(view).is_some_and(|source| source.contains("Cart::items()"))
     }
