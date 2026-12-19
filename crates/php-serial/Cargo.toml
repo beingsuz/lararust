@@ -1,0 +1,11 @@
+[package]
+name = "php-serial"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "PHP serialize() and unserialize() for the values Laravel sessions hold, with a JSON bridge"
+publish = false
+
+[dependencies]
+
+[workspace]
