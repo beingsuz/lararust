@@ -34,6 +34,7 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
         let base = root.clone();
         environment.add_function("named_route", move |name: &str, args: Rest<Value>, params: Kwargs| named_route(&base, name, &args, &params));
         environment.add_function("now", || laravel::now().to_string());
+        environment.add_function("app_tz", crate::clock::time_zone_name);
         environment.add_filter("markdown", markdown);
         environment.add_function("css_classes", |list: Value| -> Result<String, Error> {
             let mut classes = Vec::new();

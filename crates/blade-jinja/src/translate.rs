@@ -396,7 +396,7 @@ impl<'a> Translator<'a> {
             (Ty::Leaf(Kind::Time), "format") => {
                 let [Expr::Str(format)] = args else { return Err("->format() needs a literal format".into()) };
                 let pattern = strftime(format).ok_or_else(|| format!("date format `{format}` is not supported"))?;
-                Ok(Out::op(format!("{}|date({})", b.wrapped(), string(&pattern)), Ty::Leaf(Kind::Str)))
+                Ok(Out::op(format!("{}|date({}, tz=app_tz())", b.wrapped(), string(&pattern)), Ty::Leaf(Kind::Str)))
             }
             (Ty::Leaf(Kind::Time), "diffForHumans") => Ok(Out::op(format!("{}|for_humans", b.wrapped()), Ty::Leaf(Kind::Str))),
             (Ty::List(_), "count") => Ok(Out::op(format!("{}|length", b.wrapped()), Ty::Leaf(Kind::Int))),
@@ -466,7 +466,7 @@ impl<'a> Translator<'a> {
             "date" => {
                 let format = self.literal(args, 0, "the date format")?;
                 let pattern = strftime(&format).ok_or_else(|| format!("date format `{format}` is not supported"))?;
-                Ok(Out::op(format!("now()|date({})", string(&pattern)), Ty::Leaf(Kind::Str)))
+                Ok(Out::op(format!("now()|date({}, tz=app_tz())", string(&pattern)), Ty::Leaf(Kind::Str)))
             }
             "count" => {
                 let v = self.expr(args.first().ok_or("count() needs a value")?)?;

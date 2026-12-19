@@ -342,7 +342,7 @@ impl Attribute for Timestamp {
 
 impl Attribute for Date {
     fn attribute(&self) -> Value {
-        Value::from(self.strftime("%Y-%m-%dT00:00:00.000000Z").to_string())
+        self.to_zoned_datetime(crate::clock::time_zone()).map_or(Value::Null, |day| Value::from(day.timestamp().strftime("%Y-%m-%dT%H:%M:%S.000000Z").to_string()))
     }
 }
 
@@ -621,7 +621,7 @@ pub struct RawTime<'a>(pub &'a Timestamp);
 
 impl Attribute for RawTime<'_> {
     fn attribute(&self) -> Value {
-        Value::from(self.0.strftime("%Y-%m-%d %H:%M:%S").to_string())
+        Value::from(self.0.to_zoned_datetime(crate::clock::time_zone()).strftime("%Y-%m-%d %H:%M:%S").to_string())
     }
 }
 
@@ -741,6 +741,6 @@ pub struct DateOf<'a>(pub &'a Timestamp);
 
 impl Attribute for DateOf<'_> {
     fn attribute(&self) -> Value {
-        Value::from(self.0.strftime("%Y-%m-%dT00:00:00.000000Z").to_string())
+        self.0.to_zoned_datetime(crate::clock::time_zone()).date().attribute()
     }
 }

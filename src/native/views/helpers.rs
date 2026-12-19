@@ -204,7 +204,7 @@ impl Env<'_> {
                 let format = self.literal_arg(args, 0, "date format")?;
                 let pattern = strftime(&format).ok_or_else(|| Gap::Unsupported(format!("date format `{format}`")))?;
                 self.helpers.insert("now".into());
-                Ok(Out::op(format!("now()|date({})", string(&pattern)), T::Str))
+                Ok(Out::op(format!("now()|date({}, tz=app_tz())", string(&pattern)), T::Str))
             }
             "now" if args.is_empty() => {
                 self.helpers.insert("now".into());

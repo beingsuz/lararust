@@ -398,11 +398,12 @@ impl Env<'_> {
             (T::Time | T::Date, "format") => {
                 let format = self.literal_arg(args, 0, "date format")?;
                 let pattern = strftime(&format).ok_or_else(|| Gap::Unsupported(format!("date format `{format}`")))?;
-                Ok(Out::op(format!("{}|date({})", base.wrapped(), string(&pattern)), T::Str))
+                let zone = if base.ty.base() == &T::Time { ", tz=app_tz()" } else { "" };
+                Ok(Out::op(format!("{}|date({}{zone})", base.wrapped(), string(&pattern)), T::Str))
             }
             (T::Time | T::Date, "longAbsoluteDiffForHumans") if args.is_empty() => Ok(Out::op(format!("{}|absolute_for_humans", base.wrapped()), T::Str)),
             (T::Time | T::Date, "diffForHumans") if args.is_empty() => Ok(Out::op(format!("{}|for_humans", base.wrapped()), T::Str)),
-            (T::Time, "toDateString") => Ok(Out::op(format!("{}|date(\"%Y-%m-%d\")", base.wrapped()), T::Str)),
+            (T::Time, "toDateString") => Ok(Out::op(format!("{}|date(\"%Y-%m-%d\", tz=app_tz())", base.wrapped()), T::Str)),
             (T::List(inner), "where") => {
                 let T::Model(model, node) = inner.base().clone() else { return Err(Gap::Untyped("->where() on a list of values".into())) };
                 let column = self.literal_arg(args, 0, "where() column")?;
