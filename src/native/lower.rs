@@ -104,6 +104,7 @@ pub struct Signature {
     pub php_params: Vec<String>,
     pub defaults: Vec<Option<Expr>>,
     pub owned: Vec<bool>,
+    pub nonnull: Vec<bool>,
     pub ambient: bool,
     pub ambient_request: bool,
     pub ambient_session: bool,
@@ -1915,6 +1916,26 @@ impl<'a> Ctx<'a> {
             }
             if matches!(ty.base(), Ty::Int(_) | Ty::Bool | Ty::Float) {
                 self.refine_param(expr, &ty);
+            }
+            if sig.nonnull.get(i).copied().unwrap_or(false)
+                && !ty.is_opt()
+                && let Ok(v) = self.expr(expr, None)
+                && let Ty::Opt(inner) = &v.ty
+                && (inner.owned() == ty.owned() || (inner.is_str() && ty.is_str()))
+            {
+                self.fallible = true;
+                let source = if inner.is_str() { format!("{}.as_deref()", v.wrapped()) } else { v.wrapped() };
+                let unwrapped = format!("{source}.ok_or_else(|| laravel::Error::msg(\"TypeError: {}(): Argument #{} must not be null\"))?", sig.name, i + 1);
+                values.push(V::new(unwrapped, if inner.is_str() { Ty::StrRef } else { (**inner).clone() }));
+                continue;
+            }
+            if ty == Ty::StrRef
+                && let Ok(v) = self.expr(expr, None)
+                && matches!(&v.ty, Ty::Opt(inner) if inner.is_str())
+            {
+                self.notes.insert(format!("{}: null passed to {}() reads as empty text", self.model.name, sig.name));
+                values.push(V::new(format!("{}.as_deref().unwrap_or_default()", v.wrapped()), Ty::StrRef));
+                continue;
             }
             values.push(self.arg_value(expr, &ty)?);
         }
@@ -3786,7 +3807,15 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    pub fn insert_value(&mut self, v: V, to: &Ty, column: &str) -> Lowered<V> {
+    pub fn insert_value(&mut self, v: V, to: &Ty, owner: &str, column: &str) -> Lowered<V> {
+        if let Some(morph) = column.strip_suffix("_type")
+            && self.schema.model(owner).and_then(|i| i.relation(morph)).is_some_and(|r| r.kind == "MorphTo")
+            && let Some(model) = v.code.strip_prefix("\"App\\\\Models\\\\").and_then(|c| c.strip_suffix('"'))
+            && self.schema.model(model).is_some_and(|m| m.is_model)
+        {
+            let code = format!("laravel::model::MorphType::of::<{}>()", self.schema.path(model));
+            return Ok(V::new(if to.is_opt() { format!("Some({code})") } else { code }, to.clone()));
+        }
         match (&v.ty, to) {
             (Ty::Opt(inner), Ty::Int(k)) if matches!(**inner, Ty::Int(_)) => {
                 self.fallible = true;

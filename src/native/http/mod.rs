@@ -121,7 +121,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     Ok(report)
 }
 
-fn middleware_aliases(php_app: &Path) -> BTreeMap<String, String> {
+pub(crate) fn middleware_aliases(php_app: &Path) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Ok(source) = std::fs::read_to_string(php_app.join("bootstrap/app.php")) else { return out };
     let uses: BTreeMap<String, String> = source

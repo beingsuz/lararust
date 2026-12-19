@@ -17,6 +17,7 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
     let _ = want;
     match e {
         Expr::Call(f, args) if f == "session" && matches!(args.first().map(|a| &a.value), Some(Expr::Str(_))) && args.len() <= 2 => Some(session(ctx, args)),
+        Expr::Call(f, args) if f == "session" && ctx.hook.is_none() && matches!(args.as_slice(), [Arg { value: Expr::Array(_), .. }]) => Some(session_put(ctx, args)),
         Expr::Call(f, args) if f == OPTIONAL && args.len() == 1 => Some(match &args[0].value {
             Expr::Prop(recv, name, _) => optional_relation(ctx, recv, name).unwrap_or_else(|| ctx.expr(&args[0].value, want)),
             other => ctx.expr(other, want),
@@ -281,6 +282,20 @@ fn same_model(ctx: &mut Ctx<'_>, recv: &Expr, other: &Expr) -> Option<Result<V, 
 
 fn value(code: impl Into<String>, ty: Ty) -> V {
     V { code: code.into(), ty, atom: false, place: false }
+}
+
+fn session_put(ctx: &mut Ctx<'_>, args: &[Arg]) -> Result<V, Gap> {
+    let [Arg { value: Expr::Array(items), .. }] = args else { return Err(Gap::Unsupported("session() arity".into())) };
+    ctx.ambient_session = true;
+    ctx.fallible = true;
+    let mut puts = Vec::new();
+    for (k, v) in items {
+        let Some(Expr::Str(k)) = k else { return Err(Gap::Untyped("session() with a computed key".into())) };
+        let v = ctx.expr(v, None)?;
+        let value = if v.place && !v.ty.is_copy() { format!("&{}", v.code) } else { v.code.clone() };
+        puts.push(format!("store.put({}, {value});", rust_string(k)));
+    }
+    Ok(V { code: format!("{{\n    let store = session.ok_or_else(|| laravel::Error::msg(\"Session store not set on request.\"))?;\n    {}\n}}", puts.join("\n    ")), ty: Ty::Unit, atom: true, place: false })
 }
 
 fn session(ctx: &mut Ctx<'_>, args: &[Arg]) -> Result<V, Gap> {

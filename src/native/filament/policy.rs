@@ -52,6 +52,7 @@ pub fn signature() -> Signature {
         php_params: vec!["permission".into()],
         defaults: vec![None],
         owned: vec![false],
+        nonnull: vec![false],
         ambient: false,
         ambient_request: false,
         ambient_session: false,

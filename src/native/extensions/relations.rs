@@ -57,7 +57,7 @@ fn columns(ctx: &mut Ctx<'_>, related: &str, arg: Option<&Arg>) -> Result<Vec<(S
         let lowered = match (&lowered.ty, &ty) {
             (Ty::Opt(inner), t) if **inner == *t && t.is_str() => value(format!("{}.unwrap_or_default()", owned(&lowered)), t.clone()),
             (Ty::Opt(inner), t) if **inner == Ty::StrRef && *t == Ty::Str => value(format!("{}.unwrap_or_default().to_owned()", wrap(&lowered)), Ty::Str),
-            _ => ctx.insert_value(lowered, &ty, column)?,
+            _ => ctx.insert_value(lowered, &ty, related, column)?,
         };
         out.push((field, lowered));
     }

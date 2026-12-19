@@ -27,6 +27,7 @@ pub enum Ret {
     Ulid,
     Ip,
     OptStrRef,
+    OptStr,
     Receiver,
     First,
 }
@@ -43,6 +44,7 @@ impl Ret {
             Ret::Ulid => Ty::Ulid,
             Ret::Ip => Ty::Ip,
             Ret::OptStrRef => Ty::Opt(Box::new(Ty::StrRef)),
+            Ret::OptStr => Ty::Opt(Box::new(Ty::Str)),
             Ret::Receiver => receiver.cloned().unwrap_or(Ty::Infer),
             Ret::First => first.cloned().unwrap_or(Ty::Infer),
         }
@@ -139,6 +141,8 @@ pub const REQUEST_METHODS: &[Binding] = &[
     bind!("userAgent", [], "{r}.header(\"user-agent\")", OptStrRef),
     bind!("header", [Text], "{r}.header({0})", OptStrRef),
     bind!("header", [Text, Text], "{r}.header({0}).unwrap_or({1})", StrRef),
+    bind!("has", [Text], "crate::support::request_has({r}, {0})", Bool),
+    bind!("input", [Text], "crate::support::request_input({r}, {0})", OptStr),
     bind!("bearerToken", [], "{r}.bearer_token()", OptStrRef),
     bind!("path", [], "{r}.path()", StrRef),
     bind!("url", [], "{r}.url()", Str),

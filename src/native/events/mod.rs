@@ -464,6 +464,7 @@ pub fn register(schema: &mut Schema, inv: &Inventory) -> BTreeMap<String, Signat
                 php_params: fields.iter().map(|f| f.php.clone()).collect(),
                 defaults: fields.iter().map(|f| f.default.clone()).collect(),
                 owned: fields.iter().map(|_| true).collect(),
+                nonnull: Vec::new(),
                 ambient: false,
                 ambient_request: false,
                 ambient_session: false,

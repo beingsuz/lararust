@@ -7,13 +7,25 @@ use super::schema::{ModelInfo, Schema};
 use super::ty::Ty;
 use crate::naming::{ident, snake};
 
-pub const DIRS: &[&str] = &["app/Classes", "app/Helpers", "app/Services", "app/Enums"];
+pub const DIRS: &[&str] = &["app/Classes", "app/Helpers", "app/Services", "app/Enums", "app/Http/Middleware"];
 
 pub struct AppClass {
     pub key: String,
     pub fqcn: String,
     pub dir: String,
     pub class: Class,
+}
+
+pub fn route_aliases(php_app: &Path) -> Vec<(String, String)> {
+    let routes = std::fs::read_to_string(php_app.join("routes/web.php")).unwrap_or_default();
+    super::http::middleware_aliases(php_app)
+        .into_iter()
+        .filter(|(alias, _)| routes.contains(&format!("middleware('{alias}')")) || routes.contains(&format!("'middleware' => '{alias}'")))
+        .collect()
+}
+
+fn route_aliased(php_app: &Path, fqcn: &str) -> bool {
+    route_aliases(php_app).iter().any(|(_, class)| class == fqcn)
 }
 
 pub fn load(php_app: &Path, taken: &BTreeSet<String>) -> Vec<AppClass> {
@@ -27,6 +39,9 @@ pub fn load(php_app: &Path, taken: &BTreeSet<String>) -> Vec<AppClass> {
             let Ok(source) = std::fs::read_to_string(path) else { continue };
             let Some(class) = ast::parse_class(&source) else { continue };
             if class.name.is_empty() {
+                continue;
+            }
+            if *dir == "app/Http/Middleware" && !route_aliased(php_app, &format!("{}\\{}", class.namespace, class.name)) {
                 continue;
             }
             if class.is_enum && class.methods.is_empty() {

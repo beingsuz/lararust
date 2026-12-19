@@ -1539,6 +1539,10 @@ fn lower_method(
     if ctx.ambient {
         args.push("auth_user: Option<&crate::models::User>".into());
     }
+    let request_param = params.iter().any(|p| p.rust == "request" && p.ty == Ty::Other(bind::REQUEST.into()));
+    if request_param {
+        ctx.ambient_request = false;
+    }
     if ctx.ambient_request {
         args.push("request: &laravel::http::Request".into());
     }
@@ -1577,6 +1581,7 @@ fn lower_method(
         php_params: method.params.iter().map(|p| p.name.clone()).collect(),
         defaults: method.params.iter().map(|p| p.default.clone()).collect(),
         owned,
+        nonnull: method.params.iter().map(|p| p.ty.as_deref().is_some_and(|t| matches!(t.trim(), "string" | "int" | "bool" | "float"))).collect(),
         ambient: ctx.ambient,
         ambient_request: ctx.ambient_request,
         ambient_session: ctx.ambient_session,

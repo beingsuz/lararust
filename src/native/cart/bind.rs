@@ -148,6 +148,17 @@ pub fn json_column_text(value: &serde_json::Value) -> laravel::Result<Option<Str
     }
 }
 
+pub fn request_has(request: &laravel::http::Request, key: &str) -> bool {
+    form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes()).any(|(k, _)| k == key)
+}
+
+pub fn request_input(request: &laravel::http::Request, key: &str) -> Option<String> {
+    form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+}
+
 pub fn locale() -> String {
     laravel::context::get_hidden(\"locale\").unwrap_or_else(|| std::env::var(\"APP_LOCALE\").unwrap_or_else(|_| \"en\".to_owned()))
 }
