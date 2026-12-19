@@ -2531,5 +2531,32 @@
    "accept": "application/json",
    "authorization": "Bearer full-token"
   }
+ },
+ {
+  "name": "api write invoice destroy",
+  "method": "DELETE",
+  "path": "/api/v1/admin/invoices/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api write invoice destroy forbidden",
+  "method": "DELETE",
+  "path": "/api/v1/admin/invoices/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api write invoice destroy missing",
+  "method": "DELETE",
+  "path": "/api/v1/admin/invoices/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
  }
 ]
