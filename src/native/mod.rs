@@ -1226,6 +1226,9 @@ fn lower_method(
         if ty == Ty::Infer {
             ty = body_use_ty(&body, &p.name).unwrap_or(Ty::Infer);
         }
+        if ty == Ty::Infer && matches!(p.default, Some(Expr::Null)) && coalesced_with_text(&body, &p.name) {
+            ty = Ty::Opt(Box::new(Ty::StrRef));
+        }
         if ty == Ty::Infer {
             ty = match &p.default {
                 Some(Expr::Str(_)) => Ty::StrRef,
@@ -1399,6 +1402,11 @@ fn lower_method(
         notes.insert(format!("{}::{} drops once() memoization", info.name, method.name));
     }
     Ok((sig, Emitted { code, php_lines: method.lines }, uses, notes))
+}
+
+fn coalesced_with_text(body: &[Stmt], param: &str) -> bool {
+    let text = format!("{body:?}");
+    text.contains(&format!("Binary(\"??\", Var(\"{param}\"), Str("))
 }
 
 fn body_use_ty(body: &[Stmt], param: &str) -> Option<Ty> {

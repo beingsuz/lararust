@@ -2800,6 +2800,7 @@ impl<'a> Ctx<'a> {
                 Ok(V::new(format!("Some({})", inner_v.owned()), to.clone()))
             }
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::StrRef && **b == Ty::Str => Ok(V::new(v.owned(), to.clone())),
+            (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Str && **b == Ty::StrRef => Ok(V::new(format!("{}.as_deref()", v.wrapped()), to.clone())),
             (_, Ty::Infer) => Ok(v),
             (a, b) => Err(Gap::Untyped(format!("{a} where {b} is expected"))),
         }
