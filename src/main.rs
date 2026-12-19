@@ -15,6 +15,7 @@ mod ext_scenario;
 mod gate;
 mod migrations;
 mod models_gen;
+mod morphs;
 mod naming;
 mod native;
 mod php;

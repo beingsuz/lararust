@@ -482,7 +482,7 @@ fn inputs(probe: &Probe, tables: &BTreeMap<String, TableDef>, notes: &mut Vec<St
         taken.insert(name.clone());
         let model = guess_model(&name, probe);
         let types = model
-            .map(|m| models_gen::field_types(m, tables))
+            .map(|m| models_gen::field_types(m, probe, tables))
             .unwrap_or_default();
         let fills = model.filter(|_| request.rules.keys().all(|field| types.contains_key(field)));
         let mut fields = String::new();

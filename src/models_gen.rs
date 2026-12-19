@@ -65,14 +65,21 @@ pub struct Generated {
 /// The fields of `model`'s columns, with their Rust types, for fill structs to match.
 pub fn field_types(
     model: &Model,
+    probe: &Probe,
     tables: &BTreeMap<String, TableDef>,
 ) -> BTreeMap<String, (String, bool)> {
     let Some(table) = tables.get(&model.table) else {
         return BTreeMap::new();
     };
+    let morph_types: Vec<String> = crate::morphs::groups(probe, tables)
+        .into_iter()
+        .filter(|g| g.child == model.short)
+        .map(|g| format!("{}_type", g.morph))
+        .collect();
     table
         .columns
         .iter()
+        .filter(|c| !morph_types.contains(&c.name))
         .map(|c| {
             (
                 c.name.clone(),
@@ -96,11 +103,20 @@ pub fn generate(model: &Model, probe: &Probe, tables: &BTreeMap<String, TableDef
     if model.route_key != model.key && !model.route_key.is_empty() {
         attrs.push(format!("route_key = {}", rust_string(&model.route_key)));
     }
+    let groups = crate::morphs::groups(probe, tables);
+    if let Some(class) = crate::morphs::morph_names(&groups).get(&name) {
+        attrs.push(format!("morph = {}", rust_string(class)));
+    }
+    let own: Vec<&crate::morphs::MorphGroup> = groups.iter().filter(|g| g.child == name).collect();
     let mut lines = Vec::new();
     match tables.get(&model.table) {
         Some(table) => {
             for column in &table.columns {
                 let mut ty = column_type(column, model.casts.get(&column.name).map(String::as_str));
+                if let Some(group) = own.iter().find(|g| column.name == format!("{}_type", g.morph)) {
+                    uses.insert("laravel::model::MorphType".into());
+                    ty = format!("MorphType<{}>", group.enum_name);
+                }
                 if ty == "Timestamp" {
                     uses.insert("laravel::time::Timestamp".into());
                 }
@@ -153,12 +169,38 @@ pub fn generate(model: &Model, probe: &Probe, tables: &BTreeMap<String, TableDef
             ));
             continue;
         }
-        let mut field = ident(&snake(&relation.name));
+        let field = crate::morphs::relation_field(model, relation, tables);
         let table = tables.get(&model.table);
-        if table.is_some_and(|t| t.column(&field).is_some()) {
-            field = ident(&format!("{field}_{}", snake(&related)));
-        }
+        let morph_of = |related: &str| {
+            groups.iter().find(|g| {
+                g.child == related
+                    && relation.foreign_key.as_deref() == Some(&format!("{}_id", g.morph))
+            })
+        };
         let (attr, wrapper, args) = match relation.kind.as_str() {
+            "MorphMany" | "MorphOne" if morph_of(&related).is_some() => {
+                let group = morph_of(&related).expect("checked");
+                let args = vec![format!("{related}::{}", group.morph)];
+                if relation.kind == "MorphMany" {
+                    ("morph_many", format!("MorphMany<{related}>"), args)
+                } else {
+                    ("morph_one", format!("MorphOne<Option<{related}>>"), args)
+                }
+            }
+            "MorphTo" if own.iter().any(|g| relation.foreign_key.as_deref() == Some(&format!("{}_id", g.morph))) => {
+                continue;
+            }
+            "HasManyThrough" if crate::morphs::through(model, relation, probe, tables).is_some() => {
+                let (first, middle, second) = crate::morphs::through(model, relation, probe, tables).expect("checked");
+                if middle != name {
+                    uses.insert(format!("super::{middle}"));
+                }
+                (
+                    "has_many_through",
+                    format!("HasManyThrough<{related}>"),
+                    vec![format!("{name}::{first}"), format!("{middle}::{second}")],
+                )
+            }
             "BelongsTo" => {
                 let fk = relation.foreign_key.clone().unwrap_or_default();
                 let Some(column) = table.and_then(|t| t.column(&fk)) else {
@@ -255,6 +297,27 @@ pub fn generate(model: &Model, probe: &Probe, tables: &BTreeMap<String, TableDef
         });
         lines.push(format!("    pub {field}: {wrapper},"));
     }
+    let mut morph_enums = Vec::new();
+    for group in &own {
+        uses.insert("laravel::model::MorphTo".into());
+        uses.insert("laravel::model::morph".into());
+        let mut variants = Vec::new();
+        for (parent, _) in &group.parents {
+            if *parent != name {
+                uses.insert(format!("super::{parent}"));
+            }
+            variants.push(format!("    {parent}({parent}),"));
+        }
+        morph_enums.push(format!("#[morph]\npub enum {} {{\n{}\n}}\n\n", group.enum_name, variants.join("\n")));
+        let ty = if group.nullable {
+            format!("MorphTo<Option<{}>>", group.enum_name)
+        } else {
+            format!("MorphTo<{}>", group.enum_name)
+        };
+        lines.push(String::new());
+        lines.push("    #[morph_to]".to_owned());
+        lines.push(format!("    pub {}: {ty},", ident(&group.morph)));
+    }
     for cast in model.casts.values() {
         if cast.contains('\\') {
             notes.push(format!(
@@ -308,8 +371,9 @@ pub fn generate(model: &Model, probe: &Probe, tables: &BTreeMap<String, TableDef
         header.push_str("\n#[derive(laravel::auth::Authenticatable)]");
     }
     let code = format!(
-        "{}\n\n{header}\npub struct {name} {{\n{}\n}}\n",
+        "{}\n\n{}{header}\npub struct {name} {{\n{}\n}}\n",
         model_uses.join("\n"),
+        morph_enums.concat(),
         lines.join("\n")
     );
     Generated {
