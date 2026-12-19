@@ -158,6 +158,8 @@ enum Cmd {
         #[arg(long, default_value = "scenarios")]
         scenarios: PathBuf,
     },
+    #[command(about = "Convert the PHP app's Blade templates into Jinja views with typed contexts")]
+    NativeViews { php_app: PathBuf, rust_app: PathBuf },
     #[command(about = "Compare a compiled app's responses with the PHP app's for the same URIs")]
     AppGate {
         php_app: PathBuf,
@@ -479,6 +481,9 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::NativeExtCheck { php_app, rust_app, scenarios } => {
             native::ext_check::print(&native::ext_check::run(&existing(&php_app)?, &existing(&rust_app)?, &scenarios)?)
+        }
+        Cmd::NativeViews { php_app, rust_app } => {
+            native::views::print(&native::views::run(&existing(&php_app)?, &existing(&rust_app)?)?)
         }
         Cmd::Reach { php_app } => reach::print(&reach::run(&php_app)?),
         Cmd::PhpxDiff { dir, runtime_crates } => {

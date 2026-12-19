@@ -1,0 +1,145 @@
+pub mod context;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use laravel::config::Config;
+use laravel::view::ViewConfig;
+use laravel::view::minijinja::value::{Kwargs, Rest, Value, ValueKind};
+use laravel::view::minijinja::{Error, ErrorKind};
+
+pub fn configure(views: &mut ViewConfig, config: &Config) {
+    let locale = std::env::var("APP_LOCALE").unwrap_or_else(|_| "en".to_owned());
+    let translations = Arc::new(Translations::load(&config.app.base_path.join("lang"), &locale));
+    let root = config.app.url.trim_end_matches('/').to_owned();
+    views.minijinja(move |environment| {
+        let lang = Arc::clone(&translations);
+        environment.add_function("trans", move |key: &str, replace: Kwargs| lang.get(key, &replace));
+        let locale = locale.clone();
+        environment.add_function("locale", move || locale.clone());
+        let base = root.clone();
+        environment.add_function("url_to", move |path: &str| url_to(&base, path));
+        environment.add_function("storage_url", |path: &str| format!("/storage/{}", path.trim_start_matches('/').trim_start_matches("public/")));
+        let base = root.clone();
+        environment.add_function("named_route", move |name: &str, args: Rest<Value>, params: Kwargs| named_route(&base, name, &args, &params));
+        environment.add_function("now", || laravel::now().to_string());
+        environment.add_filter("markdown", markdown);
+        environment.add_filter("ucfirst", |text: &str| crate::support::ucfirst(text));
+        environment.add_filter("preg_replace", |text: &str, pattern: &str, replacement: &str| -> Result<String, Error> {
+            let regex = regex::Regex::new(pattern).map_err(|e| Error::new(ErrorKind::InvalidOperation, e.to_string()))?;
+            Ok(regex.replace_all(text, replacement).into_owned())
+        });
+    });
+}
+
+pub struct Translations {
+    lines: BTreeMap<String, String>,
+}
+
+impl Translations {
+    pub fn load(dir: &std::path::Path, locale: &str) -> Self {
+        let read = |name: &str| -> BTreeMap<String, String> {
+            std::fs::read_to_string(dir.join(format!("{name}.json")))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default()
+        };
+        let mut lines = read("en");
+        lines.extend(read(locale));
+        Self { lines }
+    }
+
+    pub fn get(&self, key: &str, replace: &Kwargs) -> Result<String, Error> {
+        let mut line = self.lines.get(key).cloned().unwrap_or_else(|| key.to_owned());
+        let mut names: Vec<&str> = replace.args().collect();
+        names.sort_by_key(|name| std::cmp::Reverse(name.len()));
+        for name in names {
+            let value: Value = replace.get(name)?;
+            let value = if value.is_none() { String::new() } else { value.to_string() };
+            line = line
+                .replace(&format!(":{}", crate::support::ucfirst(name)), &crate::support::ucfirst(&value))
+                .replace(&format!(":{}", name.to_uppercase()), &value.to_uppercase())
+                .replace(&format!(":{name}"), &value);
+        }
+        Ok(line)
+    }
+}
+
+fn url_to(root: &str, path: &str) -> String {
+    if path.contains("://") || path.starts_with("//") {
+        return path.to_owned();
+    }
+    let path = path.trim_matches('/');
+    if path.is_empty() { root.to_owned() } else { format!("{root}/{path}") }
+}
+
+fn route_value(value: &Value) -> String {
+    match value.kind() {
+        ValueKind::Map => value.get_attr("id").map(|id| id.to_string()).unwrap_or_default(),
+        ValueKind::Bool => if value.is_true() { "1".to_owned() } else { "0".to_owned() },
+        _ => value.to_string(),
+    }
+}
+
+fn named_route(root: &str, name: &str, args: &[Value], params: &Kwargs) -> Result<String, Error> {
+    let uri = context::ROUTES
+        .iter()
+        .find(|(route, _)| *route == name)
+        .map(|(_, uri)| *uri)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, format!("route [{name}] not defined")))?;
+    let mut positional = args.iter();
+    let mut used = Vec::new();
+    let mut path = String::new();
+    let mut rest = uri;
+    while let Some(open) = rest.find('{') {
+        let close = rest[open..].find('}').map_or(rest.len(), |i| open + i);
+        path.push_str(&rest[..open]);
+        let placeholder = &rest[open + 1..close];
+        let optional = placeholder.ends_with('?');
+        let key = placeholder.trim_end_matches('?').split(':').next().unwrap_or_default();
+        let value = if params.has(key) {
+            used.push(key.to_owned());
+            Some(params.get::<Value>(key)?)
+        } else {
+            positional.next().cloned()
+        };
+        match value {
+            Some(value) => path.push_str(&route_value(&value)),
+            None if optional => {}
+            None => return Err(Error::new(ErrorKind::InvalidOperation, format!("missing parameter {key} for route [{name}]"))),
+        }
+        rest = rest.get(close + 1..).unwrap_or_default();
+    }
+    path.push_str(rest);
+    let mut query: Vec<String> = Vec::new();
+    for key in params.args() {
+        if !used.iter().any(|u| u == key) {
+            let value: Value = params.get(key)?;
+            query.push(format!("{key}={}", form_urlencoded::byte_serialize(route_value(&value).as_bytes()).collect::<String>()));
+        }
+    }
+    let path = path.trim_end_matches('/');
+    let mut url = url_to(root, path);
+    if !query.is_empty() {
+        url.push('?');
+        url.push_str(&query.join("&"));
+    }
+    Ok(url)
+}
+
+fn markdown(text: &Value, options: Kwargs) -> Result<Value, Error> {
+    let source = if text.is_none() || text.is_undefined() { String::new() } else { text.to_string() };
+    let strip = options.get::<Option<String>>("html_input")?.as_deref() == Some("strip");
+    let safe_links = options.get::<Option<bool>>("allow_unsafe_links")? == Some(false);
+    options.assert_all_used()?;
+    let mut settings = comrak::Options::default();
+    settings.extension.table = true;
+    settings.extension.strikethrough = true;
+    settings.extension.autolink = true;
+    settings.extension.tasklist = true;
+    settings.render.r#unsafe = !strip;
+    settings.render.escape = false;
+    let _ = safe_links;
+    let html = comrak::markdown_to_html(&source, &settings);
+    Ok(Value::from_safe_string(if strip { html.replace("<!-- raw HTML omitted -->", "") } else { html }))
+}

@@ -9,6 +9,7 @@ pub mod http;
 mod lower;
 mod schema;
 mod ty;
+pub mod views;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
