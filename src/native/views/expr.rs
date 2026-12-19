@@ -8,6 +8,14 @@ use super::date::strftime;
 
 pub type Sigs = BTreeMap<(String, String), (Signature, Option<String>)>;
 
+pub struct Lowering {
+    pub code: String,
+    pub ty: super::super::ty::Ty,
+    pub session: bool,
+}
+
+pub type Lowerer<'a> = &'a dyn Fn(&Expr, Option<(&str, &str)>) -> Result<Lowering, Gap>;
+
 #[derive(Debug, Clone)]
 pub struct Out {
     pub code: String,
@@ -39,6 +47,7 @@ pub struct Env<'a> {
     pub facts: &'a Facts,
     pub sets: Option<Vec<String>>,
     pub mapped: usize,
+    pub lowerer: Option<Lowerer<'a>>,
 }
 
 #[derive(Debug, Default)]
@@ -95,7 +104,7 @@ impl Env<'_> {
 
     pub fn php(&mut self, php: &str) -> R {
         let e = parse(php)?;
-        self.expr(&e)
+        self.top(&e)
     }
 
     pub fn var_name(name: &str) -> String {
@@ -198,10 +207,50 @@ impl Env<'_> {
         }
     }
 
+    pub fn top(&mut self, e: &Expr) -> R {
+        match self.expr(e) {
+            Ok(v) => Ok(v),
+            Err(gap) => match self.lowered(e) {
+                Some(Ok(v)) => Ok(v),
+                _ => Err(gap),
+            },
+        }
+    }
+
+    fn lowered(&mut self, e: &Expr) -> Option<R> {
+        let lowerer = self.lowerer?;
+        let mut vars = BTreeSet::new();
+        free_vars(e, &mut vars);
+        let mut bound = Vec::new();
+        for var in &vars {
+            let jinja = Self::var_name(var);
+            if let Some(ty) = self.scopes.iter().rev().find_map(|s| s.get(&jinja)) {
+                bound.push((var.clone(), jinja, ty.clone()));
+            }
+        }
+        let (lowered, parent, prefix) = match bound.as_slice() {
+            [] => (lowerer(e, None), None, String::new()),
+            [(var, jinja, T::Model(model, node))] => (lowerer(e, Some((var, model))), Some(*node), format!("{jinja}.")),
+            _ => return None,
+        };
+        let lowered = match lowered {
+            Ok(l) => l,
+            Err(gap) => return Some(Err(gap)),
+        };
+        let ty = T::from_ty(&lowered.ty)?;
+        self.mapped += 1;
+        let key = format!("computed_{}", self.mapped);
+        self.tree.add(parent, &key, Source::Lowered(lowered.code, lowered.session), ty.clone());
+        if parent.is_none() {
+            self.tree.used.insert(key.clone());
+        }
+        Some(Ok(Out::new(format!("{prefix}{key}"), ty)))
+    }
+
     pub fn condition(&mut self, e: &Expr) -> R {
-        let v = self.expr(e)?;
+        let v = self.top(e)?;
         Ok(match v.ty.base() {
-            T::Str => Out::op(format!("{} and {} != \"0\"", v.wrapped(), v.wrapped()), T::Bool),
+            T::Str | T::Mixed => Out::op(format!("{} and {} != \"0\"", v.wrapped(), v.wrapped()), T::Bool),
             _ => v,
         })
     }
@@ -527,6 +576,17 @@ impl Env<'_> {
         };
         Ok(Out::op(format!("{left} {jinja} {right}"), ty))
     }
+}
+
+fn free_vars(e: &Expr, out: &mut BTreeSet<String>) {
+    let stmt = super::super::ast::Stmt::Expr(e.clone());
+    super::super::extensions::walk_exprs(std::slice::from_ref(&stmt), &mut |inner| {
+        if let Expr::Var(v) = inner
+            && v != "this"
+        {
+            out.insert(v.clone());
+        }
+    });
 }
 
 fn kind(e: &Expr) -> &'static str {

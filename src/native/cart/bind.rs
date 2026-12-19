@@ -34,6 +34,14 @@ fn shown(v: &V) -> Result<String, Gap> {
     })
 }
 
+pub fn replacement(v: &V) -> String {
+    match &v.ty {
+        Ty::Opt(inner) if inner.is_str() => format!("{}.unwrap_or_default().to_string()", v.wrapped()),
+        Ty::Opt(_) => format!("{}.map(|v| v.to_string()).unwrap_or_default()", v.wrapped()),
+        _ => format!("{}.to_string()", v.wrapped()),
+    }
+}
+
 pub fn translate(ctx: &mut Ctx<'_>, args: &[Arg]) -> Option<Result<V, Gap>> {
     let Some(Arg { value: Expr::Str(key), .. }) = args.first() else { return None };
     Some((|| {
@@ -44,7 +52,7 @@ pub fn translate(ctx: &mut Ctx<'_>, args: &[Arg]) -> Option<Result<V, Gap>> {
                 for (k, v) in items {
                     let Some(Expr::Str(k)) = k else { return Err(Gap::Unsupported("translation replacement key".into())) };
                     let v = ctx.expr(v, None)?;
-                    pairs.push(format!("({}, {}.to_string())", rust_string(k), v.wrapped()));
+                    pairs.push(format!("({}, {})", rust_string(k), replacement(&v)));
                 }
             }
             Some(_) => return Err(Gap::Unsupported("translation replacements that are not an array literal".into())),

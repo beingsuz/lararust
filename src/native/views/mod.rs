@@ -93,6 +93,7 @@ fn literal(e: &super::ast::Expr) -> Option<String> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn convert_root(
     lib: &Library,
     schema: &Schema,
@@ -104,6 +105,22 @@ pub(crate) fn convert_root(
     mixed: bool,
     facts: &Facts,
 ) -> Result<Closure, Gap> {
+    convert_lowered(lib, schema, sigs, views, roots, fixed, scope, mixed, facts, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn convert_lowered(
+    lib: &Library,
+    schema: &Schema,
+    sigs: &Sigs,
+    views: &[String],
+    roots: &BTreeMap<String, T>,
+    fixed: &BTreeSet<String>,
+    scope: BTreeMap<String, T>,
+    mixed: bool,
+    facts: &Facts,
+    lowerer: Option<expr::Lowerer<'_>>,
+) -> Result<Closure, Gap> {
     let mut tree = Tree::default();
     for (name, ty) in roots {
         tree.root(name, ty.clone());
@@ -113,7 +130,7 @@ pub(crate) fn convert_root(
         let _ = id;
     }
     let mut helpers = BTreeSet::new();
-    let env = Env { schema, sigs, tree: &mut tree, scopes: vec![scope], helpers: &mut helpers, mixed_vars: mixed, facts, sets: None, mapped: 0 };
+    let env = Env { schema, sigs, tree: &mut tree, scopes: vec![scope], helpers: &mut helpers, mixed_vars: mixed, facts, sets: None, mapped: 0, lowerer };
     let mut converter = Converter { lib, env, outputs: BTreeMap::new(), stack: Vec::new(), blocks: Vec::new() };
     for view in views {
         converter.view(view)?;

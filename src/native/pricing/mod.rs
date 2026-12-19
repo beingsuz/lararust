@@ -176,7 +176,19 @@ fn on_optional(ctx: &mut Ctx<'_>, recv: &Expr, name: &str, args: &[Arg], want: O
     let local = format!("__unwrapped_{name}");
     ctx.push_scope();
     ctx.bind(&local, V { code: format!("({unwrapped})"), ty: unwrapped_ty, atom: true, place: false });
-    let result = ctx.expr(&Expr::Method(Box::new(Expr::Var(local)), name.to_owned(), args.to_vec()), want);
+    let receiver = format!("{recv:?}");
+    let args: Vec<Arg> = args
+        .iter()
+        .map(|a| {
+            let stmt = super::ast::Stmt::Expr(a.value.clone());
+            let mapped = super::extensions::map_stmts(std::slice::from_ref(&stmt), &mut |e| (format!("{e:?}") == receiver).then(|| Expr::Var(local.clone())));
+            match mapped.into_iter().next() {
+                Some(super::ast::Stmt::Expr(value)) => Arg { name: a.name.clone(), value },
+                _ => a.clone(),
+            }
+        })
+        .collect();
+    let result = ctx.expr(&Expr::Method(Box::new(Expr::Var(local)), name.to_owned(), args), want);
     ctx.pop_scope();
     Some(result)
 }

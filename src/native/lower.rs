@@ -933,10 +933,15 @@ impl<'a> Ctx<'a> {
         let v = v?;
         let ty = v.ty.owned();
         let code = if v.place && !v.ty.is_copy() { format!("{}.clone()", v.code) } else { v.code.clone() };
+        let annotation = match &ty {
+            Ty::Model(model) => self.schema.path(model),
+            Ty::Opt(inner) if matches!(&**inner, Ty::Model(_)) => format!("Option<{}>", self.schema.path(&inner.base().to_string())),
+            other => other.to_string(),
+        };
         let attempt = if inner_async {
-            format!("let attempt: laravel::Result<{ty}> = async {{ Ok({code}) }}.await;")
+            format!("let attempt: laravel::Result<{annotation}> = async {{ Ok({code}) }}.await;")
         } else {
-            format!("let attempt: laravel::Result<{ty}> = (|| Ok({code}))();")
+            format!("let attempt: laravel::Result<{annotation}> = (|| Ok({code}))();")
         };
         self.scopes.push(BTreeMap::new());
         let error = var.map(ident).unwrap_or_else(|| "error".to_owned());
@@ -991,10 +996,11 @@ impl<'a> Ctx<'a> {
         self.fallible = fallible_before;
         let lines = lines?;
         let inner: Vec<String> = lines.iter().map(|l| indent(l, 1)).collect();
+        let done = if always_returns(body) { "" } else { "\n    Ok(())" };
         let attempt = if inner_async {
-            format!("let attempt: laravel::Result<()> = async {{\n{}\n    Ok(())\n}}\n.await;", inner.join("\n"))
+            format!("let attempt: laravel::Result<()> = async {{\n{}{done}\n}}\n.await;", inner.join("\n"))
         } else {
-            format!("let attempt: laravel::Result<()> = (|| {{\n{}\n    Ok(())\n}})();", inner.join("\n"))
+            format!("let attempt: laravel::Result<()> = (|| {{\n{}{done}\n}})();", inner.join("\n"))
         };
         self.scopes.push(BTreeMap::new());
         let binding = match var {
@@ -1809,8 +1815,9 @@ impl<'a> Ctx<'a> {
                         other => ("map", Ty::Opt(Box::new(other))),
                     };
                     let some = if method == "and_then" { inner.code.clone() } else { format!("Some({})", inner.code) };
+                    let scrutinee = if owner.place { format!("{}.as_ref()", owner.code) } else { owner.wrapped() };
                     return Ok(V::new(
-                        format!("match {} {{\n    Some(m) => {some},\n    None => None,\n}}", owner.wrapped()),
+                        format!("match {scrutinee} {{\n    Some(m) => {some},\n    None => None,\n}}"),
                         if method == "and_then" { ty } else { ty },
                     ));
                 }
@@ -3803,7 +3810,8 @@ impl<'a> Ctx<'a> {
         }
         match (&v.ty, to) {
             (a, b) if a == b => Ok(v),
-            (Ty::Other(t), Ty::StrRef | Ty::Str) if t.starts_with("livewire::Input<") => Ok(V::new(format!("{}.text()", v.wrapped()), Ty::Str)),
+            (Ty::Other(t), Ty::Str) if t.starts_with("livewire::Input<") => Ok(V::new(format!("{}.text()", v.wrapped()), Ty::Str)),
+            (Ty::Other(t), Ty::StrRef) if t.starts_with("livewire::Input<") => Ok(V::new(format!("&{}.text()", v.wrapped()), Ty::StrRef)),
             (Ty::Model(_) | Ty::Opt(_), Ty::Other(t)) if t.starts_with("livewire::Input<") && matches!(v.ty.base(), Ty::Model(_)) => {
                 Ok(V::new(format!("livewire::Input::from({})", v.owned()), to.clone()))
             }
@@ -4066,6 +4074,14 @@ fn chain_root(e: &Expr) -> Option<&str> {
             inner => chain_root(inner),
         },
         _ => None,
+    }
+}
+
+fn always_returns(stmts: &[Stmt]) -> bool {
+    match stmts.last() {
+        Some(Stmt::Return(_)) => true,
+        Some(Stmt::If(arms, Some(otherwise))) => arms.iter().all(|(_, body)| always_returns(body)) && always_returns(otherwise),
+        _ => false,
     }
 }
 

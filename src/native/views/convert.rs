@@ -126,7 +126,7 @@ impl Converter<'_, '_> {
             return self.dynamic_render(args);
         }
         let outer = self.env.sets.replace(Vec::new());
-        let v = self.env.expr(&e);
+        let v = self.env.top(&e);
         let sets = std::mem::replace(&mut self.env.sets, outer).unwrap_or_default().concat();
         let v = v?;
         Ok(sets + &match (v.ty.base(), raw) {

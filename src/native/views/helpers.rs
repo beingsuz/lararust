@@ -151,12 +151,16 @@ impl Env<'_> {
                 let mut call = vec![string(&route)];
                 match args.get(1).map(|a| &a.value) {
                     None => {}
-                    Some(Expr::Array(items)) if items.iter().all(|(k, _)| matches!(k, Some(Expr::Str(_)))) => {
+                    Some(Expr::Array(items)) if items.iter().all(|(k, _)| matches!(k, None | Some(Expr::Str(_)))) => {
+                        let mut named = Vec::new();
                         for (k, v) in items {
-                            let Some(Expr::Str(k)) = k else { unreachable!() };
                             let value = self.route_param(v)?;
-                            call.push(format!("{k}={value}"));
+                            match k {
+                                Some(Expr::Str(k)) => named.push(format!("{k}={value}")),
+                                _ => call.push(value),
+                            }
                         }
+                        call.extend(named);
                     }
                     Some(other) => call.push(self.route_param(other)?),
                 }

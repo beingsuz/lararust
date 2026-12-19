@@ -61,14 +61,14 @@ impl<'a> Views<'a> {
         self.marked.get(view).is_some_and(|source| source.contains("Cart::items()"))
     }
 
-    pub fn convert(&self, view: &str, roots: &[Root], this_names: &BTreeSet<String>, paginated: &BTreeSet<String>) -> Result<Converted, Gap> {
+    pub fn convert(&self, view: &str, roots: &[Root], this_names: &BTreeSet<String>, paginated: &BTreeSet<String>, lowerer: Option<super::super::views::expr::Lowerer<'_>>) -> Result<Converted, Gap> {
         let source = self.marked.get(view).ok_or_else(|| Gap::Unbound(format!("view {view}")))?;
         let source = component_source(source, this_names, paginated);
         let mut sources = self.marked.clone();
         sources.insert(view.to_owned(), source);
         let lib = Library { files: self.lib.files.clone(), sources, jinja: self.lib.jinja.clone(), classes: self.lib.classes.clone() };
         let typed: BTreeMap<String, T> = roots.iter().map(|r| (crate::naming::snake(&r.php), r.ty.clone())).collect();
-        let closure = super::super::views::convert_root(&lib, self.schema, self.sigs, &[view.to_owned()], &typed, &BTreeSet::new(), BTreeMap::new(), false, self.facts)?;
+        let closure = super::super::views::convert_lowered(&lib, self.schema, self.sigs, &[view.to_owned()], &typed, &BTreeSet::new(), BTreeMap::new(), false, self.facts, lowerer)?;
         let name = format!("{PREFIX}{view}");
         let emitted = context::emit(&name, &closure.tree, self.schema)?;
         let mut args = Vec::new();
@@ -81,12 +81,19 @@ impl<'a> Views<'a> {
             if matches!(node.source, Source::Fixed | Source::Settings | Source::Ambient) {
                 continue;
             }
+            if let Source::Lowered(code, _) = &node.source {
+                args.push(code.clone());
+                continue;
+            }
             needs_user |= uses_user(&closure.tree, id);
             let root = roots.iter().find(|r| crate::naming::snake(&r.php) == *key).ok_or_else(|| Gap::Untyped(format!("${key}")))?;
             args.push(root.arg.clone());
         }
-        if needs_user {
+        if needs_user || emitted.needs_user {
             args.push("auth_user".into());
+        }
+        if emitted.needs_session {
+            args.push("session".into());
         }
         let outputs = closure.outputs.into_iter().map(|(v, text)| (format!("{PREFIX}{v}"), prefix_includes(&text))).collect();
         let call = format!("{}::load({}).await?", context::struct_name(&name), args.join(", "));

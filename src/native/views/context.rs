@@ -73,6 +73,7 @@ pub enum Source {
     AmbientSession,
     AmbientSessionHas(String),
     AmbientSessionGet(String),
+    Lowered(String, bool),
 }
 
 #[derive(Debug, Clone)]
@@ -132,6 +133,7 @@ pub struct Emitted {
     pub name: String,
     pub params: Vec<String>,
     pub needs_user: bool,
+    pub needs_session: bool,
 }
 
 pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
@@ -142,6 +144,7 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
     let mut keys = Vec::new();
     let mut inits = Vec::new();
     let mut needs_user = false;
+    let mut needs_session = false;
     for (key, &id) in &tree.roots {
         let node = &tree.nodes[id];
         if matches!(node.source, Source::Fixed | Source::Ambient) || (!tree.used.contains(key) && !matches!(node.source, Source::Settings)) {
@@ -158,14 +161,15 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
                 let ty = format!("{name}{}", struct_name(key));
                 out.model(&ty, model, id)?;
                 needs_user |= out.needs_user(id);
+                needs_session |= out.needs_session(id);
                 let path = schema.path(model);
                 match &node.ty {
                     T::Opt(_) => (
                         format!("Option<{ty}>"),
                         Some(format!("{field}: Option<&{path}>")),
-                        format!("match {field} {{ Some(m) => Some({ty}::load(m, {user}).await?), None => None }}", user = user_arg(out.needs_user(id))),
+                        format!("match {field} {{ Some(m) => Some({ty}::load(m, {user}{session}).await?), None => None }}", user = user_arg(out.needs_user(id)), session = session_arg(out.needs_session(id))),
                     ),
-                    _ => (ty.clone(), Some(format!("{field}: &{path}")), format!("{ty}::load({field}, {}).await?", user_arg(out.needs_user(id)))),
+                    _ => (ty.clone(), Some(format!("{field}: &{path}")), format!("{ty}::load({field}, {}{}).await?", user_arg(out.needs_user(id)), session_arg(out.needs_session(id)))),
                 }
             }
             (_, T::List(inner)) => {
@@ -180,11 +184,12 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
                 let ty = format!("{name}{}", struct_name(&singular(key)));
                 out.model(&ty, model, id)?;
                 needs_user |= out.needs_user(id);
+                needs_session |= out.needs_session(id);
                 let path = schema.path(model);
                 (
                     format!("Vec<{ty}>"),
                     Some(format!("{field}: &[{path}]")),
-                    format!("{{ let mut all = Vec::new(); for m in {field} {{ all.push({ty}::load(m, {}).await?); }} all }}", user_arg(out.needs_user(id))),
+                    format!("{{ let mut all = Vec::new(); for m in {field} {{ all.push({ty}::load(m, {}{}).await?); }} all }}", user_arg(out.needs_user(id)), session_arg(out.needs_session(id))),
                 )
             }
             _ => {
@@ -206,6 +211,9 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
     if needs_user {
         params.push("auth_user: Option<&crate::models::User>".into());
     }
+    if needs_session {
+        params.push("session: Option<&laravel::session::Session>".into());
+    }
     let mut code = format!("#[derive(Debug, Clone, serde::Serialize)]\npub struct {name} {{\n{}\n}}\n\n", fields.join("\n"));
     let _ = write!(
         code,
@@ -215,7 +223,7 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
         inits.join(", ")
     );
     code.push_str(&out.code);
-    Ok(Emitted { code, structs: out.structs + 1, name, params: keys, needs_user })
+    Ok(Emitted { code, structs: out.structs + 1, name, params: keys, needs_user, needs_session })
 }
 
 pub fn shape(tree: &Tree) -> String {
@@ -274,9 +282,18 @@ struct Emitter<'a> {
 }
 
 impl Emitter<'_> {
+    fn needs_session(&self, id: usize) -> bool {
+        self.tree.nodes[id].children.values().any(|&c| match &self.tree.nodes[c].source {
+            Source::Lowered(_, session) => *session,
+            Source::Accessor(sig, _) => sig.ambient_session,
+            _ => self.needs_session(c),
+        })
+    }
+
     fn needs_user(&self, id: usize) -> bool {
         self.tree.nodes[id].children.values().any(|&c| match &self.tree.nodes[c].source {
             Source::Accessor(sig, _) => sig.ambient,
+            Source::Lowered(code, _) => code.contains("auth_user"),
             _ => self.needs_user(c),
         })
     }
@@ -325,17 +342,22 @@ impl Emitter<'_> {
                     }
                 }
                 Source::Accessor(sig, display) => {
-                    let args = if sig.ambient { "auth_user" } else { "" };
+                    let args = [sig.ambient.then_some("auth_user"), sig.ambient_session.then_some("session")].into_iter().flatten().collect::<Vec<_>>().join(", ");
                     if !sig.params.is_empty() {
                         return Err(Gap::Unsupported(format!("accessor {model}::{} takes arguments", sig.name)));
                     }
-                    if sig.ambient_request || sig.ambient_session {
+                    if sig.ambient_request {
                         return Err(Gap::Unsupported(format!("accessor {model}::{} reads the request", sig.name)));
                     }
                     let call = format!("m.{}({args}){}", sig.name, if sig.is_async { ".await?" } else if sig.fallible { "?" } else { "" });
                     let (ty, value) = if *display { ("String".to_owned(), format!("{call}.to_string()")) } else { (sig.ret.to_string(), call) };
                     fields.push(format!("    pub {field}: {ty},"));
                     inits.push(format!("{field}: {value}"));
+                }
+                Source::Lowered(code, _) => {
+                    let rust = rust_ty(&node.ty).ok_or_else(|| Gap::Untyped(format!("{key} computed on {model}")))?;
+                    fields.push(format!("    pub {field}: {rust},"));
+                    inits.push(format!("{field}: {code}"));
                 }
                 Source::RouteKey(key) => {
                     let info = self.schema.model(model).ok_or_else(|| Gap::Untyped(format!("model {model}")))?;
@@ -355,10 +377,10 @@ impl Emitter<'_> {
                             lets.push(format!("let {field} = {call};"));
                             if terminal == "get" {
                                 fields.push(format!("    pub {field}: Vec<{child_name}>,"));
-                                inits.push(format!("{field}: {{ let mut all = Vec::new(); for item in &{field} {{ all.push({child_name}::load(item, auth_user).await?); }} all }}"));
+                                inits.push(format!("{field}: {{ let mut all = Vec::new(); for item in &{field} {{ all.push({child_name}::load(item, auth_user{}).await?); }} all }}", session_arg(self.needs_session(child))));
                             } else {
                                 fields.push(format!("    pub {field}: Option<{child_name}>,"));
-                                inits.push(format!("{field}: match &{field} {{ Some(item) => Some({child_name}::load(item, auth_user).await?), None => None }}"));
+                                inits.push(format!("{field}: match &{field} {{ Some(item) => Some({child_name}::load(item, auth_user{}).await?), None => None }}", session_arg(self.needs_session(child))));
                             }
                         }
                     }
@@ -379,18 +401,20 @@ impl Emitter<'_> {
                         ("relation_list", _) => {
                             fields.push(format!("    pub {field}: Vec<{child_name}>,"));
                             inits.push(format!(
-                                "{field}: {{ let mut all = Vec::new(); for item in &{related} {{ all.push({child_name}::load(item, auth_user).await?); }} all }}"
+                                "{field}: {{ let mut all = Vec::new(); for item in &{related} {{ all.push({child_name}::load(item, auth_user{}).await?); }} all }}",
+                                session_arg(self.needs_session(child))
                             ));
                         }
                         (_, T::Opt(_)) => {
                             fields.push(format!("    pub {field}: Option<{child_name}>,"));
                             inits.push(format!(
-                                "{field}: match &{related} {{ Some(item) => Some({child_name}::load(item, auth_user).await?), None => None }}"
+                                "{field}: match &{related} {{ Some(item) => Some({child_name}::load(item, auth_user{}).await?), None => None }}",
+                                session_arg(self.needs_session(child))
                             ));
                         }
                         _ => {
                             fields.push(format!("    pub {field}: {child_name},"));
-                            inits.push(format!("{field}: {child_name}::load(&{related}, auth_user).await?"));
+                            inits.push(format!("{field}: {child_name}::load(&{related}, auth_user{}).await?", session_arg(self.needs_session(child))));
                         }
                     }
                 }
@@ -401,12 +425,17 @@ impl Emitter<'_> {
         let body = if lets.is_empty() { String::new() } else { format!("{}\n        ", lets.join("\n        ")) };
         let _ = write!(
             self.code,
-            "\n#[derive(Debug, Clone, serde::Serialize)]\npub struct {name} {{\n{}\n}}\n\nimpl {name} {{\n    #[allow(unused_variables)]\n    pub async fn load(m: &{path}, auth_user: Option<&crate::models::User>) -> laravel::Result<Self> {{\n        {body}Ok(Self {{ {} }})\n    }}\n}}\n",
+            "\n#[derive(Debug, Clone, serde::Serialize)]\npub struct {name} {{\n{}\n}}\n\nimpl {name} {{\n    #[allow(unused_variables)]\n    pub async fn load(m: &{path}, auth_user: Option<&crate::models::User>{}) -> laravel::Result<Self> {{\n        {body}Ok(Self {{ {} }})\n    }}\n}}\n",
             fields.join("\n"),
+            if self.needs_session(id) { ", session: Option<&laravel::session::Session>" } else { "" },
             inits.join(", ")
         );
         Ok(())
     }
+}
+
+fn session_arg(needed: bool) -> &'static str {
+    if needed { ", session" } else { "" }
 }
 
 fn user_arg(needed: bool) -> &'static str {

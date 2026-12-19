@@ -384,9 +384,49 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         };
         roots.push(Root { php: key.clone(), ty, arg });
     }
-    let converted = env.views.convert(&view_name, &roots, &this_names, &paginated)?;
+    let property_names: BTreeSet<String> = fields.iter().map(|f| f.php.clone()).collect();
+    let lowerer = |e: &Expr, bound: Option<(&str, &str)>| -> Result<super::super::views::expr::Lowering, Gap> {
+        match bound {
+            None => {
+                let stmt = Stmt::Expr(e.clone());
+                let mapped = super::super::extensions::map_stmts(std::slice::from_ref(&stmt), &mut |x| match x {
+                    Expr::Var(v) if property_names.contains(v) => Some(Expr::Prop(Box::new(Expr::Var("this".into())), v.clone(), false)),
+                    _ => None,
+                });
+                let Some(Stmt::Expr(e)) = mapped.into_iter().next() else { return Err(Gap::Unsupported("view expression".into())) };
+                let lowered = lower_render(env, &info, &[], &[("value".into(), e)], &callables, &defaults, validatable, &state, false, &records)?;
+                if lowered.lines.iter().any(|l| !matches!(l.as_str(), "let request = cx.request();" | "let session = cx.request().session().ok();")) {
+                    return Err(Gap::Unsupported("a view expression that needs statements".into()));
+                }
+                let (_, code, ty) = lowered.values.into_iter().next().ok_or_else(|| Gap::Unsupported("view expression".into()))?;
+                Ok(owned_lowering(code, ty, false))
+            }
+            Some((var, model)) => {
+                let model_info = env.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
+                let params = vec![ParamInfo { php: var.to_owned(), rust: "m".into(), ty: Ty::Model(model.to_owned()), refined: false }];
+                let body = [Stmt::Expr(e.clone())];
+                let mut ctx = Ctx::new(env.schema, model_info, env.signatures, true, params, None, &body);
+                ctx.is_async = true;
+                ctx.fallible = true;
+                let v = ctx.expr(e, None)?;
+                if ctx.ambient_request || !ctx.hoisted.is_empty() {
+                    return Err(Gap::Unsupported("a view expression that reads the request".into()));
+                }
+                state.borrow_mut().uses.extend(ctx.uses.iter().cloned());
+                Ok(owned_lowering(v.code, v.ty, ctx.ambient_session))
+            }
+        }
+    };
+    let converted = env.views.convert(&view_name, &roots, &this_names, &paginated, Some(&lowerer))?;
     let mut render_code = String::new();
     let needs_user = render_uses_user || converted.call.contains("auth_user");
+    let mentions = |name: &str| regex::Regex::new(&format!(r"(^|[^.\w]){name}\b")).is_ok_and(|r| r.is_match(&converted.call));
+    if mentions("request") && !render_lines.iter().any(|l| l == "let request = cx.request();") {
+        render_lines.insert(0, "let request = cx.request();".to_owned());
+    }
+    if mentions("session") && !render_lines.iter().any(|l| l == "let session = cx.request().session().ok();") {
+        render_lines.insert(0, "let session = cx.request().session().ok();".to_owned());
+    }
     if needs_user {
         render_code.push_str("let auth_user = cx.request().user::<crate::models::User>().await?;\nlet auth_user = auth_user.as_ref();\n");
     }
@@ -662,6 +702,15 @@ fn bind_records(body: &[Stmt], records: &[Rec]) -> (Vec<Stmt>, Vec<(String, V)>,
         _ => None,
     };
     (super::super::extensions::map_stmts(body, &mut swap), binds, prelude)
+}
+
+fn owned_lowering(code: String, ty: Ty, session: bool) -> super::super::views::expr::Lowering {
+    let (code, ty) = match ty {
+        Ty::StrRef => (format!("{code}.to_owned()"), Ty::Str),
+        Ty::Opt(inner) if *inner == Ty::StrRef => (format!("{code}.map(str::to_owned)"), Ty::Opt(Box::new(Ty::Str))),
+        other => (code, other),
+    };
+    super::super::views::expr::Lowering { code, ty, session }
 }
 
 fn render_view(class: &LwClass) -> Option<String> {
