@@ -293,6 +293,9 @@ fn wire(rust_app: &Path, report: &mut Report) -> Result<()> {
         code = code.replacen("Application::configure()\n", "Application::configure()\n        .with_services(crate::php_session::register)\n", 1);
     }
     let anchor = ".with_middleware(|middleware, _| {\n";
+    if !code.contains("crate::php_session::laravel_cookies") {
+        code = code.replacen(anchor, &format!("{anchor}            middleware.prepend(crate::php_session::laravel_cookies);\n"), 1);
+    }
     if !code.contains("crate::php_session::track_reads") {
         code = code.replacen(anchor, &format!("{anchor}            middleware.web(|session| {{\n                session.prepend(crate::php_session::track_reads);\n            }});\n"), 1);
     }

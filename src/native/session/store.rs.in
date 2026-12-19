@@ -76,6 +76,73 @@ pub async fn track_reads(request: Request, next: Next) -> Response {
     READS.scope(Mutex::new(Reads { snapshots: HashMap::new(), previous_route }), Box::pin(next.run(request))).await
 }
 
+#[laravel::http::middleware]
+pub async fn laravel_cookies(request: Request, next: Next) -> Response {
+    use laravel::axum::http::header::{HeaderValue, SET_COOKIE};
+    let mut response = Box::pin(next.run(request)).await;
+    let headers = response.headers_mut();
+    let cookies: Vec<String> = headers.get_all(SET_COOKIE).iter().filter_map(|value| value.to_str().ok()).map(laravel_cookie).collect();
+    if cookies.is_empty() {
+        return response;
+    }
+    headers.remove(SET_COOKIE);
+    for cookie in cookies {
+        if let Ok(value) = HeaderValue::from_str(&cookie) {
+            headers.append(SET_COOKIE, value);
+        }
+    }
+    response
+}
+
+fn http_date(second: i64) -> String {
+    laravel::time::Timestamp::from_second(second).map(|at| at.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string()).unwrap_or_default()
+}
+
+fn laravel_cookie(header: &str) -> String {
+    let mut attributes = header.split(';').map(str::trim);
+    let Some((name, value)) = attributes.next().and_then(|pair| pair.split_once('=')) else { return header.to_owned() };
+    let (mut max_age, mut expires, mut path, mut domain, mut same_site) = (None, None, None, None, None);
+    let (mut secure, mut http_only, mut partitioned) = (false, false, false);
+    for attribute in attributes.filter(|a| !a.is_empty()) {
+        let (key, text) = attribute.split_once('=').map_or((attribute, None), |(k, v)| (k.trim(), Some(v.trim())));
+        match (key.to_ascii_lowercase().as_str(), text) {
+            ("max-age", Some(text)) => max_age = Some(text.parse::<i64>().unwrap_or(0)),
+            ("expires", Some(text)) => expires = Some(text),
+            ("path", Some(text)) => path = Some(text),
+            ("domain", Some(text)) => domain = Some(text),
+            ("samesite", Some(text)) => same_site = Some(text.to_ascii_lowercase()),
+            ("secure", None) => secure = true,
+            ("httponly", None) => http_only = true,
+            ("partitioned", None) => partitioned = true,
+            _ => return header.to_owned(),
+        }
+    }
+    let mut cookie = match (max_age, expires) {
+        (Some(_), _) if value.is_empty() => format!("{name}=deleted; expires={}; Max-Age=0", http_date(now() - 31_536_001)),
+        (Some(age), _) if age <= 0 => format!("{name}={value}; expires={}; Max-Age=0", http_date(now() - 31_536_001)),
+        (Some(age), _) => format!("{name}={value}; expires={}; Max-Age={age}", http_date(now() + age)),
+        (None, Some(expires)) => format!("{name}={value}; expires={expires}"),
+        (None, None) => format!("{name}={value}"),
+    };
+    for (key, text) in [("path", path), ("domain", domain)] {
+        if let Some(text) = text {
+            cookie.push_str(&format!("; {key}={text}"));
+        }
+    }
+    for (flag, set) in [("secure", secure), ("httponly", http_only)] {
+        if set {
+            cookie.push_str(&format!("; {flag}"));
+        }
+    }
+    if let Some(same_site) = same_site {
+        cookie.push_str(&format!("; samesite={same_site}"));
+    }
+    if partitioned {
+        cookie.push_str("; partitioned");
+    }
+    cookie
+}
+
 fn route_name(request: &Request) -> Json {
     let uri = request.current_route().map(|route| route.uri().trim_matches('/')).unwrap_or_default();
     ROUTE_NAMES.iter().find(|(pattern, _)| *pattern == uri).map_or(Json::Null, |(_, name)| Json::String((*name).to_owned()))
