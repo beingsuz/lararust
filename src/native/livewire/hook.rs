@@ -104,6 +104,76 @@ fn named<'a>(args: &'a [Arg], index: usize, name: &str) -> Option<&'a Expr> {
 }
 
 impl Livewire<'_> {
+    fn rule_tree(&self, cx: &mut Ctx<'_>, field: &str, ty: &Ty, tree: &super::rules::Tree, numeric: bool, names: &[String]) -> Lowered<String> {
+        use super::rules::{Part, Tree};
+        let parts = match tree {
+            Tree::Pick(cond, yes, no) => {
+                let cond = cx.expr(cond, None)?;
+                let cond = cx.truthy(&cond)?;
+                let yes = self.rule_tree(cx, field, ty, yes, numeric, names)?;
+                let no = self.rule_tree(cx, field, ty, no, numeric, names)?;
+                return Ok(format!("if {cond} {{ {yes} }} else {{ {no} }}"));
+            }
+            Tree::Parts(parts) => parts,
+        };
+        let mut calls = Vec::new();
+        for part in parts {
+            match part {
+                Part::Fixed(rule) => match rule.split_once(':') {
+                    Some((bound @ ("min" | "max"), n)) if numeric => calls.push(format!("laravel::validation::Rule::{bound}_value(livewire::rule_number(Some({}))?)", rust_string(n))),
+                    _ => {
+                        for attr in super::rules::attribute(field, ty, std::slice::from_ref(rule), names)? {
+                            calls.push(super::properties::rule_call(&attr));
+                        }
+                    }
+                },
+                Part::Arg(prefix, value) => {
+                    let v = cx.expr(value, None)?;
+                    match prefix.as_str() {
+                        "min:" | "max:" if numeric => {
+                            let bound = &prefix[..3];
+                            let number = match v.ty.base() {
+                                Ty::Int(_) | Ty::Float => v.code.clone(),
+                                Ty::Str | Ty::StrRef if v.ty.is_opt() => format!("livewire::rule_number({}.as_deref())?", v.wrapped()),
+                                Ty::Str | Ty::StrRef => format!("livewire::rule_number(Some(&{}))?", v.wrapped()),
+                                other => return Err(Gap::Untyped(format!("a {bound}: bound of type {other}"))),
+                            };
+                            calls.push(format!("laravel::validation::Rule::{bound}_value({number})"));
+                        }
+                        other => {
+                            let Some(spec) = other.strip_prefix("exists:").and_then(|s| s.strip_suffix(',')) else {
+                                return Err(Gap::Untyped(format!("a computed argument to the `{other}` rule")));
+                            };
+                            let [table, column, filter] = spec.split(',').map(str::trim).collect::<Vec<_>>()[..] else {
+                                return Err(Gap::Unsupported(format!("validation rule `{other}`")));
+                            };
+                            let key = match ty.base() {
+                                Ty::Int(_) => "i64",
+                                Ty::Str | Ty::StrRef => "String",
+                                t => return Err(Gap::Untyped(format!("exists: on a field of type {t}"))),
+                            };
+                            calls.push(format!(
+                                "<laravel::validation::Rule as laravel::validation::DatabaseRules>::exists_in::<{key}>({}, {}).filter(laravel::db::col({}).eq({}))",
+                                rust_string(table),
+                                rust_string(column),
+                                rust_string(filter),
+                                v.code
+                            ));
+                        }
+                    }
+                }
+                Part::In(list) => {
+                    let v = cx.expr(list, None)?;
+                    if !matches!(v.ty.base(), Ty::List(_)) {
+                        return Err(Gap::Untyped(format!("Rule::in() of {}", v.ty)));
+                    }
+                    calls.push(format!("laravel::validation::Rule::one_of({}.iter().map(ToString::to_string))", v.wrapped()));
+                }
+            }
+        }
+        Ok(if calls.is_empty() { "Vec::<laravel::validation::Rule>::new()".to_owned() } else { format!("vec![{}]", calls.join(", ")) })
+    }
+
     fn upload_args(&self) -> Option<String> {
         if self.uploads.is_empty() {
             return None;
@@ -277,7 +347,7 @@ impl Livewire<'_> {
                         self.state.borrow_mut().validates.insert(self.method.clone());
                         cx.mut_self = true;
                         let order: Vec<String> = rules.order.iter().map(|k| rust_string(k)).collect();
-                        let check = format!("let rules = self.dynamic_rules(cx).await?;\ncx.validate_with_rules(&self.validated(), &rules, &self.rule_data(), &[{}]).await?;", order.join(", "));
+                        let check = format!("let rules = self.dynamic_rules(cx).await?;\ncx.validate_with_rules(&self.validated(), &rules, &self.rule_data(), &[{}], &[]).await?;", order.join(", "));
                         Ok(if rules.properties {
                             V::new(format!("{{\n{}\n}}", super::super::lower::indent(&format!("{check}\ncrate::livewire::properties::validated(self.custom_properties.all(), &self.properties)"), 1)), Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str)))
                         } else {
@@ -294,20 +364,68 @@ impl Livewire<'_> {
                     ("validate", []) => Err(Gap::Unsupported("validate() without rules".into())),
                     ("validate", [Arg { value: Expr::Array(items), .. }, ..]) => {
                         let items: Vec<(Option<Expr>, Expr)> = items.iter().filter(|(k, _)| !matches!(k, Some(Expr::Str(key)) if super::uploads::is_upload_rule(key, self.uploads))).cloned().collect();
+                        let names: Vec<String> = cx.model.fields.keys().cloned().collect();
+                        let mut fixed = Vec::new();
+                        let mut fields = Vec::new();
+                        let mut computed = Vec::new();
+                        let mut data = Vec::new();
+                        let mut order = Vec::new();
+                        let mut required = Vec::new();
+                        for (k, rule) in &items {
+                            let Some(Expr::Str(field)) = k else { return Err(Gap::Untyped("validate() rules with computed keys".into())) };
+                            let (rust, ty) = cx.model.field(field).ok_or_else(|| Gap::Unbound(format!("validate() of ${field}")))?;
+                            let tree = super::rules::tree(rule)?;
+                            let parts = tree.names();
+                            order.push(rust_string(field));
+                            if let Ty::Opt(inner) = &ty
+                                && parts.iter().any(|p| p == "required")
+                            {
+                                let numeric = **inner == Ty::Str && parts.iter().any(|p| p == "numeric");
+                                required.push((field.clone(), rust.clone(), (**inner).clone(), numeric));
+                            }
+                            match tree.fixed() {
+                                Some(list) => {
+                                    fields.push(if ty.is_copy() { format!("{rust}: self.{rust}") } else { format!("{rust}: self.{rust}.clone()") });
+                                    fixed.push((k.clone(), Expr::Str(list.join("|"))));
+                                }
+                                None => {
+                                    let numeric = parts.iter().any(|p| p == "numeric" || p == "integer") || matches!(ty.base(), Ty::Int(_) | Ty::Float | Ty::Decimal);
+                                    let list = self.rule_tree(cx, field, &ty, &tree, numeric, &names)?;
+                                    computed.push(format!(".field({}, {list})", rust_string(field)));
+                                    data.push(format!("({}.to_owned(), serde_json::json!(self.{rust}))", rust_string(field)));
+                                }
+                            }
+                        }
                         let mut state = self.state.borrow_mut();
                         let index = state.inline_rules.len();
                         let name = format!("{}Rules{}", super::emit::pascal(&self.method), if index == 0 { String::new() } else { index.to_string() });
-                        state.inline_rules.push((name.clone(), items.clone()));
-                        let mut fields = Vec::new();
-                        for (k, _) in &items {
-                            let Some(Expr::Str(field)) = k else { return Err(Gap::Untyped("validate() rules with computed keys".into())) };
-                            let (rust, ty) = cx.model.field(field).ok_or_else(|| Gap::Unbound(format!("validate() of ${field}")))?;
-                            fields.push(if ty.is_copy() { format!("{rust}: self.{rust}") } else { format!("{rust}: self.{rust}.clone()") });
+                        state.inline_rules.push((name.clone(), fixed));
+                        drop(state);
+                        let input = format!("&{name} {{ {} }}", fields.join(", "));
+                        let check = match (computed.is_empty(), self.upload_args()) {
+                            (true, Some(uploads)) => format!("cx.validate_with_uploads({input}, &[{uploads}]).await?"),
+                            (true, None) => format!("cx.validate({input}).await?"),
+                            (false, uploads) => format!(
+                                "cx.validate_with_rules(\n    {input},\n    &laravel::validation::Rules::new(){},\n    &serde_json::Map::from_iter([{}]),\n    &[{}],\n    &[{}],\n)\n.await?",
+                                computed.join(""),
+                                data.join(", "),
+                                order.join(", "),
+                                uploads.unwrap_or_default()
+                            ),
+                        };
+                        let mut lines = vec![check];
+                        for (field, rust, inner, numeric) in required {
+                            let local = format!("validated_{rust}");
+                            if numeric {
+                                lines.push(format!("let {local} = self.{rust}.as_deref().unwrap_or_default().trim().parse::<laravel::numeric::Decimal>().map_err(|_| laravel::abort(422))?"));
+                                cx.narrow_field(&field, V::place(local, Ty::Decimal));
+                                continue;
+                            }
+                            let read = if inner.is_copy() { format!("self.{rust}") } else { format!("self.{rust}.clone()") };
+                            lines.push(format!("let {local} = {read}.ok_or_else(|| laravel::abort(422))?"));
+                            cx.narrow_field(&field, V::place(local, inner));
                         }
-                        Ok(match self.upload_args() {
-                            Some(uploads) => V::new(format!("cx.validate_with_uploads(&{name} {{ {} }}, &[{uploads}]).await?", fields.join(", ")), Ty::Unit),
-                            None => V::new(format!("cx.validate(&{name} {{ {} }}).await?", fields.join(", ")), Ty::Unit),
-                        })
+                        Ok(V::new(lines.join(";\n"), Ty::Unit))
                     }
                     ("validateOnly", [Arg { value: Expr::Str(field), .. }]) if self.validatable => {
                         Ok(V::new(format!("cx.validate_only(&*self, {}).await?", rust_string(field)), Ty::Unit))
@@ -562,6 +680,15 @@ impl Livewire<'_> {
                 let key = cx.text(&key.value)?;
                 let value = self.json(cx, &value.value)?;
                 Ok(V::new(format!("{session}.put({}, {value})", str_ref(&key)), Ty::Unit))
+            }
+            ("put", [Arg { value: Expr::Array(items), .. }]) if items.iter().all(|(k, _)| matches!(k, Some(Expr::Str(_)))) => {
+                let mut puts = Vec::new();
+                for (key, value) in items {
+                    let Some(Expr::Str(key)) = key else { unreachable!() };
+                    let value = self.json(cx, value)?;
+                    puts.push(format!("{session}.put({}, {value})", rust_string(key)));
+                }
+                Ok(V::new(puts.join(";\n"), Ty::Unit))
             }
             ("has" | "exists", [key]) => {
                 let key = cx.text(&key.value)?;
@@ -969,3 +1096,4 @@ fn rewrite_arg(arg: &Arg, silent: &dyn Fn(&str) -> bool, notes: &mut BTreeSet<St
     };
     Arg { name: arg.name.clone(), value }
 }
+

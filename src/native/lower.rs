@@ -1296,6 +1296,10 @@ impl<'a> Ctx<'a> {
         Ok(vec![code])
     }
 
+    pub(crate) fn narrow_field(&mut self, field: &str, v: V) {
+        self.narrowed.insert(field.to_owned(), v);
+    }
+
     fn narrow_this(&self, cond: &Expr, body: &[Stmt]) -> Option<(String, String, Ty)> {
         let Expr::Prop(recv, field, _) = cond else { return None };
         if self.is_static || !matches!(&**recv, Expr::Var(v) if v == "this") || self.narrowed.contains_key(field) {
@@ -2123,6 +2127,16 @@ impl<'a> Ctx<'a> {
             let values = self.call_args(&sig, args)?;
             return self.call_on(&sig, values, &format!("{}.", receiver.wrapped()));
         }
+        if let Ty::Model(model) = &receiver.ty
+            && name == "fresh"
+            && args.is_empty()
+            && let Some(info) = self.schema.model(model).filter(|i| i.is_model)
+        {
+            let (key, key_ty) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{model} key")))?;
+            let key = if key_ty.is_copy() { format!("{}.{key}", receiver.wrapped()) } else { format!("{}.{key}.clone()", receiver.wrapped()) };
+            self.is_async = true;
+            return Ok(V::new(format!("{}::find({key}).await?", self.schema.path(model)), Ty::Opt(Box::new(Ty::Model(model.clone())))));
+        }
         if let Ty::Model(model) = receiver.ty.base()
             && self.schema.model(model).and_then(|m| m.scope.as_ref()).is_some_and(|s| s.soft_deletes())
             && matches!(name, "delete" | "forceDelete" | "restore" | "trashed")
@@ -2878,6 +2892,16 @@ impl<'a> Ctx<'a> {
                 let object = matches!(v.ty, Ty::Model(_));
                 Ok(V::new(if lower == "is_object" && object { "true" } else { "false" }, Ty::Bool))
             }
+            "is_string" => {
+                let [arg] = args else { return Err(Gap::Unsupported("is_string arity".into())) };
+                let v = self.expr(&arg.value, None)?;
+                match &v.ty {
+                    Ty::Str | Ty::StrRef => Ok(V::new("true", Ty::Bool)),
+                    Ty::Opt(inner) if inner.is_str() => Ok(V::new(format!("{}.is_some()", v.wrapped()), Ty::Bool)),
+                    Ty::Model(_) | Ty::Models(_) | Ty::Int(_) | Ty::Float | Ty::Decimal | Ty::Bool | Ty::List(_) | Ty::Map(..) => Ok(V::new("false", Ty::Bool)),
+                    other => Err(Gap::Untyped(format!("is_string() of {other}"))),
+                }
+            }
             "is_null" => {
                 let [arg] = args else { return Err(Gap::Unsupported("is_null arity".into())) };
                 let v = self.expr(&arg.value, None)?;
@@ -3585,6 +3609,10 @@ impl<'a> Ctx<'a> {
                 let (a, b) = self.unify_numbers(a, b)?;
                 Ok(V::op(format!("{} {rust} {}", a.wrapped(), b.wrapped()), Ty::Bool))
             }
+            (Ty::Decimal, Ty::Opt(inner)) if ordering && **inner == Ty::Str => {
+                let text = if b.place { format!("{}.as_deref()", b.code) } else { format!("{}.as_deref()", b.wrapped()) };
+                Ok(V::op(format!("crate::support::compare_decimal_text(&{}, {text}) {rust} std::cmp::Ordering::Equal", a.wrapped()), Ty::Bool))
+            }
             (x, y) => Err(Gap::Untyped(format!("comparison of {x} with {y}"))),
         }
     }
@@ -3944,6 +3972,10 @@ impl<'a> Ctx<'a> {
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Zoned && **b == Ty::Date => Ok(V::new(format!("{}.map(|d| d.date())", v.wrapped()), to.clone())),
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Str && **b == Ty::StrRef => Ok(V::new(format!("{}.as_deref()", v.wrapped()), to.clone())),
             (_, Ty::Infer) => Ok(v),
+            (Ty::Opt(a), Ty::Model(b)) if self.hook.is_some() && matches!(&**a, Ty::Model(x) if x == b) && !v.place => {
+                self.fallible = true;
+                Ok(V::new(format!("{}.ok_or_else(|| laravel::Error::msg(\"Attempt to read property on null\"))?", v.wrapped()), to.clone()))
+            }
             (a, b) => Err(Gap::Untyped(format!("{a} where {b} is expected"))),
         }
     }
