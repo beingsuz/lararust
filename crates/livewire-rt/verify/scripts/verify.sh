@@ -57,7 +57,7 @@ build() {
     "$repo/target/release/lararust" native "$paymenter" "$work/rust" > "$work/native.log" 2>&1
     sh "$here/overlay.sh" "$work/rust"
     mkdir -p "$work/rust/storage/framework/sessions"
-    sed -i "s#^APP_NAME=.*#APP_NAME=Paymenter#; s#^APP_URL=.*#APP_URL=http://127.0.0.1:$rust_port#; s#^DATABASE_URL=.*#DATABASE_URL=sqlite://$work/rust.sqlite?mode=rwc#; s#^LARAVEL_PHP_URL=.*#LARAVEL_PHP_URL=http://127.0.0.1:$backend_port#; s#^PHP_SESSION_FILES=.*#PHP_SESSION_FILES=$work/backend/storage/framework/sessions#; s#^CACHE_STORE=.*#CACHE_STORE=memory#" "$work/rust/.env"
+    sed -i "s#^APP_NAME=.*#APP_NAME=Paymenter#; s#^APP_URL=.*#APP_URL=http://127.0.0.1:$rust_port#; s#^DATABASE_URL=.*#DATABASE_URL=sqlite://$work/rust.sqlite?mode=rwc#; s#^LARAVEL_PHP_URL=.*#LARAVEL_PHP_URL=http://127.0.0.1:$backend_port#; s#^LARAVEL_PHP_PATH=.*#LARAVEL_PHP_PATH=$work/backend#; s#^CACHE_STORE=.*#CACHE_STORE=memory#" "$work/rust/.env"
     (cd "$work/rust" && CARGO_TARGET_DIR="$work/target" cargo build 2>&1 | grep -E "^(warning|error)" -A7 | tee "$work/build.txt")
     ! grep -q "^error" "$work/build.txt"
 }
@@ -117,6 +117,7 @@ flow() {
 flows() {
     flow flow.js "select first_name, last_name, email, email_verified_at is null, password like '\$2y\$%' from users where id = 2; select count(*) from password_reset_tokens; select count(*), sum(expires_at is null) from user_sessions where user_id = 2;"
     flow flow-native.js "select id, read_at is not null from notifications where user_id = 2 order by id; select count(*) from user_sessions where user_id = 2;"
+    flow flow-expired.js ""
 }
 
 summary() {
@@ -128,7 +129,7 @@ summary() {
     else
         echo "  FAILED"; tail -5 "$work/protocol.txt" | sed 's/^/  /'
     fi
-    for f in flow.js flow-native.js; do
+    for f in flow.js flow-native.js flow-expired.js; do
         echo "browser $f ($work/$f.txt):"
         if grep -q "^steps " "$work/$f.txt"; then
             grep -E "^steps |^database rows" "$work/$f.txt" | sed 's/^/  /'
