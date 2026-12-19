@@ -3,6 +3,7 @@ mod class;
 mod emit;
 mod hook;
 mod rules;
+mod runtime;
 mod types;
 mod view;
 
@@ -197,6 +198,7 @@ fn write(rust_app: &Path, probe: &Probe, units: &[(Unit, Option<PageRoute>)], pa
         std::fs::remove_dir_all(&views_dir)?;
     }
     std::fs::write(dir.join("support.rs"), SUPPORT)?;
+    runtime::ship(rust_app)?;
     let mut mods = String::new();
     for (unit, _) in units {
         std::fs::write(dir.join(format!("components/{}.rs", unit.module)), &unit.code)?;
