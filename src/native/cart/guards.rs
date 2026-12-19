@@ -1,16 +1,96 @@
 use super::super::ast::{Arg, Class, Expr, Stmt};
-use super::super::events::map_stmts;
+use super::super::events::{map_expr, map_stmts};
 use super::bind::{RATE_CHECK, RATE_HIT};
 
 pub fn rewrite(mut class: Class) -> Class {
     for method in &mut class.methods {
-        let body = rate_limits(&split(&method.body));
+        let body = rate_limits(&split(&hoist_tested(&method.body)));
         let body = drop_loads(&body);
         let body = unsaved_returns(&body);
         let body = insert_unsaved(&body);
         method.body = try_returns(&body);
     }
+    let mut unsaved: Vec<String> = class.methods.iter().filter(|m| returns_unsaved(&m.body)).map(|m| m.name.clone()).collect();
+    loop {
+        let more: Vec<String> = class
+            .methods
+            .iter()
+            .filter(|m| !unsaved.contains(&m.name) && forwards(&m.body).is_some_and(|f| unsaved.contains(&f)))
+            .map(|m| m.name.clone())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        unsaved.extend(more);
+    }
+    for method in &mut class.methods {
+        method.body = unsaved_reads(&method.body, &unsaved);
+    }
     class
+}
+
+pub const UNSAVED: &str = "__unsaved_read";
+
+fn returns_unsaved(body: &[Stmt]) -> bool {
+    let mut found = false;
+    fn walk(body: &[Stmt], found: &mut bool) {
+        for stmt in body {
+            match stmt {
+                Stmt::Return(Some(Expr::Null)) => *found = true,
+                Stmt::If(arms, otherwise) => {
+                    arms.iter().for_each(|(_, b)| walk(b, found));
+                    if let Some(b) = otherwise {
+                        walk(b, found);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    walk(body, &mut found);
+    found && body.iter().any(|s| matches!(s, Stmt::Return(Some(e)) if !matches!(e, Expr::Null)))
+}
+
+fn forwards(body: &[Stmt]) -> Option<String> {
+    let [Stmt::Return(Some(e))] = body else { return None };
+    let e = match e {
+        Expr::Call(f, args) if f == "once" => match args.as_slice() {
+            [Arg { value: Expr::Closure(c), .. }] => match &c.body {
+                super::super::ast::Body::Expr(inner) => (**inner).clone(),
+                _ => return None,
+            },
+            _ => return None,
+        },
+        other => other.clone(),
+    };
+    match e {
+        Expr::Static(class, name, args) if matches!(class.as_str(), "self" | "static") && args.is_empty() => Some(name),
+        _ => None,
+    }
+}
+
+fn unsaved_reads(body: &[Stmt], unsaved: &[String]) -> Vec<Stmt> {
+    let from_unsaved = |e: &Expr| matches!(e, Expr::Static(c, m, a) if matches!(c.as_str(), "self" | "static") && a.is_empty() && unsaved.contains(m));
+    let mut locals = Vec::new();
+    map_stmts(body, &mut |e| {
+        if let Expr::Assign(target, value) = e
+            && let Expr::Var(v) = &**target
+            && from_unsaved(value)
+        {
+            locals.push(v.clone());
+        }
+        None
+    });
+    map_stmts(body, &mut |e| match e {
+        Expr::Prop(owner, _, _) | Expr::Method(owner, _, _) if from_unsaved(owner) || matches!(&**owner, Expr::Var(v) if locals.contains(v)) => {
+            let inner = match e {
+                Expr::Method(o, n, a) => Expr::Method(o.clone(), n.clone(), a.iter().map(|a| Arg { name: a.name.clone(), value: map_expr(&a.value, &mut |_| None) }).collect()),
+                other => other.clone(),
+            };
+            Some(Expr::Call(UNSAVED.into(), vec![Arg { name: None, value: inner }]))
+        }
+        _ => None,
+    })
 }
 
 fn rate_limits(body: &[Stmt]) -> Vec<Stmt> {
@@ -168,11 +248,10 @@ fn split(body: &[Stmt]) -> Vec<Stmt> {
                         }
                         out.push(Stmt::If(arms, otherwise));
                     }
-                    [(Expr::Assign(target, value), then), rest @ ..] if matches!(&**target, Expr::Var(_)) && otherwise.as_deref().is_some_and(terminates) => {
+                    [(Expr::Assign(target, value), then)] if matches!(&**target, Expr::Var(_)) && otherwise.as_deref().is_some_and(terminates) => {
                         out.push(Stmt::Expr(Expr::Assign(target.clone(), value.clone())));
-                        let mut arms = vec![((**target).clone(), then.clone())];
-                        arms.extend(rest.iter().cloned());
-                        out.push(Stmt::If(arms, otherwise));
+                        out.push(Stmt::If(vec![(Expr::Unary("!".into(), target.clone()), otherwise.unwrap_or_default())], None));
+                        out.extend(then.iter().cloned());
                     }
                     _ => out.push(Stmt::If(arms, otherwise)),
                 }
@@ -237,4 +316,34 @@ fn insert_unsaved(body: &[Stmt]) -> Vec<Stmt> {
     done.push(Stmt::If(vec![(Expr::Unary("!".into(), Box::new(owner.clone())), inserted)], None));
     done.push(Stmt::Return(Some(owner)));
     done
+}
+
+fn hoist_tested(body: &[Stmt]) -> Vec<Stmt> {
+    for (i, stmt) in body.iter().enumerate() {
+        let Stmt::If(arms, None) = stmt else { continue };
+        let [(Expr::Binary(op, before, last), then)] = arms.as_slice() else { continue };
+        let Expr::Unary(not, tested) = &**last else { continue };
+        if op != "||" || not != "!" || !terminates(then) || !matches!(&**tested, Expr::Prop(..)) {
+            continue;
+        }
+        let shown = format!("{tested:?}");
+        let rest = &body[i + 1..];
+        let mut seen = false;
+        map_stmts(rest, &mut |e| {
+            seen |= format!("{e:?}") == shown;
+            None
+        });
+        if !seen {
+            continue;
+        }
+        let Expr::Prop(_, name, _) = &**tested else { continue };
+        let local = Expr::Var(format!("{name}_tested"));
+        let mut out = body[..i].to_vec();
+        out.push(Stmt::If(vec![((**before).clone(), then.clone())], None));
+        out.push(Stmt::Expr(Expr::Assign(Box::new(local.clone()), tested.clone())));
+        out.push(Stmt::If(vec![(Expr::Unary("!".into(), Box::new(local.clone())), then.clone())], None));
+        out.extend(map_stmts(rest, &mut |e| (format!("{e:?}") == shown).then(|| local.clone())));
+        return hoist_tested(&out);
+    }
+    body.to_vec()
 }

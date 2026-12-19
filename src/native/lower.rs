@@ -387,6 +387,11 @@ impl<'a> Ctx<'a> {
                 }
             }
             for name in std::mem::take(&mut self.mut_locals) {
+                let narrowed = format!("let Some({name}) = {name} else");
+                if let Some(line) = out.iter_mut().find(|l| l.contains(&narrowed)) {
+                    *line = line.replacen(&narrowed, &format!("let Some(mut {name}) = {name} else"), 1);
+                    continue;
+                }
                 let from = format!("let {name} = ");
                 let guarded = format!("let Some({name}) = ");
                 if let Some(line) = out.iter_mut().find(|l| l.trim_start().starts_with(&guarded)) {
@@ -1279,7 +1284,7 @@ impl<'a> Ctx<'a> {
     fn guard(&mut self, stmt: &Stmt, rest: &[Stmt]) -> Lowered<Option<String>> {
         let Stmt::If(arms, None) = stmt else { return Ok(None) };
         let [(cond, body)] = arms.as_slice() else { return Ok(None) };
-        let Some(Stmt::Return(_)) = body.last() else { return Ok(None) };
+        let Some(Stmt::Return(_) | Stmt::Expr(Expr::Throw(_))) = body.last() else { return Ok(None) };
         let tested = match cond {
             Expr::Unary(op, inner) if op == "!" => Some(&**inner),
             Expr::Call(f, args) if f == "is_null" && args.len() == 1 => Some(&args[0].value),

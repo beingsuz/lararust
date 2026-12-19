@@ -11,7 +11,7 @@ use super::ty::Ty;
 use crate::naming::{ident, rust_string, snake};
 
 mod http;
-mod payments;
+pub(crate) mod payments;
 pub(super) mod relations;
 mod shapes;
 

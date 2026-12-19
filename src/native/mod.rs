@@ -1366,11 +1366,20 @@ fn lower_method(
         if ty == Ty::Infer {
             ty = body_use_ty(&body, &p.name).unwrap_or(Ty::Infer);
         }
+        if ty == Ty::Infer && p.default.is_none() {
+            ty = cart::hints::hint(&info.name, &method.name, index)
+                .or_else(|| cart::hints::column(schema, &body, &p.name))
+                .or_else(|| cart::hints::passed(signatures, &info.name, &body, &p.name))
+                .unwrap_or(Ty::Infer);
+        }
         if ty == Ty::Infer && matches!(p.default, Some(Expr::Null)) && coalesced_with_text(&body, &p.name) {
             ty = Ty::Opt(Box::new(Ty::StrRef));
         }
         if ty == Ty::Infer && matches!(p.default, Some(Expr::Null)) {
-            ty = pricing::nullable_param(schema, &body, &p.name).unwrap_or(Ty::Infer);
+            ty = cart::hints::column(schema, &body, &p.name)
+                .map(|t| Ty::Opt(Box::new(t)))
+                .or_else(|| pricing::nullable_param(schema, &body, &p.name))
+                .unwrap_or(Ty::Infer);
         }
         if ty == Ty::Infer && p.default.is_none() {
             ty = pricing::operand_param(info, &body, &p.name).unwrap_or(Ty::Infer);
@@ -1446,6 +1455,9 @@ fn lower_method(
     }
     if let Some(once) = &once {
         let key = cart::memo::key(schema, info, &method.name, &params, &once.uses)?;
+        if once.uses.is_empty() {
+            cart::memo::register(&info.name, &method.name);
+        }
         lines = cart::memo::wrap(lines, &key, &signature_ty(&ret, &info.name));
     }
     if constructing {

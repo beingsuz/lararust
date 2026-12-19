@@ -5,6 +5,16 @@ use super::super::schema::{ModelInfo, Schema};
 use super::super::ty::Ty;
 use crate::naming::rust_string;
 
+static MEMOIZED: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+pub fn register(model: &str, method: &str) {
+    MEMOIZED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(format!("{model}::{method}"));
+}
+
+pub fn memoized(model: &str, method: &str) -> bool {
+    MEMOIZED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&format!("{model}::{method}"))
+}
+
 pub struct Once {
     pub body: Vec<Stmt>,
     pub uses: Vec<String>,
