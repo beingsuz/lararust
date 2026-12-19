@@ -7,5 +7,11 @@ description = "PHP serialize() and unserialize() for the values Laravel sessions
 publish = false
 
 [dependencies]
+base64 = "0.22"
+hmac = "0.12"
+jiff = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+
 
 [workspace]
