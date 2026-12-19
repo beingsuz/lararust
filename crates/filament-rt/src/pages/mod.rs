@@ -1,6 +1,8 @@
 mod list;
+mod record;
 
 pub use list::ListPage;
+pub use record::{CreatePage, EditPage};
 
 use livewire::{Cx, WireError};
 use serde::{Deserialize, Serialize};
