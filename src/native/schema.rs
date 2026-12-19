@@ -137,7 +137,7 @@ impl Schema {
                         "BelongsTo" | "HasMany" | "HasOne" | "BelongsToMany" => true,
                         "MorphMany" | "MorphOne" => morph.is_some_and(|g| g.child == related),
                         "MorphTo" => morph.is_some_and(|g| g.child == model.short),
-                        "HasManyThrough" => crate::morphs::through(model, relation, probe, tables).is_some(),
+                        "HasManyThrough" => crate::morphs::through(model, relation, probe, tables).is_some() || crate::morphs::pivot_through(model, relation, probe).is_some(),
                         _ => false,
                     };
                 let fk_column = relation

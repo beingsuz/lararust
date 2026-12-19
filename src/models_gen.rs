@@ -27,6 +27,9 @@ pub fn column_type(column: &ColumnDef, cast: Option<&str>) -> String {
                 return "serde_json::Value".into();
             }
             "datetime" | "immutable_datetime" | "timestamp" => return "Timestamp".into(),
+            "date" | "immutable_date" if matches!(column.kind.as_str(), "dateTime" | "dateTimeTz" | "timestamp" | "timestampTz") => {
+                return "Timestamp".into();
+            }
             "date" | "immutable_date" => return "laravel::time::civil::Date".into(),
             "hashed" => return "laravel::hash::PasswordHash".into(),
             _ => {}
@@ -189,6 +192,18 @@ pub fn generate(model: &Model, probe: &Probe, tables: &BTreeMap<String, TableDef
             }
             "MorphTo" if own.iter().any(|g| relation.foreign_key.as_deref() == Some(&format!("{}_id", g.morph))) => {
                 continue;
+            }
+            "HasManyThrough" if crate::morphs::pivot_through(model, relation, probe).is_some() => {
+                let pivot = crate::morphs::pivot_through(model, relation, probe).expect("checked");
+                let mut args = vec![
+                    format!("table = {}", rust_string(&pivot.table)),
+                    format!("foreign_join_key = {}", rust_string(&pivot.foreign)),
+                    format!("related_join_key = {}", rust_string(&pivot.related)),
+                ];
+                if let Some((column, value)) = &pivot.filter {
+                    args.push(format!("filter = laravel::db::col({}).eq({})", rust_string(column), rust_string(value)));
+                }
+                ("belongs_to_many", format!("BelongsToMany<{related}>"), args)
             }
             "HasManyThrough" if crate::morphs::through(model, relation, probe, tables).is_some() => {
                 let (first, middle, second) = crate::morphs::through(model, relation, probe, tables).expect("checked");

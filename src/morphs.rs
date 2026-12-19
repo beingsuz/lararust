@@ -91,6 +91,33 @@ pub fn morph_names(groups: &[MorphGroup]) -> BTreeMap<String, String> {
         .collect()
 }
 
+pub struct PivotThrough {
+    pub table: String,
+    pub foreign: String,
+    pub related: String,
+    pub filter: Option<(String, String)>,
+}
+
+pub fn pivot_through(model: &Model, relation: &Relation, probe: &Probe) -> Option<PivotThrough> {
+    let source = &model.source.as_ref()?.code;
+    let pattern = format!(
+        r"function {}\(\)\s*(?::\s*\w+\s*)?\{{\s*return \$this->hasManyThrough\((\w+)::class,\s*(\w+)::class,\s*'(\w+)',\s*'(\w+)',\s*'(\w+)',\s*'(\w+)'\)(?:->where\('(\w+)',\s*(\w+)::class\))?;\s*\}}",
+        regex::escape(&relation.name)
+    );
+    let captures = regex::Regex::new(&pattern).ok()?.captures(source)?;
+    let target = probe.model(&relation.related)?;
+    let middle = probe.models.iter().find(|m| m.short == captures[2])?;
+    if captures[4] != target.key || captures[5] != model.key {
+        return None;
+    }
+    let filter = match (captures.get(7), captures.get(8)) {
+        (Some(column), Some(class)) if class.as_str() == model.short => Some((format!("{}.{}", middle.table, column.as_str()), model.class.clone())),
+        (None, None) => None,
+        _ => return None,
+    };
+    Some(PivotThrough { table: middle.table.clone(), foreign: captures[3].to_owned(), related: captures[6].to_owned(), filter })
+}
+
 pub fn through(
     model: &Model,
     relation: &Relation,
