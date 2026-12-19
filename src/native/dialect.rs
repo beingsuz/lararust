@@ -53,7 +53,7 @@ impl Dialect {
         out = JSON_PATH
             .replace_all(&out, |c: &Captures| match self {
                 Dialect::MySql => format!("JSON_UNQUOTE(JSON_EXTRACT({}, '$[{}].{}'))", &c[1], &c[2], &c[3]),
-                _ => format!("({}::json #>> '{{{},{}}}')", &c[1], &c[2], &c[3]),
+                _ => format!("({}::json -> {} ->> '{}')", &c[1], &c[2], &c[3]),
             })
             .into_owned();
         out = JSON_LENGTH
@@ -100,7 +100,7 @@ mod tests {
         );
         assert_eq!(
             Dialect::Postgres.rewrite("CAST(json_extract(config_options, '$[0].option_id') AS TEXT)"),
-            "CAST((config_options::json #>> '{0,option_id}') AS TEXT)"
+            "CAST((config_options::json -> 0 ->> 'option_id') AS TEXT)"
         );
     }
 }
