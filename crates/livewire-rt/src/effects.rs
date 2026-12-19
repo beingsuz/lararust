@@ -127,6 +127,8 @@ pub struct Effects {
     pub dispatches: Vec<Dispatch>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub download: Option<Download>,
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    pub scripts: IndexMap<String, String>,
 }
 
 #[cfg(test)]

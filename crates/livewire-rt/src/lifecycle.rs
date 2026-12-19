@@ -222,7 +222,7 @@ fn memo(cx: &Cx<'_>, base: &Map<String, Value>) -> Map<String, Value> {
     if let Some((id, key)) = &cx.parent {
         memo.insert("parent".into(), json!([id, key]));
     }
-    memo.insert("scripts".into(), json!([]));
+    memo.insert("scripts".into(), json!(cx.scripts));
     memo.insert("assets".into(), json!([]));
     memo.insert("errors".into(), errors_value(&cx.errors));
     memo.insert("locale".into(), Value::String(config::get().locale.clone()));
@@ -376,6 +376,9 @@ pub async fn update<T: Component, R: Registry>(
             .iter()
             .filter_map(|(k, v)| Some((k.clone(), (v.get(0)?.as_str()?.to_owned(), v.get(1)?.as_str()?.to_owned()))))
             .collect();
+    }
+    if let Some(Value::Array(scripts)) = memo.get("scripts") {
+        cx.scripts = scripts.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect();
     }
     for (key, value) in &memo {
         if !STANDARD_MEMO.contains(&key.as_str()) {

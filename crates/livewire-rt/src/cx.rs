@@ -83,6 +83,7 @@ pub struct Cx<'r> {
     pub(crate) parent: Option<(String, String)>,
     pub(crate) pending: Arc<Mutex<Vec<ChildRequest>>>,
     pub(crate) memo: IndexMap<String, Value>,
+    pub(crate) scripts: Vec<String>,
     computed: HashMap<&'static str, Arc<dyn Any + Send + Sync>>,
 }
 
@@ -101,6 +102,7 @@ impl<'r> Cx<'r> {
             parent: None,
             pending: Arc::default(),
             memo: IndexMap::new(),
+            scripts: Vec::new(),
             computed: HashMap::new(),
         }
     }
@@ -177,6 +179,14 @@ impl<'r> Cx<'r> {
 
     pub fn memo_value(&self, key: &str) -> Option<&Value> {
         self.memo.get(key)
+    }
+
+    pub fn script(&mut self, key: impl Into<String>, html: impl Into<String>) {
+        let key = key.into();
+        if !self.scripts.contains(&key) {
+            self.effects.scripts.insert(key.clone(), html.into());
+            self.scripts.push(key);
+        }
     }
 
     pub fn skip_render(&mut self) {
