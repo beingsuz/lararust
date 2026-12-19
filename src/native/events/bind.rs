@@ -156,17 +156,7 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
                 Ty::Model(m) | Ty::Query(m) => m.clone(),
                 _ => return None,
             };
-            if owner.place {
-                let Expr::Var(var) = &**recv else { return None };
-                if ctx.params.iter().any(|p| p.php == *var) {
-                    if !ctx.owned_params.contains(var) {
-                        return Some(Err(Gap::Unsupported("update() on a model passed by reference".into())));
-                    }
-                    ctx.saved.insert(owner.code.clone());
-                } else {
-                    ctx.mut_locals.insert(owner.code.clone());
-                }
-            }
+            let owner = if owner.place && matches!(owner.ty, Ty::Model(_)) { V { code: owner_clone(&owner), place: false, ..owner } } else { owner };
             Some(update(ctx, &owner, &model, items))
         }
         Expr::Method(recv, name, args) if name == "create" && matches!(args.as_slice(), [Arg { value: Expr::Array(_), name: None }]) => {
@@ -350,7 +340,11 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
     }
 }
 
-pub(super) fn update(ctx: &mut Ctx<'_>, owner: &V, model: &str, items: &[(Option<Expr>, Expr)]) -> Result<V, Gap> {
+pub(super) fn owner_clone(v: &V) -> String {
+    format!("{}.clone()", v.code)
+}
+
+fn update(ctx: &mut Ctx<'_>, owner: &V, model: &str, items: &[(Option<Expr>, Expr)]) -> Result<V, Gap> {
     let info = ctx.schema.model(model).filter(|i| i.is_model).ok_or_else(|| Gap::Unbound(format!("{model}::update()")))?;
     let mut fields = Vec::new();
     for (key, val) in items {
@@ -579,11 +573,25 @@ pub(super) const DRAFT_SET: &str = "__draft_set";
 
 fn draft(ctx: &mut Ctx<'_>, set: bool, args: &[Arg]) -> Result<V, Gap> {
     let Some(Arg { value: Expr::Str(column), .. }) = args.first() else { return Err(Gap::Unsupported("draft access".into())) };
+    if !set
+        && ctx.model.field(column).is_none()
+        && let Some(rel) = ctx.model.relation(column).filter(|r| r.kind == "BelongsTo").cloned()
+        && let Some((key, key_ty)) = ctx.model.field(&format!("{column}_id"))
+    {
+        ctx.is_async = true;
+        ctx.fallible = true;
+        ctx.uses.insert(ctx.schema.path(&rel.related));
+        let id = if key_ty.is_opt() { format!("draft.get(Self::{key}).cloned().flatten()") } else { format!("draft.get(Self::{key}).cloned()") };
+        return Ok(value(
+            format!("match {id} {{\n    Some(id) => {}::find(id).await?,\n    None => None,\n}}", rel.related),
+            Ty::Opt(Box::new(Ty::Model(rel.related))),
+        ));
+    }
     let (field, ty) = ctx.model.field(column).ok_or_else(|| Gap::Unbound(format!("{}::${column}", ctx.model.name)))?;
     if !set {
         return Ok(match ty {
             Ty::Opt(_) => value(format!("draft.get(Self::{field}).cloned().flatten()"), ty),
-            ty => value(format!("draft.get(Self::{field}).cloned()"), Ty::Opt(Box::new(ty))),
+            ty => value(format!("draft.get(Self::{field}).cloned().unwrap_or_default()"), ty),
         });
     }
     let v = ctx.expr(&args[1].value, Some(&ty))?;

@@ -77,6 +77,9 @@ fn lower(schema: &Schema, model: &str, signatures: &BTreeMap<String, Signature>,
     ctx.is_async = true;
     let lines = ctx.body(body)?;
     let mut lines = lines;
+    for (i, (local, code)) in ctx.hoisted.iter().enumerate() {
+        lines.insert(i, format!("let {local} = {code};"));
+    }
     if ctx.ambient && !ctx.ambient_request {
         lines.insert(0, "let auth_user: Option<&'static crate::models::User> = None;".into());
     }

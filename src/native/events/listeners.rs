@@ -38,6 +38,9 @@ pub(super) fn lower_body(
     ctx.owned_params = sources.iter().map(|s| s.php.to_owned()).collect();
     let lines = ctx.body(body)?;
     let mut lines = lines;
+    for (i, (local, code)) in ctx.hoisted.iter().enumerate() {
+        lines.insert(i, format!("let {local} = {code};"));
+    }
     if ctx.ambient && !ctx.ambient_request {
         lines.insert(0, "let auth_user: Option<&'static crate::models::User> = None;".into());
     }
