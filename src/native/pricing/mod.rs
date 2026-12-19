@@ -1,3 +1,7 @@
+mod passes;
+
+pub use passes::rewrite;
+
 use super::ast::{Arg, Expr};
 use super::lower::{Ctx, Gap, V};
 use super::ty::Ty;

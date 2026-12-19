@@ -19,7 +19,7 @@ use crate::naming::{ident, snake};
 
 pub use bind::intercept;
 pub use hooks::hooks;
-pub use passes::{closed_sets, degrade, rename_reads, rewrite, without_arms};
+pub use passes::{closed_sets, degrade, map_expr, map_stmts, rename_reads, rewrite, without_arms};
 
 const MODEL_EVENTS: &[(&str, &str)] = &[("created", "Created"), ("updated", "Updated"), ("deleted", "Deleted")];
 

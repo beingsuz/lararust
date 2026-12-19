@@ -264,7 +264,7 @@ pub(super) fn inline_private(body: &[Stmt], class: &Class) -> Result<Vec<Stmt>, 
     Ok(out)
 }
 
-pub(super) fn map_stmts(body: &[Stmt], f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Vec<Stmt> {
+pub fn map_stmts(body: &[Stmt], f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Vec<Stmt> {
     body.iter().map(|s| map_stmt(s, f)).collect()
 }
 
@@ -284,7 +284,7 @@ pub(super) fn map_stmt(stmt: &Stmt, f: &mut dyn FnMut(&Expr) -> Option<Expr>) ->
     }
 }
 
-pub(super) fn map_expr(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Expr {
+pub fn map_expr(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Expr {
     if let Some(done) = f(e) {
         return done;
     }

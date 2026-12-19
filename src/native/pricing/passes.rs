@@ -1,0 +1,105 @@
+use super::super::ast::{Arg, Body, Class, Closure, Expr, Stmt};
+use super::super::events::{map_expr, map_stmts};
+
+pub fn rewrite(mut class: Class) -> Class {
+    for method in &mut class.methods {
+        method.body = split_arrays(&map_stmts(&method.body, &mut fold));
+    }
+    class
+}
+
+fn fold(e: &Expr) -> Option<Expr> {
+    match e {
+        Expr::Method(recv, name, args) if name == "when" => {
+            let [Arg { value: test, .. }, Arg { value: Expr::Closure(c), .. }] = args.as_slice() else { return None };
+            let [param] = c.params.as_slice() else { return None };
+            let body = returned(&c.body)?;
+            let recv = map_expr(recv, &mut fold);
+            let applied = map_expr(&body, &mut |x| matches!(x, Expr::Var(v) if *v == param.name).then(|| recv.clone()));
+            Some(Expr::Ternary(Box::new(map_expr(test, &mut fold)), Some(Box::new(map_expr(&applied, &mut fold))), Box::new(recv)))
+        }
+        Expr::Closure(c) => {
+            let Body::Block(stmts) = &c.body else { return None };
+            let folded = guards(stmts)?;
+            Some(Expr::Closure(Closure { params: c.params.clone(), body: Body::Expr(Box::new(map_expr(&folded, &mut fold))) }))
+        }
+        _ => None,
+    }
+}
+
+fn returned(body: &Body) -> Option<Expr> {
+    match body {
+        Body::Expr(e) => Some((**e).clone()),
+        Body::Block(stmts) => match stmts.as_slice() {
+            [Stmt::Return(Some(e))] => Some(e.clone()),
+            _ => None,
+        },
+    }
+}
+
+fn guards(stmts: &[Stmt]) -> Option<Expr> {
+    match stmts {
+        [Stmt::Return(Some(e))] => Some(e.clone()),
+        [Stmt::If(arms, None), rest @ ..] if arms.len() == 1 && !rest.is_empty() => {
+            let (test, [Stmt::Return(Some(early))]) = (&arms[0].0, arms[0].1.as_slice()) else { return None };
+            let rest = guards(rest)?;
+            Some(match early {
+                Expr::Bool(true) => Expr::Binary("||".into(), Box::new(test.clone()), Box::new(rest)),
+                Expr::Bool(false) => Expr::Binary("&&".into(), Box::new(Expr::Unary("!".into(), Box::new(test.clone()))), Box::new(rest)),
+                other => Expr::Ternary(Box::new(test.clone()), Some(Box::new(other.clone())), Box::new(rest)),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn split_arrays(body: &[Stmt]) -> Vec<Stmt> {
+    for (i, stmt) in body.iter().enumerate() {
+        let Stmt::Expr(Expr::Assign(l, r)) = stmt else { continue };
+        let (Expr::Var(var), Expr::Array(items)) = (&**l, &**r) else { continue };
+        let keys: Option<Vec<String>> = items
+            .iter()
+            .map(|(k, _)| match k {
+                Some(Expr::Str(k)) => Some(k.clone()),
+                _ => None,
+            })
+            .collect();
+        let Some(keys) = keys.filter(|k| !k.is_empty()) else { continue };
+        let rest = &body[i + 1..];
+        let mut valid = true;
+        map_stmts(rest, &mut |e| match e {
+            Expr::Index(base, Some(key)) if matches!(&**base, Expr::Var(v) if v == var) => {
+                valid &= matches!(&**key, Expr::Str(k) if keys.contains(k));
+                Some(Expr::Null)
+            }
+            Expr::Index(base, None) if matches!(&**base, Expr::Var(v) if v == var) => {
+                valid = false;
+                None
+            }
+            Expr::Assign(target, _) if matches!(&**target, Expr::Var(v) if v == var) => {
+                valid = false;
+                None
+            }
+            _ => None,
+        });
+        if !valid {
+            continue;
+        }
+        let local = |k: &str| Expr::Var(format!("{var}_{k}"));
+        let whole = Expr::Array(keys.iter().map(|k| (Some(Expr::Str(k.clone())), local(k))).collect());
+        let mut out = body[..i].to_vec();
+        for (k, (_, v)) in keys.iter().zip(items) {
+            out.push(Stmt::Expr(Expr::Assign(Box::new(local(k)), Box::new(v.clone()))));
+        }
+        out.extend(map_stmts(rest, &mut |e| match e {
+            Expr::Index(base, Some(key)) if matches!(&**base, Expr::Var(v) if v == var) => match &**key {
+                Expr::Str(k) => Some(local(k)),
+                _ => None,
+            },
+            Expr::Var(v) if v == var => Some(whole.clone()),
+            _ => None,
+        }));
+        return out;
+    }
+    body.to_vec()
+}
