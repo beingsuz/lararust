@@ -22,6 +22,7 @@ pub struct State {
 }
 
 pub struct Livewire<'h> {
+    pub senders: &'h BTreeMap<String, Vec<String>>,
     pub route_keys: &'h BTreeMap<String, String>,
     pub policies: &'h BTreeMap<String, String>,
     pub methods: &'h BTreeMap<String, Callable>,
@@ -377,6 +378,17 @@ impl Hook for Livewire<'_> {
                 Some(self.this_method(cx, name, args))
             }
             Expr::Call(f, fargs) if f == "session" && fargs.is_empty() => self.session(cx, name, args),
+            Expr::Call(f, fargs) if f == "redirect" && fargs.is_empty() && name == "route" => Some((|| {
+                let url = self.route(cx, args)?;
+                Ok(V::new(format!("cx.redirect({})", url.owned()), Ty::Unit))
+            })()),
+            _ if name == "hasVerifiedEmail" && args.is_empty() => Some((|| {
+                let user = cx.expr(recv, None)?;
+                match &user.ty {
+                    Ty::Model(m) if m == "User" => Ok(V::new(format!("{}.email_verified_at.is_some()", user.wrapped()), Ty::Bool)),
+                    other => Err(Gap::Untyped(format!("hasVerifiedEmail() on {other}"))),
+                }
+            })()),
             _ if name == "paginate" && self.pagination => Some(self.paginate(cx, recv, args)),
             _ if name == "delete" && args.is_empty() && !matches!(recv, Expr::Var(_)) => Some((|| {
                 let query = cx.expr(recv, None)?;
@@ -402,6 +414,24 @@ impl Hook for Livewire<'_> {
                 }))
             }
             "Password" => Some(self.password(cx, name, args)),
+            "NotificationHelper" => Some((|| {
+                let sender = crate::naming::snake(name);
+                let params = self.senders.get(&sender).ok_or_else(|| Gap::Unbound(format!("NotificationHelper::{name}()")))?;
+                if params.len() != args.len() {
+                    return Err(Gap::Unsupported(format!("NotificationHelper::{name}() arity")));
+                }
+                let mut values = Vec::new();
+                for (arg, ty) in args.iter().zip(params) {
+                    let v = cx.expr(&arg.value, None)?;
+                    values.push(match (&v.ty, ty.starts_with("Option<")) {
+                        (Ty::Model(_), false) => format!("&{}", v.wrapped()),
+                        (Ty::Model(_), true) => format!("Some(&{})", v.wrapped()),
+                        (other, _) => return Err(Gap::Untyped(format!("{other} passed to NotificationHelper::{name}()"))),
+                    });
+                }
+                Self::asynchronous(cx);
+                Ok(V::new(format!("crate::notifications::{sender}({}).await?", values.join(", ")), Ty::Unit))
+            })()),
             "Hash" if name == "check" && args.len() == 2 => Some((|| {
                 let plain = cx.text(&args[0].value)?;
                 let hash = cx.text(&args[1].value)?;

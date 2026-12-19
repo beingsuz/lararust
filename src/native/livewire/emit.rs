@@ -69,6 +69,7 @@ pub struct Flow {
 }
 
 pub struct Env<'a> {
+    pub senders: &'a BTreeMap<String, Vec<String>>,
     pub route_keys: &'a BTreeMap<String, String>,
     pub policies: &'a BTreeMap<String, String>,
     pub signatures: &'a BTreeMap<String, super::super::lower::Signature>,
@@ -343,6 +344,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     let state = state.into_inner();
     notes.extend(state.notes.iter().cloned());
     let body_text = items.join("\n");
+    fields.retain(|f| f.public || !f.rules.is_empty() || body_text.contains(&format!("self.{}", f.rust)) || state.inline_rules.iter().any(|(_, items)| items.iter().any(|(k, _)| matches!(k, Some(Expr::Str(key)) if *key == f.php))));
     let mut code = String::new();
     code.push_str("use laravel::view::View;\nuse livewire::Cx;\n");
     for path in &state.uses {
@@ -598,6 +600,7 @@ fn lower_render(
     records: &[Rec],
 ) -> Result<LoweredRender, Gap> {
     let hook = Livewire {
+        senders: env.senders,
         route_keys: env.route_keys,
         policies: env.policies,
         methods: callables,
@@ -711,6 +714,7 @@ fn lower(
     state.borrow_mut().notes.extend(rewrite_notes);
     let schema = env.schema;
     let hook = Livewire {
+        senders: env.senders,
         route_keys: env.route_keys,
         policies: env.policies,
         methods: callables,

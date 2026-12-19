@@ -52,8 +52,8 @@ struct PageRoute {
 }
 
 pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
-    let mut ambient = super::views::run(php_app, rust_app)?.ambient;
     let models = super::run(php_app, rust_app)?;
+    let mut ambient = super::views::run(php_app, rust_app)?.ambient;
     let probe: Probe = serde_json::from_str(&std::fs::read_to_string(rust_app.join(".lararust/probe.json"))?)?;
     let found = super::views::discover(php_app);
     let facts = super::views::facts(&probe, php_app);
@@ -81,7 +81,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             route_keys.insert(model, code);
         }
     }
-    let env = emit::Env { route_keys: &route_keys, policies: &policies, signatures: &signatures, auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened };
+    let senders = super::views::notify::seams(rust_app).into_iter().map(|s| (s.name, s.params.into_iter().map(|(_, t)| t).collect())).collect();
+    let env = emit::Env { senders: &senders, route_keys: &route_keys, policies: &policies, signatures: &signatures, auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened };
     let mut units = Vec::new();
     let mut classes: Vec<LwClass> = class::load_all(php_app);
     classes.extend(class::load_extensions(php_app));

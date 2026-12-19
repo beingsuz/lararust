@@ -10,7 +10,7 @@ pub(crate) mod expr;
 mod helpers;
 mod inventory;
 mod mail;
-mod notify;
+pub(crate) mod notify;
 mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
