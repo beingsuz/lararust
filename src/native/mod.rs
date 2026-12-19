@@ -1148,21 +1148,21 @@ fn return_ty(declared: Option<&str>, model: &str) -> Result<Option<Ty>, Gap> {
     }))
 }
 
-fn accessor_body(stmts: &[Stmt]) -> Result<Vec<Stmt>, Gap> {
+fn accessor_body(stmts: &[Stmt], attr: &str) -> Result<Vec<Stmt>, Gap> {
     let mut out = Vec::new();
     for stmt in stmts {
         match stmt {
             Stmt::Return(Some(Expr::Static(class, make, args))) if class == "Attribute" && make == "make" => {
-                out.extend(getter(args)?);
+                out.extend(getter(args, attr)?);
             }
-            Stmt::Return(Some(Expr::New(class, args))) if class == "Attribute" => out.extend(getter(args)?),
+            Stmt::Return(Some(Expr::New(class, args))) if class == "Attribute" => out.extend(getter(args, attr)?),
             Stmt::If(arms, otherwise) => {
                 let mut new_arms = Vec::new();
                 for (c, body) in arms {
-                    new_arms.push((c.clone(), accessor_body(body)?));
+                    new_arms.push((c.clone(), accessor_body(body, attr)?));
                 }
                 let otherwise = match otherwise {
-                    Some(b) => Some(accessor_body(b)?),
+                    Some(b) => Some(accessor_body(b, attr)?),
                     None => None,
                 };
                 out.push(Stmt::If(new_arms, otherwise));
@@ -1173,7 +1173,7 @@ fn accessor_body(stmts: &[Stmt]) -> Result<Vec<Stmt>, Gap> {
     Ok(out)
 }
 
-fn getter(args: &[Arg]) -> Result<Vec<Stmt>, Gap> {
+fn getter(args: &[Arg], attr: &str) -> Result<Vec<Stmt>, Gap> {
     let get = args
         .iter()
         .find(|a| a.name.as_deref() == Some("get") || a.name.is_none())
@@ -1184,13 +1184,45 @@ fn getter(args: &[Arg]) -> Result<Vec<Stmt>, Gap> {
     let Expr::Closure(closure) = &get.value else {
         return Err(Gap::Unsupported("Attribute getter that is not a closure".into()));
     };
-    if !closure.params.is_empty() {
-        return Err(Gap::Unsupported("accessor reading the raw attribute value".into()));
-    }
+    let raw = match closure.params.as_slice() {
+        [] => None,
+        [value] => Some(value.name.clone()),
+        _ => return Err(Gap::Unsupported("accessor reading the raw attributes array".into())),
+    };
+    let column = Expr::Prop(Box::new(Expr::Var("this".into())), snake(attr), false);
+    let swap = |e: &Expr| match &raw {
+        Some(name) => raw_value(e, name, &column),
+        None => Ok(e.clone()),
+    };
     Ok(match &closure.body {
-        Body::Expr(e) => vec![Stmt::Return(Some((**e).clone()))],
-        Body::Block(stmts) => stmts.clone(),
+        Body::Expr(e) => vec![Stmt::Return(Some(swap(e)?))],
+        Body::Block(stmts) => match stmts.as_slice() {
+            [Stmt::Return(Some(e))] => vec![Stmt::Return(Some(swap(e)?))],
+            _ if raw.is_some() => return Err(Gap::Unsupported("accessor reading the raw attribute value in a block".into())),
+            _ => stmts.clone(),
+        },
     })
+}
+
+fn raw_value(e: &Expr, name: &str, column: &Expr) -> Result<Expr, Gap> {
+    let go = |e: &Expr| raw_value(e, name, column);
+    Ok(match e {
+        Expr::Var(v) if v == name => column.clone(),
+        Expr::Var(_) | Expr::Str(_) | Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::Null | Expr::Name(_) | Expr::ClassConst(..) => e.clone(),
+        Expr::Prop(recv, prop, nullsafe) => Expr::Prop(Box::new(go(recv)?), prop.clone(), *nullsafe),
+        Expr::Binary(op, a, b) => Expr::Binary(op.clone(), Box::new(go(a)?), Box::new(go(b)?)),
+        Expr::Unary(op, a) => Expr::Unary(op.clone(), Box::new(go(a)?)),
+        Expr::Ternary(c, t, f) => Expr::Ternary(Box::new(go(c)?), t.as_ref().map(|t| go(t)).transpose()?.map(Box::new), Box::new(go(f)?)),
+        Expr::Cast(t, a) => Expr::Cast(t.clone(), Box::new(go(a)?)),
+        Expr::Call(f, args) => Expr::Call(f.clone(), raw_args(args, name, column)?),
+        Expr::Method(recv, m, args) => Expr::Method(Box::new(go(recv)?), m.clone(), raw_args(args, name, column)?),
+        Expr::Static(c, m, args) => Expr::Static(c.clone(), m.clone(), raw_args(args, name, column)?),
+        _ => return Err(Gap::Unsupported("accessor reading the raw attribute value".into())),
+    })
+}
+
+fn raw_args(args: &[Arg], name: &str, column: &Expr) -> Result<Vec<Arg>, Gap> {
+    args.iter().map(|a| Ok(Arg { name: a.name.clone(), value: raw_value(&a.value, name, column)? })).collect()
 }
 
 type LoweredMethod = (Signature, Emitted, BTreeSet<String>, BTreeSet<String>);
@@ -1202,7 +1234,10 @@ fn lower_method(
     attr: Option<&str>,
     signatures: &BTreeMap<String, Signature>,
 ) -> Result<LoweredMethod, Gap> {
-    let body = if attr.is_some() { accessor_body(&method.body)? } else { method.body.clone() };
+    let body = match attr {
+        Some(attr) => accessor_body(&method.body, attr)?,
+        None => method.body.clone(),
+    };
     let body = match body.as_slice() {
         [Stmt::Return(Some(Expr::Call(f, args)))] if f == "once" => match args.as_slice() {
             [ast::Arg { value: Expr::Closure(c), .. }] if c.params.is_empty() => match &c.body {
