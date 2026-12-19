@@ -177,6 +177,29 @@ impl<'r> Cx<'r> {
         self.errors.shift_remove(field);
     }
 
+    pub async fn validate_with_uploads<T: Validate + Sync>(
+        &mut self,
+        input: &T,
+        uploads: &[(&str, &[crate::upload::TemporaryUpload], crate::upload::UploadRules)],
+    ) -> laravel::Result<()> {
+        let mut invalid = match input.validate().await {
+            Ok(()) => laravel::validation::InvalidInput::new(),
+            Err(ValidationError::Invalid(invalid)) => invalid,
+            Err(ValidationError::Failed(error)) => return Err(error),
+        };
+        for (field, files, rules) in uploads {
+            for (path, message) in rules.check(field, files) {
+                invalid.add(path, message);
+            }
+        }
+        if invalid.is_empty() {
+            self.errors.clear();
+            Ok(())
+        } else {
+            Err(invalid.into())
+        }
+    }
+
     pub async fn validate<T: Validate + Sync>(&mut self, input: &T) -> laravel::Result<()> {
         match input.validate().await {
             Ok(()) => {

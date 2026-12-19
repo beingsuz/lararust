@@ -262,10 +262,16 @@ impl<R: Registry> ServiceProvider for LivewireServiceProvider<R> {
             config.update_uri = format!("{}/update", endpoint_prefix(&key));
         }
         let uri = config.update_uri.clone();
+        let prefix = endpoint_prefix(&app.config().app.key.clone().unwrap_or_default());
+        if let Ok(encrypter) = laravel::crypt::Encrypter::from_config(&app.config().app) {
+            crate::upload::set_key(encrypter.key().to_vec());
+        }
         config::set(config);
         let _ = GUARDS.set(self.guards.clone());
         app.routing().web(move |route| {
             route.post(&uri, update::<R>);
+            route.post(&format!("{prefix}/upload-file"), crate::upload::upload_file);
+            route.get(&format!("{prefix}/preview-file/{{filename}}"), crate::upload::preview_file);
         });
         let color = self.progress_color.clone();
         app.views().minijinja(move |environment| {
