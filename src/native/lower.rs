@@ -3724,6 +3724,33 @@ impl<'a> Ctx<'a> {
         if cond == "false" {
             return self.expr(otherwise, want);
         }
+        if let Some(Ty::Opt(inner)) = want
+            && (matches!(then, Expr::Null) != matches!(otherwise, Expr::Null))
+        {
+            let value = if matches!(then, Expr::Null) { otherwise } else { then };
+            let value = self.expr(value, Some(inner))?;
+            let value = self.coerce(value, inner)?;
+            let some = format!("Some({})", value.owned());
+            let (a, b) = if matches!(then, Expr::Null) { ("None".to_owned(), some) } else { (some, "None".to_owned()) };
+            return Ok(V::op(format!("if {cond} {{ {a} }} else {{ {b} }}"), Ty::Opt(inner.clone())));
+        }
+        if let Some(Ty::Opt(inner)) = want {
+            let a = self.expr(then, want)?;
+            let b = self.expr(otherwise, want)?;
+            if a.ty.is_opt() != b.ty.is_opt() {
+                let mut wrap = |v: V| -> Lowered<String> {
+                    if v.ty.is_opt() {
+                        let v = self.coerce(v, &Ty::Opt(inner.clone()))?;
+                        Ok(v.owned())
+                    } else {
+                        let v = self.coerce(v, inner)?;
+                        Ok(format!("Some({})", v.owned()))
+                    }
+                };
+                let (a, b) = (wrap(a)?, wrap(b)?);
+                return Ok(V::op(format!("if {cond} {{ {a} }} else {{ {b} }}"), Ty::Opt(inner.clone())));
+            }
+        }
         let a = self.expr(then, want)?;
         if matches!(otherwise, Expr::Null) && !a.ty.is_opt() && a.ty != Ty::Infer {
             let wanted = Ty::Opt(Box::new(a.ty.owned()));
