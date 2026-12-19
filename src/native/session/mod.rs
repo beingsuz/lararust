@@ -17,7 +17,7 @@ const CRATE: &[(&str, &str)] = &[
     ("src/value.rs", include_str!("../../../crates/php-serial/src/value.rs")),
 ];
 const DEPENDENCIES: &[(&str, &str)] = &[("php-serial", "php-serial = { path = \"crates/php-serial\" }"), ("base64", "base64 = \"0.22\"")];
-const SHARED_DRIVERS: &[&str] = &["file", "database"];
+const SHARED_DRIVERS: &[&str] = &["file", "database", "redis"];
 
 #[derive(Debug, Default)]
 pub struct Report {
@@ -46,6 +46,14 @@ struct PhpSession {
     same_site: Option<String>,
     serialization: String,
     partitioned: bool,
+    prefix: Option<String>,
+    store: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+struct RedisTarget {
+    url: String,
+    prefix: String,
 }
 
 pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
@@ -68,14 +76,25 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     if config.secure.is_none() {
         report.notes.push("SESSION_SECURE_COOKIE is unset: PHP sends the session cookie without Secure, the Rust app adds Secure when APP_URL is https".into());
     }
+    let redis = config.driver == "redis";
+    let target = redis.then(|| redis_target(php_app, &php_env, &config));
+    if let Some(None) = target {
+        report.shared = false;
+        report.notes.push("PHP's Redis session connection couldn't be read from config/database.php: the Rust app keeps its own session cookie".into());
+        separate(rust_app)?;
+        return Ok(report);
+    }
+    if config.store.is_some() {
+        report.notes.push("SESSION_STORE names a cache store for the redis driver; the Rust app reads the store's Redis connection as PHP's default redis store".into());
+    }
     report.dates = super::auth::session_dates(php_app);
     let zone = app_time_zone(php_app, &php_env);
     let php_root = php_app.canonicalize().unwrap_or_else(|_| php_app.to_path_buf());
-    write_env(rust_app, &config, &php_env, &php_root)?;
-    ship(rust_app)?;
+    write_env(rust_app, &config, &php_env, &php_root, target.as_ref().and_then(Option::as_ref))?;
+    ship(rust_app, redis)?;
     let dates: String = report.dates.iter().map(|path| format!("({path:?}, {zone:?}), ")).collect();
     let routes: String = route_names(rust_app).iter().map(|(uri, name)| format!("({uri:?}, {name:?}), ")).collect();
-    let store = STORE
+    let store = render(STORE, redis)
         .replacen("const DATES: &[(&str, &str)] = &[];", &format!("const DATES: &[(&str, &str)] = &[{}];", dates.trim_end_matches(", ")), 1)
         .replacen("const ROUTE_NAMES: &[(&str, &str)] = &[];", &format!("const ROUTE_NAMES: &[(&str, &str)] = &[{}];", routes.trim_end_matches(", ")), 1);
     std::fs::write(rust_app.join("src/php_session.rs"), store)?;
@@ -83,6 +102,22 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     wire(rust_app, &mut report)?;
     report.deploy = deployment(&config, &php_root);
     Ok(report)
+}
+
+fn render(template: &str, redis: bool) -> String {
+    let mut out = String::with_capacity(template.len());
+    for line in template.lines() {
+        let kept = match (line.strip_prefix("@redis "), line.strip_prefix("@plain ")) {
+            (Some(rest), _) => redis.then_some(rest),
+            (_, Some(rest)) => (!redis).then_some(rest),
+            _ => Some(line),
+        };
+        if let Some(kept) = kept {
+            out.push_str(kept);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 fn route_names(rust_app: &Path) -> Vec<(String, String)> {
@@ -111,6 +146,7 @@ fn deployment(config: &PhpSession, php_root: &Path) -> Vec<String> {
             Path::new(&config.files).strip_prefix(php_root).map(|p| p.display().to_string()).unwrap_or_default()
         )),
         "file" => settings.push("PHP_SESSION_FILES: the directory PHP writes session files to".to_owned()),
+        "redis" => settings.push("PHP_SESSION_REDIS_URL and PHP_SESSION_REDIS_PREFIX: PHP's session Redis database and key prefix".to_owned()),
         _ => {}
     }
     if config.domain.is_some() || config.secure.is_some() {
@@ -165,7 +201,63 @@ fn load(php_app: &Path, php_env: &str) -> PhpSession {
         same_site: value("same_site"),
         serialization: value("serialization").unwrap_or_else(|| "php".into()),
         partitioned: value("partitioned").is_some_and(|v| truthy(&v)),
+        prefix: value("prefix"),
+        store: value("store"),
     }
+}
+
+fn config_items(php_app: &Path, name: &str) -> Vec<(Option<Expr>, Expr)> {
+    match std::fs::read_to_string(php_app.join("config").join(name)).ok().and_then(|s| ast::parse_return(&s)) {
+        Some(Expr::Array(items)) => items,
+        _ => Vec::new(),
+    }
+}
+
+fn entry<'a>(items: &'a [(Option<Expr>, Expr)], key: &str) -> Option<&'a Expr> {
+    items.iter().find_map(|(k, v)| matches!(k, Some(Expr::Str(k)) if k == key).then_some(v))
+}
+
+fn nested<'a>(items: &'a [(Option<Expr>, Expr)], path: &[&str]) -> Option<&'a Expr> {
+    let (first, rest) = path.split_first()?;
+    let found = entry(items, first)?;
+    match (rest.is_empty(), found) {
+        (true, found) => Some(found),
+        (false, Expr::Array(inner)) => nested(inner, rest),
+        _ => None,
+    }
+}
+
+fn redis_target(php_app: &Path, php_env: &str, config: &PhpSession) -> Option<RedisTarget> {
+    let database = config_items(php_app, "database.php");
+    let cache = config_items(php_app, "cache.php");
+    let value = |items: &[(Option<Expr>, Expr)], path: &[&str]| nested(items, path).and_then(|e| evaluate(e, php_app, php_env));
+    let connection = config.connection.clone().unwrap_or_else(|| "default".to_owned());
+    let Expr::Array(_) = nested(&database, &["redis", &connection])? else { return None };
+    let field = |name: &str| value(&database, &["redis", &connection, name]);
+    let db = field("database").unwrap_or_else(|| "0".to_owned());
+    let url = match field("url") {
+        Some(url) if url.trim_start_matches("redis://").trim_start_matches("rediss://").contains('/') => url,
+        Some(url) => format!("{}/{db}", url.trim_end_matches('/')),
+        None => {
+            let auth = match (field("username"), field("password")) {
+                (Some(user), Some(password)) => format!("{}:{}@", encode(&user), encode(&password)),
+                (None, Some(password)) => format!(":{}@", encode(&password)),
+                _ => String::new(),
+            };
+            let scheme = if field("scheme").is_some_and(|s| s == "tls") { "rediss" } else { "redis" };
+            format!("{scheme}://{auth}{}:{}/{db}", field("host").unwrap_or_else(|| "127.0.0.1".into()), field("port").unwrap_or_else(|| "6379".into()))
+        }
+    };
+    let store = config.store.clone().unwrap_or_else(|| "redis".to_owned());
+    let store_prefix = config.prefix.clone().or_else(|| value(&cache, &["stores", &store, "prefix"])).or_else(|| value(&cache, &["prefix"])).unwrap_or_default();
+    let client_prefix = value(&database, &["redis", "options", "prefix"]).unwrap_or_default();
+    Some(RedisTarget { url, prefix: format!("{client_prefix}{store_prefix}") })
+}
+
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
 }
 
 fn truthy(value: &str) -> bool {
@@ -214,7 +306,7 @@ fn app_time_zone(php_app: &Path, php_env: &str) -> String {
         .unwrap_or_else(|| "UTC".into())
 }
 
-fn write_env(rust_app: &Path, config: &PhpSession, php_env: &str, php_root: &Path) -> Result<()> {
+fn write_env(rust_app: &Path, config: &PhpSession, php_env: &str, php_root: &Path, redis: Option<&RedisTarget>) -> Result<()> {
     let files = match Path::new(&config.files).strip_prefix(php_root) {
         Ok(relative) => relative.display().to_string(),
         Err(_) => config.files.clone(),
@@ -244,6 +336,10 @@ fn write_env(rust_app: &Path, config: &PhpSession, php_env: &str, php_root: &Pat
     if config.driver == "file" {
         settings.push(("PHP_SESSION_FILES", files));
         settings.push(("LARAVEL_PHP_PATH", php_root.display().to_string()));
+    }
+    if let Some(redis) = redis {
+        settings.push(("PHP_SESSION_REDIS_URL", redis.url.clone()));
+        settings.push(("PHP_SESSION_REDIS_PREFIX", redis.prefix.clone()));
     }
     for file in [".env", ".env.example"] {
         let path = rust_app.join(file);
@@ -292,7 +388,7 @@ fn separate(rust_app: &Path) -> Result<()> {
     Ok(())
 }
 
-fn ship(rust_app: &Path) -> Result<()> {
+fn ship(rust_app: &Path, redis: bool) -> Result<()> {
     let dir = rust_app.join("crates/php-serial");
     for (name, text) in CRATE {
         let path = dir.join(name);
@@ -309,8 +405,23 @@ fn ship(rust_app: &Path) -> Result<()> {
             manifest = manifest.replacen("[dependencies]\n", &format!("[dependencies]\n{line}\n"), 1);
         }
     }
+    if redis {
+        manifest = with_redis_feature(&manifest);
+    }
     std::fs::write(path, manifest)?;
     Ok(())
+}
+
+fn with_redis_feature(manifest: &str) -> String {
+    let lines: Vec<String> = manifest
+        .lines()
+        .map(|line| match line.strip_prefix("laravel-rust = ") {
+            Some(spec) if spec.contains("features = [") && !spec.contains("\"redis\"") => line.replacen("features = [", "features = [\"redis\", ", 1),
+            Some(spec) if spec.starts_with('"') => format!("laravel-rust = {{ version = {spec}, features = [\"redis\"] }}"),
+            _ => line.to_owned(),
+        })
+        .collect();
+    format!("{}\n", lines.join("\n"))
 }
 
 fn manifest(text: &str) -> String {
@@ -372,6 +483,38 @@ mod tests {
         assert_eq!(session.files, dir.join("storage/framework/sessions").display().to_string());
         assert_eq!((session.connection, session.secure, session.same_site.as_deref()), (None, None, Some("lax")));
         assert_eq!(session.serialization, "php");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn renders_driver_specific_template_lines() {
+        let template = "a\n@redis b\n@plain c\n";
+        assert_eq!(render(template, true), "a\nb\n");
+        assert_eq!(render(template, false), "a\nc\n");
+    }
+
+    #[test]
+    fn enables_laravels_redis_feature_once() {
+        let listed = "[dependencies]\nlaravel-rust = { version = \"0.4\", features = [\"database-sqlite\"] }\n";
+        let enabled = with_redis_feature(listed);
+        assert!(enabled.contains("features = [\"redis\", \"database-sqlite\"]"));
+        assert_eq!(with_redis_feature(&enabled), enabled);
+        assert!(with_redis_feature("laravel-rust = \"0.4\"\n").contains("laravel-rust = { version = \"0.4\", features = [\"redis\"] }"));
+    }
+
+    #[test]
+    fn finds_laravels_redis_session_key_prefix_and_database() {
+        let session = "<?php\nreturn [\n    'driver' => env('SESSION_DRIVER', 'redis'),\n    'connection' => env('SESSION_CONNECTION'),\n];\n";
+        let dir = php_app(session, "APP_NAME=Paymenter\nREDIS_HOST=10.0.0.5\nREDIS_PASSWORD=p@ss\nREDIS_DB=3\n");
+        std::fs::write(
+            dir.join("config/database.php"),
+            "<?php\nuse Illuminate\\Support\\Str;\nreturn [\n    'redis' => [\n        'options' => ['prefix' => env('REDIS_PREFIX', Str::slug(env('APP_NAME', 'laravel'), '_').'_database_')],\n        'default' => ['url' => env('REDIS_URL'), 'host' => env('REDIS_HOST', '127.0.0.1'), 'password' => env('REDIS_PASSWORD'), 'port' => env('REDIS_PORT', '6379'), 'database' => env('REDIS_DB', '0')],\n    ],\n];\n",
+        )
+        .expect("database");
+        std::fs::write(dir.join("config/cache.php"), "<?php\nreturn ['prefix' => env('CACHE_PREFIX', 'shop_cache_')];\n").expect("cache");
+        let env = std::fs::read_to_string(dir.join(".env")).expect("env");
+        let target = redis_target(&dir, &env, &load(&dir, &env)).expect("target");
+        assert_eq!(target, RedisTarget { url: "redis://:p%40ss@10.0.0.5:6379/3".into(), prefix: "paymenter_database_shop_cache_".into() });
         let _ = std::fs::remove_dir_all(dir);
     }
 

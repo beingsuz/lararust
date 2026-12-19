@@ -6,6 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+@redis use laravel::config::redis::ConnectionConfig;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::db::{col, values};
 use laravel::http::{Next, Request, Response};
@@ -17,6 +18,17 @@ const DATES: &[(&str, &str)] = &[];
 const ROUTE_NAMES: &[(&str, &str)] = &[];
 const LOGIN_KEY_PREFIX: &str = "login_web_";
 const WRITE_ATTEMPTS: u64 = 40;
+@redis const REDIS_CONNECTION: &str = "php_sessions";
+@redis const COMPARE_AND_SET: &str = "local current = redis.call('GET', KEYS[1])
+@redis if ARGV[5] == '1' then
+@redis     if ARGV[2] == '1' then
+@redis         if current ~= ARGV[1] then return 0 end
+@redis     elseif current then
+@redis         return 0
+@redis     end
+@redis end
+@redis redis.call('SETEX', KEYS[1], ARGV[4], ARGV[3])
+@redis return 1";
 
 tokio::task_local! {
     static READS: Mutex<Reads>;
@@ -36,6 +48,7 @@ struct Snapshot {
 enum Backend {
     Files(PathBuf),
     Database { connection: Option<String>, table: String },
+@redis     Redis { prefix: String },
 }
 
 pub struct PhpSessions {
@@ -60,7 +73,12 @@ pub fn register(app: &mut laravel::container::Registrar) {
         let backend = match std::env::var("PHP_SESSION_DRIVER").as_deref() {
             Ok("file") => Backend::Files(php_path(std::env::var("PHP_SESSION_FILES").unwrap_or_else(|_| "storage/framework/sessions".to_owned()))?),
             Ok("database") => Backend::Database { connection: config.session.connection.clone(), table: config.session.table.clone() },
-            other => return Err(laravel::Error::msg(format!("PHP_SESSION_DRIVER {other:?} isn't shared with PHP: use file or database"))),
+@redis             Ok("redis") => {
+@redis                 let url = std::env::var("PHP_SESSION_REDIS_URL").map_err(|_| laravel::Error::msg("PHP_SESSION_REDIS_URL must name the Redis database PHP keeps its sessions in"))?;
+@redis                 laravel::redis::manager().add_connection(REDIS_CONNECTION, ConnectionConfig::new(url));
+@redis                 Backend::Redis { prefix: std::env::var("PHP_SESSION_REDIS_PREFIX").unwrap_or_default() }
+@redis             }
+            other => return Err(laravel::Error::msg(format!("PHP_SESSION_DRIVER {other:?} isn't shared with PHP: use file, database or redis"))),
         };
         let encrypt = std::env::var("PHP_SESSION_ENCRYPT").is_ok_and(|value| matches!(value.as_str(), "true" | "1" | "(true)"));
         let gcm = matches!(encrypter.cipher(), Cipher::Aes128Gcm | Cipher::Aes256Gcm);
@@ -175,6 +193,13 @@ fn note_previous_route(attributes: &mut Map<String, Json>) {
         previous.insert("route".to_owned(), route);
     }
 }
+@redis 
+@redis fn unwrap_cached(stored: &[u8]) -> Option<Vec<u8>> {
+@redis     match php_serial::unserialize(stored).ok()? {
+@redis         Value::Str(bytes) => Some(bytes),
+@redis         _ => None,
+@redis     }
+@redis }
 
 fn now() -> i64 {
     laravel::now().timestamp().as_second()
@@ -305,6 +330,35 @@ impl PhpSessions {
         .await
         .map_err(|error| laravel::Error::msg(error.to_string()))?
     }
+@redis 
+@redis     async fn write_redis(&self, prefix: &str, id: &str, mine: &Map<String, Json>, lifetime: Duration, write: Write) -> laravel::Result<()> {
+@redis         let key = format!("{prefix}{id}");
+@redis         let read = recall(id);
+@redis         let connection = laravel::redis::connection(REDIS_CONNECTION)?;
+@redis         for attempt in 0..WRITE_ATTEMPTS {
+@redis             let current: Option<Vec<u8>> = connection.command("GET").arg(&key).await?;
+@redis             if write == Write::Existing && current.is_none() {
+@redis                 return Ok(());
+@redis             }
+@redis             let stored = current.as_deref().and_then(unwrap_cached);
+@redis             let (_, encoded) = self.codec.settle(read.as_ref(), mine, stored.as_deref())?;
+@redis             let guarded = attempt + 1 < WRITE_ATTEMPTS;
+@redis             let written: i64 = connection
+@redis                 .eval(COMPARE_AND_SET)
+@redis                 .key(&key)
+@redis                 .arg(current.as_deref().unwrap_or_default())
+@redis                 .arg(i64::from(current.is_some()))
+@redis                 .arg(php_serial::serialize_string(&encoded))
+@redis                 .arg(lifetime.as_secs().max(1))
+@redis                 .arg(i64::from(guarded))
+@redis                 .await?;
+@redis             if written == 1 {
+@redis                 return Ok(());
+@redis             }
+@redis             tokio::time::sleep(Duration::from_millis(1 + (attempt * 7 + u64::from(std::process::id())) % 13)).await;
+@redis         }
+@redis         Ok(())
+@redis     }
 }
 
 impl SessionStore for PhpSessions {
@@ -336,6 +390,10 @@ impl SessionStore for PhpSessions {
                 .value::<String>("payload")
                 .await?
                 .map(|payload| STANDARD.decode(payload).unwrap_or_default()),
+@redis             Backend::Redis { prefix } => {
+@redis                 let stored: Option<Vec<u8>> = laravel::redis::connection(REDIS_CONNECTION)?.command("GET").arg(format!("{prefix}{id}")).await?;
+@redis                 stored.map(|stored| unwrap_cached(&stored).unwrap_or_default())
+@redis             }
         };
         let Some(stored) = stored else { return Ok(None) };
         let snapshot = self.codec.decode(&stored).unwrap_or_else(|| Snapshot { attributes: Map::new(), dates: Dates::new() });
@@ -344,12 +402,14 @@ impl SessionStore for PhpSessions {
         Ok(Some(payload))
     }
 
-    async fn write(&self, id: &str, payload: String, _lifetime: Duration, identity: &Identity, write: Write) -> laravel::Result<()> {
+@plain     async fn write(&self, id: &str, payload: String, _lifetime: Duration, identity: &Identity, write: Write) -> laravel::Result<()> {
+@redis     async fn write(&self, id: &str, payload: String, lifetime: Duration, identity: &Identity, write: Write) -> laravel::Result<()> {
         let mut mine: Map<String, Json> = serde_json::from_str(&payload)?;
         note_previous_route(&mut mine);
         match &self.backend {
             Backend::Files(directory) => self.write_file(directory, id, mine, write).await,
             Backend::Database { connection, table } => self.write_row(connection, table, id, &mine, identity, write).await,
+@redis             Backend::Redis { prefix } => self.write_redis(prefix, id, &mine, lifetime, write).await,
         }
     }
 
@@ -363,6 +423,10 @@ impl SessionStore for PhpSessions {
                 Self::sessions(connection, table)?.filter(col("id").eq(id)).delete().await?;
                 Ok(())
             }
+@redis             Backend::Redis { prefix } => {
+@redis                 let _: i64 = laravel::redis::connection(REDIS_CONNECTION)?.command("DEL").arg(format!("{prefix}{id}")).await?;
+@redis                 Ok(())
+@redis             }
         }
     }
 
@@ -391,6 +455,7 @@ impl SessionStore for PhpSessions {
                     }
                 }
             }
+@redis             Backend::Redis { .. } => {}
         }
         Ok(())
     }
