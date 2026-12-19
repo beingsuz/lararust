@@ -389,11 +389,18 @@ fn package_of(relative: &str) -> String {
     }
 }
 
-const SNAPSHOT_PATCHES: &[(&str, &str, &str)] = &[(
-    "vendor/laravel/framework/src/Illuminate/View/Compilers/Compiler.php",
-    "if (! $this->shouldCheckTimestamps) {",
-    "if (true) {",
-)];
+const SNAPSHOT_PATCHES: &[(&str, &str, &str)] = &[
+    (
+        "vendor/symfony/html-sanitizer/HtmlSanitizer.php",
+        "(\\PHP_VERSION_ID < 80400 ? new MastermindsParser() : new NativeParser())",
+        "new MastermindsParser()",
+    ),
+    (
+        "vendor/laravel/framework/src/Illuminate/View/Compilers/Compiler.php",
+        "if (! $this->shouldCheckTimestamps) {",
+        "if (true) {",
+    ),
+];
 
 fn crate_name(package: &str) -> String {
     format!("phpapp-{}", package.replace(['/', '.', '_'], "-").to_ascii_lowercase())
