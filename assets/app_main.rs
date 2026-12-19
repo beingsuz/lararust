@@ -328,7 +328,19 @@ fn stack_size() -> usize {
     std::env::var("LARARUST_STACK_MB").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(256) * 1024 * 1024
 }
 
+unsafe extern "C" {
+    fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
+}
+
+fn allow_profiler_attach() {
+    if std::env::var_os("LARARUST_ALLOW_PTRACE").is_some() {
+        // SAFETY: PR_SET_PTRACER with PR_SET_PTRACER_ANY only widens who may ptrace this process.
+        unsafe { prctl(0x59616d61, usize::MAX, 0, 0, 0) };
+    }
+}
+
 fn main() {
+    allow_profiler_attach();
     let root = Arc::new(std::env::var("LARARUST_APP_ROOT").unwrap_or_else(|_| "__ROOT__".to_owned()));
     php_rt::sapi::set_root(&root);
     paymenter_ext::runtime::install(Arc::new(paymenter_ext::runtime::NullRuntime));
