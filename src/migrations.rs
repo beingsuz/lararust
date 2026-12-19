@@ -840,6 +840,7 @@ fn apply(table: &mut TableDef, chain: &Chain) {
             }
         }
         _ if COLUMN_TYPES.contains(&name) => {
+            let column = column.or_else(|| matches!(name, "ulid" | "uuid").then(|| name.to_owned()));
             if let Some(col) = column {
                 let kind = name.trim_start_matches("unsigned");
                 let kind = if kind.is_empty() { name } else { kind };
