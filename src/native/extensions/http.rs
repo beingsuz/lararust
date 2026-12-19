@@ -74,6 +74,8 @@ fn receiver(ctx: &mut Ctx<'_>, recv: &Expr, ty: &str) -> Option<Result<V, Gap>> 
 }
 
 fn verb(name: &str) -> Result<String, Gap> {
+    let name = name.to_ascii_lowercase();
+    let name = name.as_str();
     if VERBS.contains(&name) {
         Ok(format!("{METHOD}::{}", name.to_ascii_uppercase()))
     } else {
@@ -261,30 +263,21 @@ fn route_url(ctx: &mut Ctx<'_>, route: &str, args: &[Arg]) -> Result<V, Gap> {
         format.push_str(&rest[..start].replace('{', "{{").replace('}', "}}"));
         let end = rest[start..].find('}').map(|e| start + e).ok_or_else(|| Gap::Unsupported(format!("route('{route}') URI")))?;
         let Some(a) = given.next() else { return Err(Gap::Unsupported(format!("route('{route}') without its parameters"))) };
-        let v = ctx.expr(&a.value, None)?;
-        let shown = match &v.ty {
-            Ty::Model(m) if let Some(key) = super::route_key(m) => {
-                let mut this = |e: &Expr| matches!(e, Expr::Var(t) if t == "this").then(|| a.value.clone());
-                let key = super::map_stmts(&[super::super::ast::Stmt::Return(Some(key))], &mut this);
-                let [super::super::ast::Stmt::Return(Some(key))] = key.as_slice() else { unreachable!() };
-                text(ctx, key)?
-            }
-            Ty::Model(m) => {
-                let info = ctx.schema.model(m).ok_or_else(|| Gap::Unbound(m.clone()))?;
-                let (field, _) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{m} key")))?;
-                format!("{}.{field}", wrap(&v))
-            }
-            Ty::Int(_) | Ty::Str | Ty::StrRef => v.code.clone(),
-            other => return Err(Gap::Untyped(format!("route parameter of {other}"))),
-        };
         format.push_str("{}");
-        values.push(shown);
+        values.push(route_param(ctx, &a.value)?);
         rest = &rest[end + 1..];
     }
-    if given.next().is_some() {
-        return Err(Gap::Unsupported(format!("route('{route}') with query parameters")));
+    let mut query = Vec::new();
+    for a in given {
+        let shown = route_param(ctx, &a.value)?;
+        query.push(format!("crate::extensions::rawurlencode(&{shown}.to_string())"));
     }
     format.push_str(&rest.replace('{', "{{").replace('}', "}}"));
+    if !query.is_empty() {
+        format.push('?');
+        format.push_str(&vec!["{}"; query.len()].join("&"));
+        values.extend(query);
+    }
     let path = if values.is_empty() { rust_string(&format) } else { format!("&format!({}, {})", rust_string(&format), values.join(", ")) };
     ctx.notes.insert(format!("{}: route('{route}') becomes laravel::url::to(\"/{uri}\") because its handler is not translated", ctx.model.name));
     Ok(value(format!("laravel::url::to({path})"), Ty::Str))
@@ -372,4 +365,23 @@ fn number_format(ctx: &mut Ctx<'_>, subject: &Expr, rest: &[Arg]) -> Result<V, G
         format!("crate::support::number_format({decimal}, {decimals}, {}, {})", rust_string(&point), rust_string(&separator)),
         Ty::Str,
     ))
+}
+
+fn route_param(ctx: &mut Ctx<'_>, arg: &Expr) -> Result<String, Gap> {
+    let v = ctx.expr(arg, None)?;
+    match &v.ty {
+        Ty::Model(m) if let Some(key) = super::route_key(m) => {
+            let mut this = |e: &Expr| matches!(e, Expr::Var(t) if t == "this").then(|| arg.clone());
+            let key = super::map_stmts(&[super::super::ast::Stmt::Return(Some(key))], &mut this);
+            let [super::super::ast::Stmt::Return(Some(key))] = key.as_slice() else { unreachable!() };
+            text(ctx, key)
+        }
+        Ty::Model(m) => {
+            let info = ctx.schema.model(m).ok_or_else(|| Gap::Unbound(m.clone()))?;
+            let (field, _) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{m} key")))?;
+            Ok(format!("{}.{field}", wrap(&v)))
+        }
+        Ty::Int(_) | Ty::Str | Ty::StrRef => Ok(v.code.clone()),
+        other => Err(Gap::Untyped(format!("route parameter of {other}"))),
+    }
 }

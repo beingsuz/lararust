@@ -11,6 +11,7 @@ pub const MARK: &str = "__shape:";
 struct Node {
     fields: BTreeMap<String, Node>,
     item: Option<Box<Node>>,
+    number: bool,
 }
 
 pub struct ShapeDef {
@@ -52,6 +53,41 @@ fn anon_root(e: &Expr) -> Option<&Expr> {
     }
 }
 
+fn compared_with_int(e: &Expr) -> Option<&Expr> {
+    match e {
+        Expr::Binary(op, l, r) if matches!(op.as_str(), "==" | "===" | "!=" | "!==" | "<" | ">" | "<=" | ">=") => match (&**l, &**r) {
+            (side, Expr::Int(_)) | (Expr::Int(_), side) => Some(side),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn mark_number(node: &mut Node, keys: &[Key]) {
+    let Some((first, rest)) = keys.split_first() else {
+        node.number = true;
+        return;
+    };
+    let child = match first {
+        Key::Field(k) => node.fields.entry(k.clone()).or_default(),
+        Key::Item => node.item.get_or_insert_with(Default::default),
+    };
+    mark_number(child, rest);
+}
+
+fn index_keys(mut e: &Expr) -> Vec<Key> {
+    let mut keys = Vec::new();
+    while let Expr::Index(base, Some(key)) = e {
+        keys.push(match &**key {
+            Expr::Str(k) => Key::Field(k.clone()),
+            _ => Key::Item,
+        });
+        e = base;
+    }
+    keys.reverse();
+    keys
+}
+
 fn insert(node: &mut Node, keys: &[Key]) {
     let Some((first, rest)) = keys.split_first() else { return };
     let child = match first {
@@ -77,14 +113,23 @@ fn collect(stmts: &[Stmt], roots: &mut BTreeMap<String, (String, Vec<Key>)>, tre
             roots.insert(item.clone(), (root, keys));
         }
         let mut uses = Vec::new();
+        let mut numbers = Vec::new();
         walk_exprs(std::slice::from_ref(stmt), &mut |e| {
             if let Some(found) = path(e, roots) {
                 uses.push(found);
+            }
+            if let Some(found) = compared_with_int(e).and_then(|side| path(side, roots)) {
+                numbers.push(found);
             }
         });
         for (root, keys) in uses {
             if let Some(tree) = trees.get_mut(&root) {
                 insert(tree, &keys);
+            }
+        }
+        for (root, keys) in numbers {
+            if let Some(tree) = trees.get_mut(&root) {
+                mark_number(tree, &keys);
             }
         }
         match stmt {
@@ -128,7 +173,7 @@ fn field_ty(name: &str, node: &Node, out: &mut Vec<ShapeDef>) -> Ty {
         return Ty::List(Box::new(inner));
     }
     if node.fields.is_empty() {
-        return Ty::Opt(Box::new(Ty::Str));
+        return Ty::Opt(Box::new(if node.number { Ty::Int("i64") } else { Ty::Str }));
     }
     define(name, node, out);
     Ty::Opt(Box::new(Ty::Model(name.to_owned())))
@@ -145,7 +190,13 @@ pub fn infer(unit: &str, method: &mut Method, out: &mut Vec<ShapeDef>) {
     let mut trees = BTreeMap::new();
     collect(&method.body, &mut roots, &mut trees, &prefix);
     let mut anon: Vec<(*const Expr, Node)> = Vec::new();
+    let mut anon_numbers: Vec<(*const Expr, Vec<Key>)> = Vec::new();
     walk_exprs(&method.body, &mut |e| {
+        if let Some(side) = compared_with_int(e)
+            && let Some(root) = anon_root(side)
+        {
+            anon_numbers.push((root as *const Expr, index_keys(side)));
+        }
         let Some(root) = anon_root(e) else { return };
         let mut keys = Vec::new();
         let mut cursor = e;
@@ -167,6 +218,11 @@ pub fn infer(unit: &str, method: &mut Method, out: &mut Vec<ShapeDef>) {
         };
         insert(&mut anon[slot].1, &keys);
     });
+    for (ptr, keys) in anon_numbers {
+        if let Some((_, node)) = anon.iter_mut().find(|(p, _)| *p == ptr) {
+            mark_number(node, &keys);
+        }
+    }
     for (root, node) in &trees {
         define(root, node, out);
     }

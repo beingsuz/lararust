@@ -749,6 +749,9 @@ pub fn prepare_all(schema: &mut Schema, exts: &mut [Ext]) -> Vec<Class> {
                         _ => None,
                     };
                     m.body = map_stmts(&m.body, &mut config);
+                    if m.returns.as_deref() == Some("Response") {
+                        m.returns = None;
+                    }
                     if m.returns.as_deref() == Some("bool|string") {
                         m.returns = Some("?string".into());
                         let mut ok = |e: &Expr| matches!(e, Expr::Bool(true)).then_some(Expr::Null);
@@ -1353,6 +1356,7 @@ fn shape_struct(def: &shapes::ShapeDef) -> String {
         match ty {
             Ty::List(_) => attrs.push("deserialize_with = \"crate::extensions::list\"".into()),
             Ty::Opt(inner) if **inner == Ty::Str => attrs.push("deserialize_with = \"crate::extensions::text\"".into()),
+            Ty::Opt(inner) if matches!(**inner, Ty::Int(_)) => attrs.push("deserialize_with = \"crate::extensions::number\"".into()),
             _ => {}
         }
         if !attrs.is_empty() {
@@ -1378,6 +1382,18 @@ fn body_struct(name: &str, fields: &[(String, String, String)]) -> String {
 
 const HTTP_RUNTIME: &str = "
 pub const NO_DATA: Option<&()> = None;
+
+pub fn rawurlencode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!(\"%{byte:02X}\"));
+        }
+    }
+    out
+}
 
 pub fn throw(response: laravel::http::client::Response) -> laravel::Result<laravel::http::client::Response> {
     if response.successful() {
@@ -1425,6 +1441,16 @@ pub fn text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<
         Scalar::Int(number) => Some(number.to_string()),
         Scalar::Float(number) => Some(number.to_string()),
         Scalar::Bool(flag) => Some(if flag { \"1\" } else { \"\" }.to_owned()),
+        Scalar::Other(_) => None,
+    })
+}
+
+pub fn number<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
+    Ok(match <Scalar as serde::Deserialize>::deserialize(deserializer)? {
+        Scalar::Text(text) => text.trim().parse().ok(),
+        Scalar::Int(number) => Some(number),
+        Scalar::Float(number) => Some(number as i64),
+        Scalar::Bool(flag) => Some(i64::from(flag)),
         Scalar::Other(_) => None,
     })
 }
