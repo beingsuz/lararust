@@ -164,7 +164,14 @@ enum Cmd {
     #[command(about = "Convert the PHP app's Blade templates into Jinja views with typed contexts")]
     NativeViews { php_app: PathBuf, rust_app: PathBuf },
     #[command(about = "Run the native generators in order: models, API, views and Livewire")]
-    Native { php_app: PathBuf, rust_app: PathBuf },
+    Native {
+        php_app: PathBuf,
+        rust_app: PathBuf,
+        #[arg(long)]
+        expect: Option<PathBuf>,
+        #[arg(long)]
+        write_expect: Option<PathBuf>,
+    },
     #[command(about = "Generate typed Livewire components, their views and page routes from the PHP app's components")]
     NativeLivewire { php_app: PathBuf, rust_app: PathBuf },
     #[command(about = "Render converted views in PHP and in the generated app with the same fixtures and compare")]
@@ -497,21 +504,33 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::NativeExtCheck { php_app, rust_app, scenarios } => {
             native::ext_check::print(&native::ext_check::run(&existing(&php_app)?, &existing(&rust_app)?, &scenarios)?)
         }
-        Cmd::Native { php_app, rust_app } => {
+        Cmd::Native { php_app, rust_app, expect, write_expect } => {
             let (php_app, rust_app) = (existing(&php_app)?, existing(&rust_app)?);
+            let mut manifest = native::expect::Collector::default();
             println!("== models");
-            native::print(&native::run(&php_app, &rust_app)?);
+            let models = native::run(&php_app, &rust_app)?;
+            native::print(&models);
+            manifest.models(&models);
             println!("\n== api");
-            native::http::print(&native::http::run(&php_app, &rust_app)?);
+            let api = native::http::run(&php_app, &rust_app)?;
+            native::http::print(&api);
+            manifest.api(&api);
             println!("\n== views");
-            native::views::print(&native::views::run(&php_app, &rust_app)?);
+            let views = native::views::run(&php_app, &rust_app)?;
+            native::views::print(&views);
+            manifest.views(&views);
             println!("\n== livewire");
-            native::livewire::print(&native::livewire::run(&php_app, &rust_app)?);
+            let livewire = native::livewire::run(&php_app, &rust_app)?;
+            native::livewire::print(&livewire);
+            manifest.livewire(&livewire);
             println!("\n== filament");
-            native::filament::print(&native::filament::run(&php_app, &rust_app)?);
+            let filament = native::filament::run(&php_app, &rust_app)?;
+            native::filament::print(&filament);
+            manifest.filament(&filament);
             println!("\n== session");
             native::session::print(&native::session::run(&php_app, &rust_app)?);
             println!("\n{}", codegen::PROXY_NOTE);
+            native::expect::check(&manifest, expect.as_deref(), write_expect.as_deref())?;
         }
         Cmd::NativeLivewire { php_app, rust_app } => {
             native::livewire::print(&native::livewire::run(&existing(&php_app)?, &existing(&rust_app)?)?)

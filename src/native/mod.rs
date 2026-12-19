@@ -7,6 +7,7 @@ mod clock;
 pub mod dialect;
 pub mod diff;
 mod events;
+pub mod expect;
 pub mod ext_check;
 mod extensions;
 pub mod filament;
