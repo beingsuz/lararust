@@ -528,10 +528,11 @@ impl Reader<'_> {
                 node.kind().starts_with("nullsafe"),
             ),
             "member_call_expression" | "nullsafe_member_call_expression" => {
-                let object = if node.kind().starts_with("nullsafe") {
-                    Box::new(Expr::Call(NULLSAFE.into(), vec![Arg { name: None, value: *sub("object") }]))
+                let object = sub("object");
+                let object = if node.kind().starts_with("nullsafe") && matches!(*object, Expr::Method(..)) {
+                    Box::new(Expr::Call(NULLSAFE.into(), vec![Arg { name: None, value: *object }]))
                 } else {
-                    sub("object")
+                    object
                 };
                 match field("name") {
                     Some(name) if name.kind() == "name" => Expr::Method(object, self.text(name), self.args(field("arguments"))),

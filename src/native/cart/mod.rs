@@ -27,6 +27,13 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
         Expr::Method(recv, name, args) if matches!(&**recv, Expr::Call(f, a) if f == super::ast::NULLSAFE && a.len() == 1) => Some(nullsafe(ctx, recv, name, args, want)),
         Expr::Call(f, args) if f == super::ast::NULLSAFE && args.len() == 1 => Some(ctx.expr(&args[0].value, want)),
         Expr::Method(recv, name, args) if name == "delete" && args.is_empty() => delete(ctx, recv),
+        Expr::Method(recv, name, args) if name == "exists" && args.is_empty() && matches!(probe(ctx, recv), Some(t) if matches!(t.base(), Ty::Model(m) if ctx.schema.model(m).is_some_and(|i| i.is_model))) => {
+            ctx.notes.insert(format!("{}: exists() on a loaded model asks whether its table has a row, which it does", ctx.model.name));
+            Some(ctx.expr(recv, None).map(|v| match v.ty {
+                Ty::Opt(_) => V::new(format!("{}.is_some()", v.wrapped()), Ty::Bool),
+                _ => V::new("true", Ty::Bool),
+            }))
+        }
         Expr::Method(recv, name, args) if name == "updateOrCreate" && matches!(&**recv, Expr::Method(..)) => match args.as_slice() {
             [Arg { value: Expr::Array(keys), .. }, Arg { value: Expr::Array(values), .. }] => {
                 super::events::intercept(ctx, e, want).or_else(|| update_or_create(ctx, recv, keys, values))
@@ -287,12 +294,16 @@ fn nullsafe(ctx: &mut Ctx<'_>, recv: &Expr, name: &str, args: &[Arg], want: Opti
     ctx.bind(&local, bound);
     let call = ctx.expr(&Expr::Method(Box::new(Expr::Var(local)), name.to_owned(), args.to_vec()), None);
     ctx.pop_scope();
-    let call = call?;
+    let call = match call {
+        Ok(call) if !matches!(call.ty, Ty::Query(_)) => call,
+        _ => return ctx.expr(&Expr::Method(Box::new(owner.clone()), name.to_owned(), args.to_vec()), want),
+    };
+    let binding = if call.code.contains("found") { "found" } else { "_" };
     let (some, ty) = match &call.ty {
         Ty::Opt(_) => (call.owned(), call.ty.clone()),
         other => (format!("Some({})", call.owned()), Ty::Opt(Box::new(other.owned()))),
     };
-    Ok(V::new(format!("match {source} {{\n    Some(found) => {some},\n    None => None,\n}}"), ty))
+    Ok(V::new(format!("match {source} {{\n    Some({binding}) => {some},\n    None => None,\n}}"), ty))
 }
 
 fn update_or_create(ctx: &mut Ctx<'_>, recv: &Expr, keys: &[(Option<Expr>, Expr)], values: &[(Option<Expr>, Expr)]) -> Option<Result<V, Gap>> {
