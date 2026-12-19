@@ -698,7 +698,7 @@
   "settings": {
    "theme_default_primary": "hsl(10, 50%, 40%)"
   },
-  "rust": "{ let mut v = serde_json::to_value(app::views::context::LayoutsColors::load().await?).unwrap(); v[\"ambient\"] = serde_json::to_value(app::views::context::Ambient::load(None, None, None, \"\".into(), \"http://localhost\".into(), \"http://localhost\".into()).await?).unwrap(); v }"
+  "rust": "{ let mut v = serde_json::to_value(app::views::context::LayoutsColors::load().await?).unwrap(); v[\"ambient\"] = serde_json::to_value(app::views::context::Ambient::load(None, None, None, \"\".into(), \"http://localhost\".into(), \"http://localhost\".into(), \"http://localhost\".into()).await?).unwrap(); v }"
  },
  {
   "name": "component form.input",
@@ -753,7 +753,7 @@
    "theme": "default",
    "default_currency": "USD"
   },
-  "rust": "{ let mut v = serde_json::to_value(app::views::context::Errors404::load().await?).unwrap(); v[\"ambient\"] = serde_json::to_value(app::views::context::Ambient::load(None, None, None, \"/\".into(), \"http://localhost\".into(), \"http://localhost\".into()).await?).unwrap(); v }",
+  "rust": "{ let mut v = serde_json::to_value(app::views::context::Errors404::load().await?).unwrap(); v[\"ambient\"] = serde_json::to_value(app::views::context::Ambient::load(None, None, None, \"/\".into(), \"http://localhost\".into(), \"http://localhost\".into(), \"http://localhost\".into()).await?).unwrap(); v }",
   "rows": [
    {
     "table": "currencies",
@@ -817,7 +817,7 @@
    "theme": "default",
    "default_currency": "USD"
   },
-  "rust": "{ let mut v = serde_json::to_value(app::views::context::Errors500::load().await?).unwrap(); v[\"ambient\"] = serde_json::to_value(app::views::context::Ambient::load(None, None, None, \"/\".into(), \"http://localhost\".into(), \"http://localhost\".into()).await?).unwrap(); v }",
+  "rust": "{ let mut v = serde_json::to_value(app::views::context::Errors500::load().await?).unwrap(); v[\"ambient\"] = serde_json::to_value(app::views::context::Ambient::load(None, None, None, \"/\".into(), \"http://localhost\".into(), \"http://localhost\".into(), \"http://localhost\".into()).await?).unwrap(); v }",
   "rows": [
    {
     "table": "currencies",
