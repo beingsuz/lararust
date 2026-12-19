@@ -1036,9 +1036,9 @@ impl<'a> Ctx<'a> {
                         ty @ Ty::Opt(_) => ("and_then", ty),
                         other => ("map", Ty::Opt(Box::new(other))),
                     };
-                    let _ = method;
+                    let some = if method == "and_then" { inner.code.clone() } else { format!("Some({})", inner.code) };
                     return Ok(V::new(
-                        format!("match {} {{\n    Some(m) => Some({}),\n    None => None,\n}}", owner.wrapped(), inner.code),
+                        format!("match {} {{\n    Some(m) => {some},\n    None => None,\n}}", owner.wrapped()),
                         if method == "and_then" { ty } else { ty },
                     ));
                 }
@@ -1212,6 +1212,7 @@ impl<'a> Ctx<'a> {
                     if v.code == "None" { v.code.clone() } else { format!("{}.as_ref()", v.wrapped()) }
                 }
                 _ if owned => v.owned(),
+                Ty::Model(_) if !v.place => format!("&{}", v.wrapped()),
                 Ty::Model(_) | Ty::StrRef => v.borrowed(),
                 _ if !ty.is_copy() => v.owned(),
                 _ => v.code.clone(),

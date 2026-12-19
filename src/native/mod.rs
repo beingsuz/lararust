@@ -667,7 +667,7 @@ fn class_file(schema: &Schema, info: &ModelInfo, plan: &classes::ClassPlan, clas
 
 fn models_in(ty: &Ty) -> Vec<String> {
     match ty {
-        Ty::Opt(inner) => models_in(inner),
+        Ty::Opt(inner) | Ty::List(inner) => models_in(inner),
         Ty::Model(m) | Ty::Models(m) => vec![m.clone()],
         _ => Vec::new(),
     }
