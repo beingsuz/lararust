@@ -255,6 +255,13 @@ impl Ctx<'_> {
     pub fn audit_columns(&self, model: &str, created: bool) -> Lowered<Vec<(String, String, Ty)>> {
         let probe = self.probe.models.iter().find(|m| m.short == model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
         let table = self.tables.get(&probe.table).ok_or_else(|| Gap::Unbound(probe.table.clone()))?;
+        let live: Vec<String> = self
+            .probe
+            .schema
+            .iter()
+            .find(|t| t.name == probe.table)
+            .map(|t| t.columns.iter().map(|c| c.name.clone()).collect())
+            .unwrap_or_else(|| table.columns.iter().map(|c| c.name.clone()).collect());
         let excluded = |prop: &str| -> Vec<String> {
             self.classes
                 .property(&format!("App\\Models\\{model}"), prop)
@@ -266,13 +273,13 @@ impl Ctx<'_> {
         }
         let exclude = excluded("auditExclude");
         let mut out = Vec::new();
-        for column in &table.columns {
-            if exclude.contains(&column.name) || (probe.timestamps && (column.name == "created_at" || column.name == "updated_at")) {
+        for column in &live {
+            if exclude.contains(column) || (probe.timestamps && (column == "created_at" || column == "updated_at")) {
                 continue;
             }
-            let (field, ty) = self.column(model, &column.name)?;
+            let (field, ty) = self.column(model, column)?;
             let _ = created;
-            out.push((column.name.clone(), field, ty));
+            out.push((column.clone(), field, ty));
         }
         Ok(out)
     }
