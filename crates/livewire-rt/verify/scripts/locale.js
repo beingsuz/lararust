@@ -1,0 +1,35 @@
+const { chromium } = require('playwright');
+const base = process.argv[2];
+const out = [];
+const norm = s => s.replace(/\s+/g, ' ').trim();
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  const text = async (selector) => norm(await page.locator(selector).first().innerText().catch(() => ''));
+  const settle = async () => { await page.waitForLoadState('networkidle'); await page.waitForTimeout(500); };
+  const record = async (step) => out.push({ step, url: page.url().replace(base, ''), body: await text('body') });
+  const choose = async (label) => {
+    const nav = page.locator('nav [wire\\:name="components.locale-switch"]').first();
+    await nav.locator('button').first().click();
+    await page.waitForTimeout(300);
+    await nav.locator('[x-ref=selectButton]').filter({ visible: true }).nth(label.index).click();
+    await page.waitForTimeout(300);
+    await Promise.all([page.waitForResponse(r => r.url().includes('/paymenter/update'), { timeout: 10000 }), nav.locator('li').filter({ hasText: label.text, visible: true }).first().click()]);
+    await settle();
+  };
+  await page.goto(base + '/'); await settle();
+  await record('home in english');
+  await choose({ index: 0, text: 'Deutsch' });
+  await record('home in german');
+  await page.goto(base + '/login'); await settle();
+  await record('login in german');
+  await choose({ index: 1, text: 'e2emxts32sl31' });
+  await record('currency switched');
+  await choose({ index: 0, text: 'English' });
+  await record('back to english');
+  out.push({ step: 'page errors', errors });
+  await browser.close();
+  console.log(JSON.stringify(out, null, 1));
+})();
