@@ -243,6 +243,7 @@ fn run_rust(rust_app: &Path, calls: &[String]) -> Result<Vec<Value>> {
     std::fs::write(rust_app.join("tests/native_diff.rs"), code)?;
     let output = Command::new("cargo")
         .args(["test", "--test", "native_diff", "--", "--nocapture"])
+        .env("RUST_MIN_STACK", "268435456")
         .current_dir(rust_app)
         .output()
         .context("running cargo test")?;
