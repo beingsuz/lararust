@@ -1,0 +1,23 @@
+[package]
+name = "filament-rt"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Native Filament panel server for Laravel for Rust applications"
+
+[lib]
+name = "filament"
+
+[dependencies]
+laravel-rust = { version = "0.4", default-features = false, features = ["minijinja"] }
+livewire-rt = { path = "../livewire-rt" }
+hex = "0.4"
+hmac = "0.13"
+indexmap = { version = "2", features = ["serde"] }
+md5 = "0.7"
+rand = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+
+[workspace]
