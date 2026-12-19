@@ -841,7 +841,7 @@
     "string"
    ]
   },
-  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"121\".parse().unwrap()), setup_fee: Some(\"12.10\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, Some(vat.clone()), None).await?.formatted",
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"121\".parse().unwrap()), setup_fee: Some(\"12.10\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, Some(Some(vat.clone())), None).await?.formatted",
   "php": "(new \\App\\Classes\\Price(['price' => '121', 'setup_fee' => '12.10', 'currency' => $cur], tax: $vat))->formatted"
  },
  {
@@ -877,7 +877,7 @@
     "string"
    ]
   },
-  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"100\".parse().unwrap()), setup_fee: Some(\"10\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, true, Some(vat.clone()), None).await?.formatted",
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"100\".parse().unwrap()), setup_fee: Some(\"10\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, true, Some(Some(vat.clone())), None).await?.formatted",
   "php": "(new \\App\\Classes\\Price(['price' => '100', 'setup_fee' => '10', 'currency' => $cur], apply_exclusive_tax: true, tax: $vat))->formatted"
  },
  {
@@ -913,7 +913,7 @@
     "string"
    ]
   },
-  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"100\".parse().unwrap()), setup_fee: None, currency: Some(cur.clone()), tax: None }), false, false, false, Some(vat.clone()), None).await?.formatted",
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"100\".parse().unwrap()), setup_fee: None, currency: Some(cur.clone()), tax: None }), false, false, false, Some(Some(vat.clone())), None).await?.formatted",
   "php": "(new \\App\\Classes\\Price(['price' => '100', 'currency' => $cur], tax: $vat))->formatted"
  },
  {
@@ -1062,7 +1062,7 @@
     "string"
    ]
   },
-  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"19.99\".parse().unwrap()), setup_fee: Some(\"5\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, true, Some(vat.clone()), None).await?.total_tax()",
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"19.99\".parse().unwrap()), setup_fee: Some(\"5\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, true, Some(Some(vat.clone())), None).await?.total_tax()",
   "php": "(new \\App\\Classes\\Price(['price' => '19.99', 'setup_fee' => '5', 'currency' => $cur], apply_exclusive_tax: true, tax: $vat))->total_tax"
  },
  {
@@ -1098,7 +1098,7 @@
     "string"
    ]
   },
-  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"19.99\".parse().unwrap()), setup_fee: Some(\"5\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, true, Some(vat.clone()), None).await?.subtotal()",
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"19.99\".parse().unwrap()), setup_fee: Some(\"5\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, true, Some(Some(vat.clone())), None).await?.subtotal()",
   "php": "(new \\App\\Classes\\Price(['price' => '19.99', 'setup_fee' => '5', 'currency' => $cur], apply_exclusive_tax: true, tax: $vat))->subtotal"
  },
  {
