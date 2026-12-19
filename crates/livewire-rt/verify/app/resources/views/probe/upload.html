@@ -1,0 +1,19 @@
+<div>
+    <input type="file" id="attachments" wire:model.live="attachments" multiple>
+    <textarea id="message" wire:model="message"></textarea>
+    <button id="save" wire:click="save">Save</button>
+    <ul id="pending">
+        <!--[if BLOCK]><![endif]-->{% for line in pending %}
+            <li>{{ line }}</li>
+        {% endfor %}<!--[if ENDBLOCK]><![endif]-->
+    </ul>
+    <!--[if BLOCK]><![endif]-->{% if preview %}
+        <img id="preview" src="{{ preview }}">
+    {% endif %}<!--[if ENDBLOCK]><![endif]-->
+    <ul id="stored">
+        <!--[if BLOCK]><![endif]-->{% for line in stored %}
+            <li>{{ line }}</li>
+        {% endfor %}<!--[if ENDBLOCK]><![endif]-->
+    </ul>
+    <p id="errors">{{ messages }}</p>
+</div>

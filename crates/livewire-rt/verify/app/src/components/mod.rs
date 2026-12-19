@@ -3,6 +3,7 @@ pub mod memo;
 pub mod paymenter;
 pub mod probes;
 pub mod synths;
+pub mod upload;
 
 use laravel::prelude::*;
 use laravel::view::Html;
@@ -18,6 +19,7 @@ livewire::components! {
         probes::Record,
         synths::Synths,
         memo::Memo,
+        upload::Upload,
         paymenter::Login,
         paymenter::Account,
         paymenter::InvoicesIndex,

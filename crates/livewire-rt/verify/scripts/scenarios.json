@@ -564,5 +564,115 @@
    ],
    "nohtml"
   ]
+ ],
+ "upload": [
+  [
+   "get",
+   "/probe/upload"
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "save",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "upload",
+   0,
+   "attachments",
+   [
+    [
+     "pixel.png",
+     "b64:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    ],
+    [
+     "notes.txt",
+     "hello world\n"
+    ]
+   ],
+   true
+  ],
+  [
+   "upload",
+   0,
+   "attachments",
+   [
+    [
+     "second.txt",
+     "second file"
+    ]
+   ],
+   true
+  ],
+  [
+   "remove",
+   0,
+   "attachments",
+   1
+  ],
+  [
+   "upload",
+   0,
+   "attachments",
+   [
+    [
+     "huge.bin",
+     "repeat:12700000:x"
+    ]
+   ],
+   true
+  ],
+  [
+   "upload",
+   0,
+   "attachments",
+   [
+    [
+     "big.log",
+     "repeat:10600000:y"
+    ]
+   ],
+   true
+  ],
+  [
+   "update",
+   0,
+   {
+    "message": "With files"
+   },
+   [
+    {
+     "method": "save",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "remove",
+   0,
+   "attachments",
+   2
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "save",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "query",
+   "select a.filename, a.mime_type, a.filesize, a.path, m.message from ticket_message_attachments a join ticket_messages m on m.id = a.ticket_message_id order by a.id",
+   3
+  ]
  ]
 }

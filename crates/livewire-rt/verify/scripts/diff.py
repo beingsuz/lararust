@@ -4,6 +4,28 @@ PHP = os.environ.get("LW_PHP", "http://127.0.0.1:8211")
 RUST = os.environ.get("LW_RUST", "http://127.0.0.1:8212")
 DATABASES = {PHP: os.environ.get("LW_PHP_DB", "/tmp/lw-php.sqlite"), RUST: os.environ.get("LW_RUST_DB", "/tmp/lw-rust.sqlite")}
 
+STORAGE = {PHP: os.environ.get("LW_PHP_STORAGE", ""), RUST: os.environ.get("LW_RUST_STORAGE", "")}
+
+def content_bytes(content):
+    import base64
+    if content.startswith("b64:"):
+        return base64.b64decode(content[4:])
+    if content.startswith("repeat:"):
+        _, count, char = content.split(":", 2)
+        return char.encode() * int(count)
+    return content.encode()
+
+def multipart(files):
+    import base64, uuid
+    boundary = uuid.uuid4().hex
+    body = b""
+    for name, content in files:
+        data = content_bytes(content)
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"files[]\"; filename=\"{name}\"\r\n"
+                 f"Content-Type: application/octet-stream\r\n\r\n").encode() + data + b"\r\n"
+    body += f"--{boundary}--\r\n".encode()
+    return body, boundary
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -49,7 +71,16 @@ class Client:
         self.order[index] = (name, comp["snapshot"])
         return {"status": res.status, "snapshot": json.loads(comp["snapshot"]), "effects": comp["effects"], "assets": out.get("assets")}
 
+def scrub(s):
+    s = s.replace(PHP, "BASE").replace(RUST, "BASE")
+    s = re.sub(r'[0-9a-f]{8}:(/?)[A-Za-z0-9]{40}\.bin', r'SIG:\1TMP.bin', s)
+    s = re.sub(r'[A-Za-z0-9]{40}\.bin', 'TMP.bin', s)
+    s = re.sub(r'expires=\d+', 'expires=E', s)
+    s = re.sub(r'signature=[0-9a-f]{64}', 'signature=S', s)
+    return s
+
 def norm_html(s):
+    s = scrub(s)
     s = re.sub(r'wire:snapshot="[^"]*"', 'wire:snapshot="S"', s)
     s = re.sub(r'wire:effects="[^"]*"', 'wire:effects="E"', s)
     s = re.sub(r'wire:id="[^"]*"', 'wire:id="I"', s)
@@ -58,9 +89,32 @@ def norm_html(s):
     s = re.sub(r'> <', '><', s)
     return s.strip()
 
+def upload(c, index, prop, files, multiple=True):
+    infos = [{"name": n, "size": len(content_bytes(b)), "type": ""} for n, b in files]
+    started = c.update(index, {}, [{"method": "_startUpload", "params": [prop, infos, multiple]}])
+    url = started["effects"]["dispatches"][0]["params"]["url"]
+    body, boundary = multipart(files)
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                                 "Accept": "application/json", "X-CSRF-TOKEN": c.token, "X-Requested-With": "XMLHttpRequest"})
+    try:
+        res = c.poster.open(req)
+        status, text = res.status, res.read().decode()
+    except urllib.error.HTTPError as e:
+        status, text = e.code, e.read().decode()
+    sent = {"status": status}
+    if status // 100 == 2:
+        paths = json.loads(text)["paths"]
+        sent["paths"] = paths
+        finished = c.update(index, {}, [{"method": "_finishUpload", "params": [prop, paths, multiple, True]}])
+    else:
+        if status == 422:
+            sent["errors"] = json.loads(text).get("errors")
+        finished = c.update(index, {}, [{"method": "_uploadErrored", "params": [prop, text if status == 422 else None, multiple]}])
+    return [started, sent, finished]
+
 def norm(value):
     if isinstance(value, str):
-        return value.replace(PHP, "BASE").replace(RUST, "BASE")
+        return scrub(value)
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
@@ -109,6 +163,30 @@ def run(scenario):
                 c.fresh()
                 c.get(step[1])
                 c.order = order
+                continue
+            if step[0] == "query":
+                import sqlite3, hashlib
+                db = sqlite3.connect(DATABASES[base])
+                rows = [list(r) for r in db.execute(step[1]).fetchall()]
+                db.close()
+                if len(step) > 2:
+                    for row in rows:
+                        data = open(os.path.join(STORAGE[base], row[step[2]]), "rb").read()
+                        row[step[2]] = hashlib.sha1(data).hexdigest()
+                steps.append({"query": step[1], "rows": rows})
+                continue
+            if step[0] == "remove":
+                _, index, prop, position = step
+                snapshot = json.loads(c.order[index][1])
+                items = snapshot["data"][prop][0]
+                if position >= len(items):
+                    steps.append({"remove": position, "missing": len(items)})
+                    continue
+                filename = items[position][0].split(":")[-1]
+                steps.append(norm(c.update(index, {}, [{"method": "_removeUpload", "params": [prop, filename]}])))
+                continue
+            if step[0] == "upload":
+                steps.append(norm(upload(c, *step[1:])))
                 continue
             if step[0] == "get":
                 c.path = step[1]
