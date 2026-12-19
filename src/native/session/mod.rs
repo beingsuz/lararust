@@ -51,6 +51,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let config = load(php_app, &php_env);
     let mut report = Report { driver: config.driver.clone(), cookie: config.cookie.clone(), ..Report::default() };
     report.shared = SHARED_DRIVERS.contains(&config.driver.as_str()) && config.serialization == "php";
+    expire_pages_like_php(rust_app)?;
     if !report.shared {
         report.notes.push(format!(
             "PHP keeps sessions with the `{}` driver and `{}` serialization, which the shared session layer doesn't read: the Rust app keeps its own session cookie, so signing in on one side doesn't sign in on the other",
@@ -209,6 +210,17 @@ fn write_env(rust_app: &Path, config: &PhpSession, php_env: &str) -> Result<()> 
         }
         std::fs::write(&path, env)?;
     }
+    Ok(())
+}
+
+fn expire_pages_like_php(rust_app: &Path) -> Result<()> {
+    let path = rust_app.join("src/app.rs");
+    let code = std::fs::read_to_string(&path)?;
+    if code.contains("TokenMismatch") {
+        return Ok(());
+    }
+    let errors = "Application::configure()\n        .with_errors(|errors, _| {\n            errors.status::<laravel::http::middleware::TokenMismatch>(419);\n        })\n";
+    std::fs::write(path, code.replacen("Application::configure()\n", errors, 1))?;
     Ok(())
 }
 
