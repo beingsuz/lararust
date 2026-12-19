@@ -66,6 +66,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     }
     let mut schema = Schema::build(&probe, &tables);
     schema.enums = enums;
+    schema.classes = app_classes(php_app);
     let mut report = Report::default();
     write_enums(&schema, rust_app, &mut report)?;
     let mut classes = BTreeMap::new();
@@ -119,6 +120,35 @@ fn load_enums(php_app: &Path) -> BTreeMap<String, Vec<(String, String)>> {
         }
     }
     enums
+}
+
+fn app_classes(php_app: &Path) -> BTreeMap<String, String> {
+    let mut classes = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(php_app.join("app/Classes")) else { return classes };
+    for entry in entries.flatten() {
+        let Ok(source) = std::fs::read_to_string(entry.path()) else { continue };
+        let Some(class) = ast::parse_class(&source) else { continue };
+        let Some(name) = entry.path().file_stem().map(|s| s.to_string_lossy().into_owned()) else { continue };
+        let untyped: Vec<String> = class.props.iter().filter(|(_, t)| t.is_none()).map(|(p, _)| format!("${p}")).collect();
+        let magic: Vec<&str> = class
+            .methods
+            .iter()
+            .map(|m| m.name.as_str())
+            .filter(|m| matches!(*m, "__get" | "__set" | "__call"))
+            .collect();
+        let mut reasons = Vec::new();
+        if !untyped.is_empty() {
+            reasons.push(format!("{} of {} properties have no declared type ({})", untyped.len(), class.props.len(), untyped.join(", ")));
+        }
+        if !magic.is_empty() {
+            reasons.push(format!("magic {}", magic.join(", ")));
+        }
+        if reasons.is_empty() {
+            reasons.push("typed app classes are not translated yet".into());
+        }
+        classes.insert(name, reasons.join("; "));
+    }
+    classes
 }
 
 fn write_enums(schema: &Schema, rust_app: &Path, report: &mut Report) -> Result<()> {

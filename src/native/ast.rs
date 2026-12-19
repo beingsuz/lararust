@@ -86,6 +86,7 @@ pub struct Const {
 
 #[derive(Debug, Clone, Default)]
 pub struct Class {
+    pub props: Vec<(String, Option<String>)>,
     pub methods: Vec<Method>,
     pub consts: Vec<Const>,
 }
@@ -132,6 +133,14 @@ pub fn parse_class(source: &str) -> Option<Class> {
             "method_declaration" => {
                 if let Some(method) = reader.method(member) {
                     out.methods.push(method);
+                }
+            }
+            "property_declaration" => {
+                let ty = member.child_by_field_name("type").map(|t| reader.text(t));
+                for element in named(member).filter(|c| c.kind() == "property_element") {
+                    if let Some(name) = element.child_by_field_name("name") {
+                        out.props.push((reader.var_name(name), ty.clone()));
+                    }
                 }
             }
             "const_declaration" => {

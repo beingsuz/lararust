@@ -502,7 +502,10 @@ impl<'a> Ctx<'a> {
             Expr::Ternary(c, None, otherwise) => self.elvis(c, otherwise, want),
             Expr::Cast(ty, inner) => self.cast(ty, inner),
             Expr::Closure(_) => Err(Gap::Unsupported("closure outside a query".into())),
-            Expr::New(class, _) => Err(Gap::Unbound(format!("new {class}"))),
+            Expr::New(class, _) => Err(match self.schema.classes.get(class.rsplit('\\').next().unwrap_or(class)) {
+                Some(reason) => Gap::Untyped(format!("new {class}: {reason}")),
+                None => Gap::Unbound(format!("new {class}")),
+            }),
             Expr::Name(name) => Err(Gap::Unbound(format!("constant {name}"))),
             Expr::Array(_) => Err(Gap::Untyped("array literal".into())),
             Expr::Assign(..) => Err(Gap::Unsupported("assignment inside an expression".into())),

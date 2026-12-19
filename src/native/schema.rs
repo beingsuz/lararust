@@ -55,6 +55,7 @@ impl ModelInfo {
 pub struct Schema {
     pub models: BTreeMap<String, ModelInfo>,
     pub enums: BTreeMap<String, Vec<(String, String)>>,
+    pub classes: BTreeMap<String, String>,
 }
 
 impl Schema {
@@ -121,6 +122,6 @@ impl Schema {
             }
             models.insert(info.name.clone(), info);
         }
-        Schema { models, enums: BTreeMap::new() }
+        Schema { models, enums: BTreeMap::new(), classes: BTreeMap::new() }
     }
 }
