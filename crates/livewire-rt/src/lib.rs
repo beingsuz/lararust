@@ -1,8 +1,110 @@
 mod checksum;
+mod component;
+mod config;
+mod cx;
+mod effects;
 mod html;
+mod http;
+mod lifecycle;
 pub mod pagination;
 mod php_json;
 mod wire;
 
+pub use component::{Component, PropertyError, State, UrlProperty};
+pub use config::Config;
+pub use cx::{Cx, ErrorBag};
+pub use effects::{Dispatch, Effects};
+pub use http::{LivewireServiceProvider, endpoint_prefix, update as update_endpoint};
+pub use lifecycle::{BoxFuture, Call, Mounted, Parent, Registry, mount, update};
 pub use pagination::{Links, Paginators};
+pub use livewire_rt_macros::{State, component};
 pub use wire::{Wire, WireError};
+
+#[doc(hidden)]
+pub mod __private {
+    pub use laravel::http::Request;
+    pub use laravel::view::View;
+    pub use laravel::{Error, Result};
+    use serde::Serialize;
+    use serde::de::DeserializeOwned;
+    pub use serde_json::{Map, Value};
+
+    pub fn returned<T: Serialize>(value: &T) -> Value {
+        serde_json::to_value(value).unwrap_or(Value::Null)
+    }
+
+    pub fn typed<T: DeserializeOwned>(value: &Value, name: &str) -> Result<T> {
+        serde_json::from_value(value.clone())
+            .or_else(|first| match value {
+                Value::String(s) => serde_json::from_str(s).map_err(|_| first),
+                _ => Err(first),
+            })
+            .map_err(|e| laravel::abort_with(500, format!("Invalid value for [{name}]: {e}")))
+    }
+
+    pub fn arg<T: DeserializeOwned>(params: &[Value], index: usize, name: &str) -> Result<T> {
+        typed(params.get(index).unwrap_or(&Value::Null), name)
+    }
+
+    pub fn named<T: DeserializeOwned>(params: &Map<String, Value>, names: &[&str]) -> Result<T> {
+        let value = names.iter().find_map(|name| params.get(*name)).unwrap_or(&Value::Null);
+        typed(value, names[0])
+    }
+}
+
+impl Mounted {
+    pub fn html(&self) -> laravel::view::Html {
+        laravel::view::Html::raw(self.html.clone())
+    }
+}
+
+#[macro_export]
+macro_rules! components {
+    ($vis:vis struct $name:ident { $($component:ty),* $(,)? }) => {
+        $vis struct $name;
+
+        impl $crate::Registry for $name {
+            fn mount<'a>(
+                request: &'a $crate::__private::Request,
+                name: &'a str,
+                params: $crate::__private::Map<String, $crate::__private::Value>,
+                parent: Option<$crate::Parent>,
+            ) -> $crate::BoxFuture<'a, $crate::__private::Result<Option<$crate::Mounted>>> {
+                Box::pin(async move {
+                    $(
+                        if name == <$component as $crate::State>::NAME {
+                            let component = <$component as Default>::default();
+                            return $crate::mount::<$component, Self>(request, component, params, parent).await.map(Some);
+                        }
+                    )*
+                    Ok(None)
+                })
+            }
+
+            fn update<'a>(
+                request: &'a $crate::__private::Request,
+                snapshot: $crate::__private::Map<String, $crate::__private::Value>,
+                updates: $crate::__private::Map<String, $crate::__private::Value>,
+                calls: Vec<$crate::Call>,
+            ) -> $crate::BoxFuture<'a, $crate::__private::Result<Option<(
+                $crate::__private::Map<String, $crate::__private::Value>,
+                $crate::Effects,
+            )>>> {
+                Box::pin(async move {
+                    let name = snapshot
+                        .get("memo")
+                        .and_then(|memo| memo.get("name"))
+                        .and_then(|name| name.as_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    $(
+                        if name == <$component as $crate::State>::NAME {
+                            return $crate::update::<$component, Self>(request, snapshot, updates, calls).await.map(Some);
+                        }
+                    )*
+                    Ok(None)
+                })
+            }
+        }
+    };
+}
