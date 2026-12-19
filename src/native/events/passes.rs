@@ -628,10 +628,44 @@ pub(super) const MORPH_IS: &str = "__morph_is";
 
 pub fn rewrite(mut class: Class, closed: &BTreeMap<String, Vec<String>>) -> Class {
     for method in &mut class.methods {
-        let body = dynamic_methods(&method.body, closed);
+        let body = coalesce_relations(&dynamic_methods(&method.body, closed));
         method.body = simplify(&morph_parents(&morph_tests(&fold_arrays(&each_loops(&body)))));
     }
     class
+}
+
+fn chain_root(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Method(r, _, _) | Expr::Prop(r, _, _) => match &**r {
+            Expr::Prop(owner, rel, _) if matches!(&**owner, Expr::Var(v) if v == "this") => Some(rel.clone()),
+            other => chain_root(other),
+        },
+        _ => None,
+    }
+}
+
+fn coalesce_relations(body: &[Stmt]) -> Vec<Stmt> {
+    map_stmts(body, &mut |e| {
+        let Expr::Closure(c) = e else { return None };
+        let Body::Expr(inner) = &c.body else { return None };
+        let Expr::Binary(op, value, fallback) = &**inner else { return None };
+        if op != "??" || !matches!(value.as_ref(), Expr::Method(..)) {
+            return None;
+        }
+        let rel = chain_root(value)?;
+        let local = format!("{rel}Related");
+        let target = Expr::Prop(Box::new(Expr::Var("this".into())), rel.clone(), false);
+        let shown = format!("{target:?}");
+        let replaced = map_expr(value, &mut |x| (format!("{x:?}") == shown).then(|| Expr::Var(local.clone())));
+        Some(Expr::Closure(ast::Closure {
+            params: c.params.clone(),
+            body: Body::Block(vec![
+                Stmt::Expr(Expr::Assign(Box::new(Expr::Var(local.clone())), Box::new(target))),
+                Stmt::If(vec![(Expr::Var(local), vec![Stmt::Return(Some(replaced))])], None),
+                Stmt::Return(Some((**fallback).clone())),
+            ]),
+        }))
+    })
 }
 
 fn concat_parts(e: &Expr, out: &mut Vec<Expr>) {

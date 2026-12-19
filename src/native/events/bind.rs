@@ -195,6 +195,29 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
                 Ok(value(format!("{{\n    let mut target = {target};\n    laravel::model::update!(target {{ {field} {op} {} }}).await?;\n}}", owned(&v)), Ty::Unit))
             })())
         }
+        Expr::Method(recv, name, args) if name == "with" && !args.is_empty() => {
+            let q = ctx.expr(recv, None).ok()?;
+            matches!(q.ty, Ty::Query(_)).then_some(Ok(q))
+        }
+        Expr::Method(recv, name, args) if name == "whereHas" && args.len() == 2 => {
+            let (Expr::Str(rel), Expr::Closure(c)) = (&args[0].value, &args[1].value) else { return None };
+            let q = ctx.expr(recv, None).ok()?;
+            let Ty::Query(model) = &q.ty else { return None };
+            Some(where_has(ctx, &q, &model.clone(), rel, c))
+        }
+        Expr::Method(recv, name, args) if name == "pluck" && args.len() == 2 => {
+            let (Expr::Str(v), Expr::Str(k)) = (&args[0].value, &args[1].value) else { return None };
+            let q = ctx.expr(recv, None).ok()?;
+            let Ty::Query(model) = &q.ty else { return None };
+            let info = ctx.schema.model(model)?;
+            let ((vf, vt), (kf, kt)) = (info.field(v)?, info.field(k)?);
+            ctx.is_async = true;
+            ctx.fallible = true;
+            Some(Ok(value(
+                format!("{}.get().await?.into_iter().map(|m| (m.{kf}, m.{vf})).collect::<indexmap::IndexMap<_, _>>()", wrap(&q)),
+                Ty::Map(Box::new(kt), Box::new(vt)),
+            )))
+        }
         Expr::Method(recv, name, args) if name == "lockForUpdate" && args.is_empty() => {
             let q = ctx.expr(recv, None).ok()?;
             let Ty::Query(_) = &q.ty else { return None };
@@ -327,6 +350,30 @@ pub(super) fn create(ctx: &mut Ctx<'_>, owner: &V, model: &str, items: &[(Option
     ctx.is_async = true;
     ctx.fallible = true;
     Ok(value(format!("laravel::model::create!({} {{ {} }}).await?", wrap(owner), fields.join(", ")), Ty::Model(model.to_owned())))
+}
+
+fn where_has(ctx: &mut Ctx<'_>, q: &V, model: &str, rel: &str, c: &super::ast::Closure) -> Result<V, Gap> {
+    let info = ctx.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
+    let relation = info.relation(rel).ok_or_else(|| Gap::Unbound(format!("{model}::{rel}")))?.clone();
+    let related = ctx.schema.model(&relation.related).ok_or_else(|| Gap::Unbound(relation.related.clone()))?.clone();
+    let (super::ast::Body::Block(body), [param]) = (&c.body, c.params.as_slice()) else {
+        return Err(Gap::Unsupported("whereHas() closure shape".into()));
+    };
+    let [super::ast::Stmt::Expr(Expr::Method(r, m, args))] = body.as_slice() else {
+        return Err(Gap::Unsupported("whereHas() closure with several statements".into()));
+    };
+    let (true, true, [Arg { value: Expr::Str(column), .. }, val]) = (matches!(&**r, Expr::Var(v) if *v == param.name), m == "where", args.as_slice()) else {
+        return Err(Gap::Unsupported("whereHas() closure that is not one where()".into()));
+    };
+    let (field, ty) = related.field(column).ok_or_else(|| Gap::Unbound(format!("{}::${column}", related.name)))?;
+    let v = ctx.expr(&val.value, Some(&ty))?;
+    let v = ctx.coerce(v, &ty)?;
+    ctx.uses.insert(ctx.schema.path(&related.name));
+    ctx.uses.insert(ctx.schema.path(model));
+    Ok(value(
+        format!("{}.has_where({model}::{}, {}::{field}.eq({}))", wrap(q), relation.field, related.name, owned(&v)),
+        q.ty.clone(),
+    ))
 }
 
 fn stateless(ctx: &mut Ctx<'_>, key: &str) -> Result<V, Gap> {
