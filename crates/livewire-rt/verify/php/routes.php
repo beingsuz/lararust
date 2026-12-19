@@ -1,0 +1,6 @@
+
+Route::get('/probe/counter', \App\Livewire\Probe\Counter::class);
+Route::get('/probe/form', \App\Livewire\Probe\Form::class);
+Route::get('/probe/host', \App\Livewire\Probe\Host::class);
+Route::get('/probe/pager', \App\Livewire\Probe\Pager::class);
+Route::get('/probe/record', \App\Livewire\Probe\Record::class);

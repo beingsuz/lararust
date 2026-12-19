@@ -1,0 +1,372 @@
+{
+ "counter": [
+  [
+   "get",
+   "/probe/counter?q=hello"
+  ],
+  [
+   "update",
+   0,
+   {
+    "name": "abc"
+   },
+   [
+    {
+     "method": "increment",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "add",
+     "params": [
+      "x"
+     ]
+    },
+    {
+     "method": "add",
+     "params": [
+      "y"
+     ]
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "rename",
+     "params": [
+      "hello"
+     ]
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {
+    "age": "42",
+    "flag": "1"
+   },
+   []
+  ],
+  [
+   "update",
+   0,
+   {
+    "age": ""
+   },
+   []
+  ],
+  [
+   "update",
+   0,
+   {
+    "items.0": "z"
+   },
+   []
+  ],
+  [
+   "update",
+   0,
+   {
+    "items.1": "__rm__"
+   },
+   []
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "notify",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "runJs",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "__dispatch",
+     "params": [
+      "bump",
+      {
+       "by": 3
+      }
+     ]
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "$refresh",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "nav",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "go",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {
+    "locked": "y"
+   },
+   []
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "missing",
+     "params": []
+    }
+   ]
+  ]
+ ],
+ "form": [
+  [
+   "get",
+   "/probe/form"
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "save",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {
+    "email": "nope",
+    "first_name": "ab"
+   },
+   [
+    {
+     "method": "save",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {
+    "email": "taken@example.com",
+    "first_name": "abc"
+   },
+   [
+    {
+     "method": "save",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {
+    "email": "ok@example.com"
+   },
+   [
+    {
+     "method": "save",
+     "params": []
+    }
+   ]
+  ]
+ ],
+ "host": [
+  [
+   "get",
+   "/probe/host"
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "again",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   1,
+   {},
+   [
+    {
+     "method": "click",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   2,
+   {},
+   [
+    {
+     "method": "click",
+     "params": []
+    }
+   ]
+  ]
+ ],
+ "pager": [
+  [
+   "get",
+   "/probe/pager"
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "nextPage",
+     "params": [
+      "page"
+     ]
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "gotoPage",
+     "params": [
+      4,
+      "page"
+     ]
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "previousPage",
+     "params": [
+      "page"
+     ]
+    }
+   ]
+  ],
+  [
+   "get",
+   "/probe/pager?page=3"
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "nextPage",
+     "params": [
+      "page"
+     ]
+    }
+   ]
+  ]
+ ],
+ "record": [
+  [
+   "get",
+   "/probe/record"
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "hit",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {
+    "invoice": "x"
+   },
+   []
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "hit",
+     "params": []
+    }
+   ]
+  ]
+ ]
+}
