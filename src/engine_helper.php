@@ -210,7 +210,13 @@ function run_sql(string $database, string $sql)
     global $pg;
     $pdo = connect($database);
     if ($pg) {
-        return $pdo->exec($sql);
+        $pdo->exec($sql);
+        $owned = "SELECT s.relname, t.relname, a.attname FROM pg_class s JOIN pg_depend d ON d.objid = s.oid JOIN pg_class t ON d.refobjid = t.oid JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid WHERE s.relkind = 'S'";
+        foreach ($pdo->query($owned)->fetchAll(PDO::FETCH_NUM) as [$sequence, $table, $column]) {
+            $max = '(SELECT MAX('.quote($column).') FROM '.quote($table).')';
+            $pdo->query("SELECT setval('".quote($sequence)."', COALESCE($max, 1), $max IS NOT NULL)");
+        }
+        return null;
     }
     $mode = $pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
     $pdo->exec("SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_BACKSLASH_ESCAPES')");
