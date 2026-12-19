@@ -25,6 +25,7 @@ pub struct Root {
 }
 
 pub struct Converted {
+    pub ambient: context::Tree,
     pub outputs: BTreeMap<String, String>,
     pub code: String,
     pub call: String,
@@ -80,7 +81,7 @@ impl<'a> Views<'a> {
         }
         let outputs = closure.outputs.into_iter().map(|(v, text)| (format!("{PREFIX}{v}"), prefix_includes(&text))).collect();
         let call = format!("{}::load({}).await?", context::struct_name(&name), args.join(", "));
-        Ok(Converted { outputs, code: emitted.code, call, view: name })
+        Ok(Converted { ambient: ambient_of(&closure.tree), outputs, code: emitted.code, call, view: name })
     }
 }
 
@@ -113,8 +114,16 @@ impl Views<'_> {
         if emitted.code.contains("auth_user: Option<&crate::models::User>") {
             args.push("auth_user".into());
         }
-        Ok(Converted { outputs: closure.outputs, code: emitted.code, call: format!("{}::load({}).await?", context::struct_name(name), args.join(", ")), view: name.to_owned() })
+        Ok(Converted { ambient: ambient_of(&closure.tree), outputs: closure.outputs, code: emitted.code, call: format!("{}::load({}).await?", context::struct_name(name), args.join(", ")), view: name.to_owned() })
     }
+}
+
+fn ambient_of(tree: &context::Tree) -> context::Tree {
+    let mut out = context::Tree::default();
+    if let Some(&id) = tree.roots.get("ambient") {
+        context::merge(tree, id, &mut out, None, "ambient");
+    }
+    out
 }
 
 fn uses_user(tree: &context::Tree, id: usize) -> bool {
@@ -166,6 +175,9 @@ fn component_source(source: &str, this_names: &BTreeSet<String>, paginated: &BTr
     }
     out.push_str(rest);
     let mut text = out;
+    for user in ["\\Illuminate\\Support\\Facades\\Auth::user()", "\\Auth::user()", "Auth::user()", "auth()->user()"] {
+        text = text.replace(user, "$authUser");
+    }
     for var in paginated {
         for (from, to) in [
             (format!("{{{{ ${var}->links() }}}}"), format!("@island('{}', ${var})", super::blade::LINKS)),

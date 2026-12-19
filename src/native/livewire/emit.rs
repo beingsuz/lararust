@@ -14,6 +14,7 @@ use super::{rules, types};
 use crate::naming::{ident, rust_string, snake};
 
 pub struct Unit {
+    pub ambient: super::super::views::context::Tree,
     pub records: BTreeSet<String>,
     pub rust: String,
     pub module: String,
@@ -244,6 +245,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
             this_names.insert(f.php.clone());
         }
     }
+    roots.push(Root { php: "authUser".into(), ty: T::Opt(Box::new(T::Model("User".into(), 0))), arg: "auth_user".into() });
     for func in class.funcs.iter().filter(|f| computed(f)) {
         let Some(callable) = callables.get(&func.method.name) else { continue };
         let call = format!("self.{}(cx).await?", callable.rust);
@@ -415,7 +417,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     }
     let lines = code.lines().count();
     let record_models = records.iter().map(|r| r.model.clone()).collect();
-    Ok(Unit { records: record_models, module: snake(&rust), rust, code, templates: converted.outputs, layout, notes, lines })
+    Ok(Unit { ambient: converted.ambient, records: record_models, module: snake(&rust), rust, code, templates: converted.outputs, layout, notes, lines })
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -52,7 +52,7 @@ struct PageRoute {
 }
 
 pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
-    super::views::run(php_app, rust_app)?;
+    let mut ambient = super::views::run(php_app, rust_app)?.ambient;
     let models = super::run(php_app, rust_app)?;
     let probe: Probe = serde_json::from_str(&std::fs::read_to_string(rust_app.join(".lararust/probe.json"))?)?;
     let found = super::views::discover(php_app);
@@ -114,7 +114,19 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         report.outcomes.push(Outcome { class: class.fqcn.clone(), name, php_lines, result: outcome });
     }
     let page = views.page().map_err(|gap| anyhow::anyhow!("layouts.app for Livewire pages: {}: {}", gap.category(), gap.detail()))?;
+    for tree in units.iter().map(|(u, _)| &u.ambient).chain(std::iter::once(&page.ambient)) {
+        if let Some(&id) = tree.roots.get("ambient") {
+            super::views::context::merge(tree, id, &mut ambient, None, "ambient");
+        }
+    }
     write(rust_app, &probe, &models.schema, &units, &page)?;
+    if let Ok(code) = super::views::context::emit_ambient(&ambient, &models.schema) {
+        let path = rust_app.join("src/views/context.rs");
+        let current = std::fs::read_to_string(&path)?;
+        if let Some(at) = current.find("#[derive(Debug, Clone, serde::Serialize)]\npub struct Ambient {") {
+            std::fs::write(&path, format!("{}{code}", &current[..at]))?;
+        }
+    }
     Ok(report)
 }
 
