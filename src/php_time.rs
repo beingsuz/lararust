@@ -44,8 +44,9 @@ const EDITS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-pub fn apply(rust_app: &Path) -> Result<()> {
+pub fn apply(php_app: &Path, rust_app: &Path) -> Result<()> {
     precision_zero(rust_app)?;
+    shared_env(php_app, rust_app)?;
     let manifest = rust_app.join("Cargo.toml");
     let patch = format!("{CRATE} = {{ path = \"{VENDORED}\" }}\n");
     let cargo = std::fs::read_to_string(&manifest)?;
@@ -77,6 +78,70 @@ pub fn apply(rust_app: &Path) -> Result<()> {
     }
     cargo = cargo.replacen("[patch.crates-io]\n", &format!("[patch.crates-io]\n{patch}"), 1);
     std::fs::write(&manifest, cargo)?;
+    Ok(())
+}
+
+fn env_value(env: &str, key: &str) -> Option<String> {
+    env.lines()
+        .find_map(|line| line.strip_prefix(&format!("{key}=")))
+        .map(|value| value.trim().trim_matches('"').to_owned())
+}
+
+fn set_env(env: &mut String, key: &str, value: &str) {
+    let line = format!("{key}={value}");
+    match env.lines().position(|l| l.starts_with(&format!("{key}="))) {
+        Some(i) => {
+            let mut lines: Vec<String> = env.lines().map(str::to_owned).collect();
+            lines[i] = line;
+            *env = format!("{}\n", lines.join("\n"));
+        }
+        None => {
+            if !env.is_empty() && !env.ends_with('\n') {
+                env.push('\n');
+            }
+            env.push_str(&line);
+            env.push('\n');
+        }
+    }
+}
+
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('_') && !out.is_empty() {
+            out.push('_');
+        }
+    }
+    out.trim_end_matches('_').to_owned()
+}
+
+fn shared_env(php_app: &Path, rust_app: &Path) -> Result<()> {
+    let php = std::fs::read_to_string(php_app.join(".env")).unwrap_or_default();
+    let php_store = env_value(&php, "CACHE_STORE").unwrap_or_else(|| "file".to_owned());
+    let php_prefix = env_value(&php, "CACHE_PREFIX").unwrap_or_else(|| format!("{}_cache_", slug(&env_value(&php, "APP_NAME").unwrap_or_else(|| "laravel".to_owned()))));
+    let php_table = env_value(&php, "DB_CACHE_TABLE").filter(|t| !t.is_empty()).unwrap_or_else(|| "cache".to_owned());
+    for file in [".env", ".env.example"] {
+        let path = rust_app.join(file);
+        let Ok(mut env) = std::fs::read_to_string(&path) else { continue };
+        let name = slug(&env_value(&env, "APP_NAME").unwrap_or_else(|| "laravel".to_owned()));
+        let shared_sessions = env_value(&env, "SESSION_DRIVER").as_deref() == Some("database")
+            && env_value(&env, "SESSION_TABLE").is_none_or(|t| t.is_empty() || t == "sessions");
+        if shared_sessions {
+            set_env(&mut env, "SESSION_DRIVER", "cookie");
+        }
+        if env_value(&env, "SESSION_COOKIE").is_none_or(|c| c.is_empty()) {
+            set_env(&mut env, "SESSION_COOKIE", &format!("{name}_rs_session"));
+        }
+        if env_value(&env, "CACHE_PREFIX").is_none_or(|p| p.is_empty() || p == php_prefix) {
+            set_env(&mut env, "CACHE_PREFIX", &format!("{name}_rs_cache_"));
+        }
+        set_env(&mut env, "PHP_CACHE_STORE", &php_store);
+        set_env(&mut env, "PHP_CACHE_PREFIX", &php_prefix);
+        set_env(&mut env, "PHP_CACHE_TABLE", &php_table);
+        std::fs::write(&path, env)?;
+    }
     Ok(())
 }
 

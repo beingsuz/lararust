@@ -32,7 +32,7 @@ pub fn scaffold(php_app: &Path, rust_app: &Path, skeleton: &Path, probe: &Probe)
         notes: Vec::new(),
     };
     patch_project(php_app, rust_app)?;
-    crate::php_time::apply(rust_app)?;
+    crate::php_time::apply(php_app, rust_app)?;
 
     let migrations = migrations::load_all(php_app)?;
     let tables = migrations::replay(&migrations);

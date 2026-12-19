@@ -61,7 +61,7 @@ struct Emitted {
 }
 
 pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
-    crate::php_time::apply(rust_app)?;
+    crate::php_time::apply(php_app, rust_app)?;
     let saved = rust_app.join(".lararust/probe.json");
     let mut probe: Probe = if saved.exists() {
         serde_json::from_str(&std::fs::read_to_string(&saved)?).context("reading probe.json")?
