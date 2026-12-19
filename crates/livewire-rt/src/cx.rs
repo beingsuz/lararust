@@ -36,6 +36,28 @@ impl Http {
     }
 }
 
+impl Http {
+    pub(crate) fn original(&self, route: &OriginalRoute) -> Request {
+        let mut parts = self.parts.clone();
+        let query = parts.uri.query().map(|query| format!("?{query}")).unwrap_or_default();
+        let path = format!("/{}", route.path.trim_start_matches('/'));
+        if let Ok(uri) = format!("{path}{query}").parse() {
+            parts.uri = uri;
+        }
+        if let Ok(method) = route.method.parse() {
+            parts.method = method;
+        }
+        Request::from_http(laravel::axum::http::Request::from_parts(parts, laravel::axum::body::Body::empty()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OriginalRoute {
+    pub path: String,
+    pub method: String,
+    pub uri: Option<String>,
+}
+
 impl Deref for Http {
     type Target = Request;
 

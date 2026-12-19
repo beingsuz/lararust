@@ -1,4 +1,6 @@
+use std::future::Future;
 use std::marker::PhantomData;
+use std::sync::{Arc, OnceLock};
 
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
@@ -9,7 +11,8 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::config::{self, Config};
-use crate::cx::Http;
+use crate::cx::{Http, OriginalRoute};
+use crate::lifecycle::BoxFuture;
 use crate::lifecycle::{Call, Registry, verify};
 use crate::{html, php_json};
 
@@ -44,6 +47,51 @@ fn valid_structure(snapshot: &Map<String, Value>) -> bool {
         && memo.and_then(|m| m.get("name")).is_some_and(Value::is_string)
 }
 
+type GuardFn = dyn Fn(Request, OriginalRoute) -> BoxFuture<'static, laravel::Result<Option<Response>>> + Send + Sync;
+
+#[derive(Clone)]
+struct Guard {
+    routes: Option<Vec<String>>,
+    run: Arc<GuardFn>,
+}
+
+static GUARDS: OnceLock<Vec<Guard>> = OnceLock::new();
+
+fn original_route(memo: &Value) -> Option<OriginalRoute> {
+    let uri = match memo.get("route") {
+        Some(Value::Object(route)) => Some(route.get("uri")?.as_str()?.to_owned()),
+        Some(Value::Null) | None => None,
+        Some(_) => return None,
+    };
+    Some(OriginalRoute {
+        path: memo.get("path")?.as_str()?.to_owned(),
+        method: memo.get("method")?.as_str()?.to_owned(),
+        uri,
+    })
+}
+
+async fn apply_persistent_middleware(request: &Http, route: &OriginalRoute) -> laravel::Result<Option<Response>> {
+    let Some(uri) = &route.uri else {
+        return Ok(None);
+    };
+    for guard in GUARDS.get().into_iter().flatten() {
+        if guard.routes.as_ref().is_some_and(|routes| !routes.iter().any(|r| r.trim_matches('/') == uri.trim_matches('/'))) {
+            continue;
+        }
+        if let Some(response) = (guard.run)(request.original(route), route.clone()).await? {
+            return Ok(Some(response));
+        }
+    }
+    Ok(None)
+}
+
+pub async fn authenticate<U: laravel::auth::Authenticatable>(request: Request, _route: OriginalRoute) -> laravel::Result<Option<Response>> {
+    use laravel::axum::extract::FromRequestParts;
+    let (mut parts, _) = request.into_http().into_parts();
+    laravel::auth::Authenticated::<U>::from_request_parts(&mut parts, &()).await?;
+    Ok(None)
+}
+
 pub async fn update<R: Registry>(request: Request) -> laravel::Result<Response> {
     let request = Http::new(request);
     let body = request.content().cloned().or_abort(404)?;
@@ -53,6 +101,7 @@ pub async fn update<R: Registry>(request: Request) -> laravel::Result<Response> 
     }
     let key = request.encrypter()?.key().to_vec();
     let mut components = Vec::with_capacity(payload.components.len());
+    let mut last_route = None;
     for component in payload.components {
         let snapshot: Map<String, Value> = serde_json::from_str(&component.snapshot).map_err(|_| laravel::abort(404))?;
         if !valid_structure(&snapshot) {
@@ -67,6 +116,13 @@ pub async fn update<R: Registry>(request: Request) -> laravel::Result<Response> 
         }
         if memo.get("origin").and_then(Value::as_str) != Some(request.origin().as_str()) {
             return Err(laravel::abort(404));
+        }
+        let route = original_route(memo).ok_or_else(|| laravel::abort(404))?;
+        if last_route.as_ref() != Some(&route) {
+            if let Some(response) = apply_persistent_middleware(&request, &route).await? {
+                return Ok(response);
+            }
+            last_route = Some(route);
         }
         let (snapshot, effects) = R::update(&request, snapshot, component.updates, component.calls)
             .await?
@@ -131,13 +187,14 @@ fn scripts() -> Result<JinjaValue, laravel::view::minijinja::Error> {
 
 pub struct LivewireServiceProvider<R> {
     config: Config,
+    guards: Vec<Guard>,
     progress_color: String,
     registry: PhantomData<fn() -> R>,
 }
 
 impl<R: Registry> LivewireServiceProvider<R> {
     pub fn new() -> Self {
-        Self { config: Config::default(), progress_color: "#2299dd".into(), registry: PhantomData }
+        Self { config: Config::default(), guards: Vec::new(), progress_color: "#2299dd".into(), registry: PhantomData }
     }
 
     pub fn update_uri(mut self, uri: impl Into<String>) -> Self {
@@ -164,6 +221,31 @@ impl<R: Registry> LivewireServiceProvider<R> {
         self.progress_color = color.into();
         self
     }
+
+    pub fn persistent_middleware<F, Fut>(self, routes: &[&str], guard: F) -> Self
+    where
+        F: Fn(Request, OriginalRoute) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = laravel::Result<Option<Response>>> + Send + 'static,
+    {
+        self.guard(Some(routes.iter().map(|route| (*route).to_owned()).collect()), guard)
+    }
+
+    pub fn persistent_middleware_everywhere<F, Fut>(self, guard: F) -> Self
+    where
+        F: Fn(Request, OriginalRoute) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = laravel::Result<Option<Response>>> + Send + 'static,
+    {
+        self.guard(None, guard)
+    }
+
+    fn guard<F, Fut>(mut self, routes: Option<Vec<String>>, guard: F) -> Self
+    where
+        F: Fn(Request, OriginalRoute) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = laravel::Result<Option<Response>>> + Send + 'static,
+    {
+        self.guards.push(Guard { routes, run: Arc::new(move |request, route| Box::pin(guard(request, route))) });
+        self
+    }
 }
 
 impl<R: Registry> Default for LivewireServiceProvider<R> {
@@ -181,6 +263,7 @@ impl<R: Registry> ServiceProvider for LivewireServiceProvider<R> {
         }
         let uri = config.update_uri.clone();
         config::set(config);
+        let _ = GUARDS.set(self.guards.clone());
         app.routing().web(move |route| {
             route.post(&uri, update::<R>);
         });
