@@ -839,9 +839,10 @@ impl<'a> Ctx<'a> {
             && !self.params.iter().any(|p| p.php == var)
         {
             self.fallible = true;
-            let name = owner.code.clone();
+            let outer = owner.code.clone();
+            let name = format!("{}_row", outer.trim_start_matches("r#"));
             self.declare(var, V::place(name.clone(), *inner));
-            let mut lines = vec![format!("let Some(mut {name}) = {name}.clone() else {{\n    return Err(laravel::Error::msg(\"Attempt to assign property \\\"{field}\\\" on null\"));\n}};")];
+            let mut lines = vec![format!("let Some(mut {name}) = {outer}.clone() else {{\n    return Err(laravel::Error::msg(\"Attempt to assign property \\\"{field}\\\" on null\"));\n}};")];
             lines.extend(self.write_on_local(var, field, value)?);
             return Ok(lines);
         }

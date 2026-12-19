@@ -65,9 +65,12 @@ pub fn cookie_queue(ctx: &mut Ctx<'_>, args: &[Arg]) -> Option<Result<V, Gap>> {
                 Ok(v) => v,
                 Err(gap) => return Some(Err(gap)),
             };
-            let value = match value.ty {
+            let value = match &value.ty {
                 Ty::Ulid | Ty::Uuid | Ty::Int(_) => format!("{}.to_string()", value.wrapped()),
                 Ty::Str | Ty::StrRef => value.owned(),
+                Ty::Opt(inner) if matches!(**inner, Ty::Ulid | Ty::Uuid | Ty::Int(_)) => {
+                    format!("{}.ok_or_else(|| laravel::Error::msg(\"Attempt to read property on null\"))?.to_string()", value.wrapped())
+                }
                 other => return Some(Err(Gap::Untyped(format!("cookie value {other}")))),
             };
             let minutes = match ctx.expr(&minutes.value, Some(&Ty::Int("i64"))) {
