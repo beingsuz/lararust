@@ -390,7 +390,7 @@ pub(super) fn create(ctx: &mut Ctx<'_>, owner: &V, model: &str, items: &[(Option
         let Some(Expr::Str(column)) = key else { return Err(Gap::Unsupported("create() with a computed column".into())) };
         let (rust, ty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
         let v = ctx.expr(val, Some(&ty))?;
-        let v = ctx.coerce(v, &ty)?;
+        let v = ctx.insert_value(v, &ty, column)?;
         fields.push(format!("{rust}: {}", owned(&v)));
     }
     ctx.is_async = true;

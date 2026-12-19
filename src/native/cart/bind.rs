@@ -126,6 +126,17 @@ pub const SUPPORT: &str = "#[derive(Debug, thiserror::Error)]
 #[error(\"{0}\")]
 pub struct DisplayException(pub String);
 
+pub fn json_column_text(value: &serde_json::Value) -> laravel::Result<Option<String>> {
+    match value {
+        serde_json::Value::String(text) => Ok(Some(text.clone())),
+        serde_json::Value::Number(number) => Ok(Some(number.to_string())),
+        serde_json::Value::Bool(true) => Ok(Some(\"1\".to_owned())),
+        serde_json::Value::Bool(false) => Ok(Some(String::new())),
+        serde_json::Value::Null => Ok(None),
+        _ => Err(laravel::Error::msg(\"Array to string conversion\")),
+    }
+}
+
 pub fn locale() -> String {
     laravel::context::get_hidden(\"locale\").unwrap_or_else(|| std::env::var(\"APP_LOCALE\").unwrap_or_else(|_| \"en\".to_owned()))
 }

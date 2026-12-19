@@ -35,6 +35,9 @@ impl Gap {
 
 pub(crate) type Lowered<T> = Result<T, Gap>;
 
+pub const TRANSACTION: &str = "__transaction";
+pub const ROLLED_BACK: &str = "__rolled_back";
+
 pub(crate) trait Hook {
     fn method(&self, _cx: &mut Ctx<'_>, _recv: &Expr, _name: &str, _args: &[Arg]) -> Option<Lowered<V>> {
         None
@@ -410,7 +413,14 @@ impl<'a> Ctx<'a> {
 
     fn stmt(&mut self, stmt: &Stmt, tail: bool) -> Lowered<Vec<String>> {
         match stmt {
+            Stmt::Return(Some(Expr::Call(f, args))) if f == ROLLED_BACK && args.is_empty() => Ok(vec!["return Ok(None);".into()]),
             Stmt::Return(value) => self.ret_stmt(value.as_ref(), tail),
+            Stmt::Expr(Expr::Call(f, args)) if f == TRANSACTION => self.manual_transaction(args),
+            Stmt::Expr(Expr::Static(class, name, args)) if class.trim_start_matches('\\').rsplit('\\').next() == Some("DB") && name == "beginTransaction" && args.is_empty() => {
+                self.is_async = true;
+                self.fallible = true;
+                Ok(vec!["let mut transaction = laravel::db::begin().await?;".into()])
+            }
             Stmt::Expr(Expr::Assign(target, value)) => self.assign(target, value),
             Stmt::Expr(Expr::AssignOp(op, target, value)) => self.assign_op(op, target, value),
             Stmt::Expr(Expr::Method(recv, name, args))
@@ -452,10 +462,20 @@ impl<'a> Ctx<'a> {
                 }
                 self.if_stmt(arms, otherwise.as_deref())
             }
-            Stmt::Try(body, catches) => self.try_stmt(body, catches),
+            Stmt::Try(body, catches) => self.try_stmt(body, catches, tail),
             Stmt::Foreach(subject, key, value, body) => {
                 if let Some(key) = key {
                     let map = self.expr(subject, None)?;
+                    if matches!(map.ty.base(), Ty::Json) {
+                        let source = if map.ty.is_opt() { format!("{}.as_ref().and_then(|v| v.as_object())", map.wrapped()) } else { format!("{}.as_object()", map.wrapped()) };
+                        let (kname, vname) = (ident(key), ident(value));
+                        self.scopes.push(BTreeMap::new());
+                        self.declare(key, V::place(kname.clone(), Ty::Str));
+                        self.declare(value, V::place(vname.clone(), Ty::Json));
+                        let block = self.block(body);
+                        self.scopes.pop();
+                        return Ok(vec![format!("for ({kname}, {vname}) in {source}.into_iter().flatten() {}", block?)]);
+                    }
                     let Ty::Map(k, v) = map.ty.clone() else {
                         return Err(Gap::Untyped(format!("foreach with keys over {}", map.ty)));
                     };
@@ -469,9 +489,17 @@ impl<'a> Ctx<'a> {
                 }
                 let list = self.expr(subject, None)?;
                 let item = ident(value);
-                let element = match list.ty.clone() {
-                    Ty::Models(model) => Ty::Model(model),
-                    Ty::List(inner) => *inner,
+                let (element, flatten) = match list.ty.clone() {
+                    Ty::Models(model) => (Ty::Model(model), ""),
+                    Ty::List(inner) => (*inner, ""),
+                    Ty::Opt(inner) if matches!(*inner, Ty::Models(_)) => {
+                        let Ty::Models(model) = *inner else { unreachable!() };
+                        (Ty::Model(model), ".flatten()")
+                    }
+                    Ty::Opt(inner) if matches!(*inner, Ty::List(_)) => {
+                        let Ty::List(element) = *inner else { unreachable!() };
+                        (*element, ".flatten()")
+                    }
                     other => return Err(Gap::Untyped(format!("foreach over {other}"))),
                 };
                 self.scopes.push(BTreeMap::new());
@@ -480,7 +508,7 @@ impl<'a> Ctx<'a> {
                 let block = self.block(body);
                 self.loops -= 1;
                 self.scopes.pop();
-                Ok(vec![format!("for {item} in {}.iter() {}", list.wrapped(), block?)])
+                Ok(vec![format!("for {item} in {}.iter(){flatten} {}", list.wrapped(), block?)])
             }
             Stmt::While(cond, body) => {
                 if let Expr::Var(name) = cond
@@ -502,6 +530,7 @@ impl<'a> Ctx<'a> {
                 Ok(vec![format!("while {c} {block}")])
             }
             Stmt::Unsupported(kind) if kind == "break statement" && self.loops > 0 => Ok(vec!["break;".into()]),
+            Stmt::Unsupported(kind) if kind == "continue statement" && self.loops > 0 => Ok(vec!["continue;".into()]),
             Stmt::Unsupported(kind) => Err(Gap::Unsupported(kind.clone())),
         }
     }
@@ -628,6 +657,9 @@ impl<'a> Ctx<'a> {
                 {
                     match &**value {
                         Expr::Cast(kind, _) if matches!(kind.as_str(), "float" | "double") => found.push(Ty::Float),
+                        Expr::Static(class, method, _) if method == "create" && self.schema.model(class.rsplit('\\').next().unwrap_or(class)).is_some_and(|m| m.is_model) => {
+                            found.push(Ty::Model(class.rsplit('\\').next().unwrap_or(class).to_owned()));
+                        }
                         _ => {
                             if let Ok(v) = self.expr(value, None) {
                                 found.push(v.ty);
@@ -637,6 +669,14 @@ impl<'a> Ctx<'a> {
                 }
                 Stmt::If(arms, otherwise) => {
                     for body in arms.iter().map(|(_, b)| b).chain(otherwise.iter()) {
+                        self.assigned_tys(body, name, found);
+                    }
+                }
+                Stmt::Try(body, _) => self.assigned_tys(body, name, found),
+                Stmt::Expr(Expr::Call(f, args)) if f == TRANSACTION => {
+                    if let Some(Arg { value: Expr::Closure(closure), .. }) = args.first()
+                        && let Body::Block(body) = &closure.body
+                    {
                         self.assigned_tys(body, name, found);
                     }
                 }
@@ -793,6 +833,18 @@ impl<'a> Ctx<'a> {
 
     fn write_on_local(&mut self, var: &str, field: &str, value: &Expr) -> Lowered<Vec<String>> {
         let owner = self.lookup(var).ok_or_else(|| Gap::Untyped(format!("${var}")))?;
+        if let Ty::Opt(inner) = owner.ty.clone()
+            && matches!(&*inner, Ty::Model(m) if self.schema.model(m).is_some_and(|i| i.is_model))
+            && self.depth > 0
+            && !self.params.iter().any(|p| p.php == var)
+        {
+            self.fallible = true;
+            let name = owner.code.clone();
+            self.declare(var, V::place(name.clone(), *inner));
+            let mut lines = vec![format!("let Some(mut {name}) = {name}.clone() else {{\n    return Err(laravel::Error::msg(\"Attempt to assign property \\\"{field}\\\" on null\"));\n}};")];
+            lines.extend(self.write_on_local(var, field, value)?);
+            return Ok(lines);
+        }
         let Ty::Model(model) = owner.ty.clone() else {
             return Err(Gap::Unsupported(format!("writing ->{field} of {}", owner.ty)));
         };
@@ -838,7 +890,70 @@ impl<'a> Ctx<'a> {
         Ok(format!("laravel::model::update!({} {{ {} }}).await?;", owner.code, fields.join(", ")))
     }
 
-    fn try_stmt(&mut self, body: &[Stmt], catches: &[(Vec<String>, Option<String>, Vec<Stmt>)]) -> Lowered<Vec<String>> {
+    fn manual_transaction(&mut self, args: &[Arg]) -> Lowered<Vec<String>> {
+        let [Arg { value: Expr::Closure(closure), .. }, Arg { value: Expr::Array(names), .. }] = args else {
+            return Err(Gap::Unsupported("transaction marker shape".into()));
+        };
+        let Body::Block(body) = &closure.body else { return Err(Gap::Unsupported("transaction marker shape".into())) };
+        let names: Vec<String> = names.iter().filter_map(|(_, v)| if let Expr::Str(s) = v { Some(s.clone()) } else { None }).collect();
+        let (saved_returns, saved_ret) = (std::mem::take(&mut self.returns), self.ret.take());
+        self.depth += 1;
+        self.scopes.push(BTreeMap::new());
+        let lines = self.body(body);
+        let escaping: Option<Vec<V>> = names.iter().map(|n| self.lookup(n)).collect();
+        self.scopes.pop();
+        self.depth -= 1;
+        self.returns = saved_returns;
+        self.ret = saved_ret;
+        self.is_async = true;
+        self.fallible = true;
+        let lines = lines?;
+        let escaping = escaping.ok_or_else(|| Gap::Untyped("a local the transaction hands to the code after its commit".into()))?;
+        let codes: Vec<String> = escaping.iter().map(|v| v.code.clone()).collect();
+        for (name, v) in names.iter().zip(&escaping) {
+            self.declare(name, V::place(v.code.clone(), v.ty.clone()));
+        }
+        let tuple = if codes.len() == 1 { codes[0].clone() } else { format!("({})", codes.join(", ")) };
+        let inner: Vec<String> = lines.iter().map(|l| indent(l, 1)).collect();
+        Ok(vec![
+            format!("let Some({tuple}) = transaction\n    .scope(async |_tx| {{\n{}\n        Ok(Some({tuple}))\n    }})\n    .await? else {{\n    transaction.rollback().await?;\n    return Ok(());\n}};", inner.iter().map(|l| indent(l, 1)).collect::<Vec<_>>().join("\n")),
+            "transaction.commit().await?;".into(),
+        ])
+    }
+
+    fn try_value(&mut self, name: &str, value: &Expr, display: bool, var: Option<&str>, handler: &[Stmt]) -> Lowered<Vec<String>> {
+        let (async_before, fallible_before) = (self.is_async, self.fallible);
+        self.is_async = false;
+        self.fallible = false;
+        let v = self.expr(value, None);
+        let inner_async = self.is_async;
+        self.is_async = async_before || inner_async;
+        self.fallible = fallible_before;
+        let v = v?;
+        let ty = v.ty.owned();
+        let code = if v.place && !v.ty.is_copy() { format!("{}.clone()", v.code) } else { v.code.clone() };
+        let attempt = if inner_async {
+            format!("let attempt: laravel::Result<{ty}> = async {{ Ok({code}) }}.await;")
+        } else {
+            format!("let attempt: laravel::Result<{ty}> = (|| Ok({code}))();")
+        };
+        self.scopes.push(BTreeMap::new());
+        let error = var.map(ident).unwrap_or_else(|| "error".to_owned());
+        if let Some(v) = var {
+            self.declare(v, V::place(error.clone(), Ty::Other("laravel::Error".into())));
+        }
+        let handler = self.block(handler);
+        self.scopes.pop();
+        let handler = handler?;
+        let handler = handler.trim_start_matches('{').trim_end_matches('}').trim_end();
+        let rethrow = if display { format!("\n        if {error}.downcast_ref::<crate::support::DisplayException>().is_none() {{\n            return Err({error});\n        }}") } else { String::new() };
+        let local = ident(name);
+        self.declare(name, V::place(local.clone(), ty));
+        self.fallible = true;
+        Ok(vec![attempt, format!("let {local} = match attempt {{\n    Ok(value) => value,\n    Err({error}) => {{{rethrow}{}\n    }}\n}};", handler.replace("\n", "\n    "))])
+    }
+
+    fn try_stmt(&mut self, body: &[Stmt], catches: &[(Vec<String>, Option<String>, Vec<Stmt>)], tail: bool) -> Lowered<Vec<String>> {
         let [(types, var, handler)] = catches else {
             return Err(Gap::Unsupported("try with several catch clauses".into()));
         };
@@ -847,8 +962,19 @@ impl<'a> Ctx<'a> {
         if !broad && !display {
             return Err(Gap::Unsupported(format!("catching only {}", types.join("|"))));
         }
-        if body.iter().any(|s| matches!(s, Stmt::Return(_)) || matches!(s, Stmt::Expr(Expr::Assign(t, _)) if matches!(&**t, Expr::Var(v) if self.lookup(v).is_none()))) {
+        if let [Stmt::Expr(Expr::Assign(target, value))] = body
+            && let Expr::Var(name) = &**target
+            && self.lookup(name).is_none()
+            && matches!(handler.last(), Some(Stmt::Return(_)))
+        {
+            return self.try_value(name, value, display, var.as_deref(), handler);
+        }
+        let contained = tail && self.ret.as_ref().is_none_or(|r| *r == Ty::Unit);
+        if !contained && body.iter().any(|s| matches!(s, Stmt::Return(_)) || matches!(s, Stmt::Expr(Expr::Assign(t, _)) if matches!(&**t, Expr::Var(v) if self.lookup(v).is_none()))) {
             return Err(Gap::Unsupported("try body that returns or declares locals".into()));
+        }
+        if contained {
+            self.scopes.push(BTreeMap::new());
         }
         let (async_before, fallible_before) = (self.is_async, self.fallible);
         self.is_async = false;
@@ -856,6 +982,9 @@ impl<'a> Ctx<'a> {
         self.depth += 1;
         let lines = self.body(body);
         self.depth -= 1;
+        if contained {
+            self.scopes.pop();
+        }
         let inner_async = self.is_async;
         self.is_async = async_before || inner_async;
         self.fallible = fallible_before;
@@ -934,6 +1063,14 @@ impl<'a> Ctx<'a> {
     }
 
     fn assign_op(&mut self, op: &str, target: &Expr, value: &Expr) -> Lowered<Vec<String>> {
+        if matches!(op, "+" | "-" | "*" | "/" | ".")
+            && let Expr::Prop(recv, _, false) = target
+            && let Expr::Var(var) = &**recv
+            && var != "this"
+            && self.lookup(var).is_some_and(|v| matches!(v.ty.base(), Ty::Model(m) if self.schema.model(m).is_some_and(|i| i.is_model)))
+        {
+            return self.assign(target, &Expr::Binary(op.to_owned(), Box::new(target.clone()), Box::new(value.clone())));
+        }
         let place = match target {
             Expr::Var(name) if name != "this" => self.lookup(name).ok_or_else(|| Gap::Untyped(format!("${name}")))?,
             Expr::Prop(recv, field, _) if matches!(&**recv, Expr::Var(v) if v == "this") && !self.model.is_model => {
@@ -1030,7 +1167,9 @@ impl<'a> Ctx<'a> {
         let fresh: Vec<(String, Option<usize>)> = own.into_iter().map(|(name, n)| (name.clone(), self.assigned.insert(name, n))).collect();
         self.depth += 1;
         self.scopes.push(BTreeMap::new());
+        let outer_narrowed: Vec<String> = self.narrowed.keys().filter(|k| k.contains("->")).cloned().collect();
         let result = self.body(stmts);
+        self.narrowed.retain(|k, _| !k.contains("->") || outer_narrowed.contains(k));
         self.scopes.pop();
         self.depth -= 1;
         for (name, before) in fresh {
@@ -1299,7 +1438,7 @@ impl<'a> Ctx<'a> {
             lowered.push((c, v));
         }
         let ty = lowered[0].1.ty.clone();
-        if ty == current.ty || lowered.iter().any(|(_, v)| v.ty != ty) {
+        if ty == current.ty || current.ty == Ty::Opt(Box::new(ty.clone())) || lowered.iter().any(|(_, v)| v.ty != ty) {
             return Ok(None);
         }
         let fallback = match (&current.ty, &ty) {
@@ -1321,7 +1460,10 @@ impl<'a> Ctx<'a> {
     fn guard(&mut self, stmt: &Stmt, rest: &[Stmt]) -> Lowered<Option<String>> {
         let Stmt::If(arms, None) = stmt else { return Ok(None) };
         let [(cond, body)] = arms.as_slice() else { return Ok(None) };
-        let Some(Stmt::Return(_) | Stmt::Expr(Expr::Throw(_))) = body.last() else { return Ok(None) };
+        let continues = matches!(body.last(), Some(Stmt::Unsupported(kind)) if kind == "continue statement") && self.loops > 0;
+        if !continues && !matches!(body.last(), Some(Stmt::Return(_) | Stmt::Expr(Expr::Throw(_)))) {
+            return Ok(None);
+        }
         let tested = match cond {
             Expr::Unary(op, inner) if op == "!" => Some(&**inner),
             Expr::Call(f, args) if f == "is_null" && args.len() == 1 => Some(&args[0].value),
@@ -1365,6 +1507,31 @@ impl<'a> Ctx<'a> {
             let rest_check = self.stmt(&check, false)?.join("\n");
             return Ok(Some(format!("let Some({rust}) = {rust} else {{\n    {ret}\n}};\n{rest_check}")));
         }
+        let unset = match cond {
+            Expr::Binary(op, l, r) if op == "||" && matches!(&**r, Expr::Binary(eq, a, b) if eq == "===" && matches!(&**b, Expr::Null) && matches!(&**l, Expr::Unary(_, i) if matches!(&**i, Expr::Call(f, x) if f == "isset" && x.len() == 1 && format!("{:?}", x[0].value) == format!("{a:?}")))) => &**l,
+            other => other,
+        };
+        if let Expr::Unary(op, inner) = unset
+            && op == "!"
+            && let Expr::Call(f, args) = &**inner
+            && f == "isset"
+            && let [Arg { value: Expr::Prop(owner, field, false), .. }] = args.as_slice()
+            && let Expr::Var(var) = &**owner
+            && var != "this"
+            && body.len() == 1
+            && !rest.is_empty()
+            && let Ok(read) = self.expr(&args[0].value, None)
+            && let Ty::Opt(inner) = read.ty.clone()
+        {
+            self.depth += 1;
+            let ret = self.stmt(&body[0], false);
+            self.depth -= 1;
+            let ret = ret?.join(" ");
+            let local = format!("{}_{}", ident(var).trim_start_matches("r#"), snake(field));
+            let source = if inner.is_copy() || !read.place { read.code.clone() } else { format!("{}.clone()", read.code) };
+            self.narrowed.insert(format!("{var}->{field}"), V::place(local.clone(), *inner));
+            return Ok(Some(format!("let Some({local}) = {source} else {{\n    {ret}\n}};")));
+        }
         let (field, zero) = match cond {
             Expr::Call(f, args) if f == "empty" || f == "is_null" => match args.as_slice() {
                 [Arg { value: Expr::Prop(recv, field, _), .. }] if matches!(&**recv, Expr::Var(v) if v == "this") => {
@@ -1403,6 +1570,12 @@ impl<'a> Ctx<'a> {
     }
 
     pub fn expr(&mut self, e: &Expr, want: Option<&Ty>) -> Lowered<V> {
+        if let Expr::Prop(recv, name, _) = e
+            && let Expr::Var(var) = &**recv
+            && let Some(v) = self.narrowed.get(&format!("{var}->{name}"))
+        {
+            return Ok(v.clone());
+        }
         if let Some(v) = super::extensions::intercept(self, e, want) {
             return v;
         }
@@ -1567,6 +1740,11 @@ impl<'a> Ctx<'a> {
     }
 
     fn prop(&mut self, recv: &Expr, name: &str, nullsafe: bool) -> Lowered<V> {
+        if let Expr::Var(var) = recv
+            && let Some(v) = self.narrowed.get(&format!("{var}->{name}"))
+        {
+            return Ok(v.clone());
+        }
         if matches!(recv, Expr::Var(v) if v == "this") {
             self.this()?;
             if let Some(v) = self.narrowed.get(name) {
@@ -1725,6 +1903,9 @@ impl<'a> Ctx<'a> {
             let ty = sig.params[i].1.clone();
             if ty == Ty::Unit {
                 continue;
+            }
+            if matches!(ty.base(), Ty::Int(_) | Ty::Bool | Ty::Float) {
+                self.refine_param(expr, &ty);
             }
             values.push(self.arg_value(expr, &ty)?);
         }
@@ -2457,6 +2638,11 @@ impl<'a> Ctx<'a> {
             self.uses.insert(format!("crate::enums::{short}"));
             return Ok(V::new(format!("{short}::{name}"), Ty::Enum(short.to_owned())));
         }
+        if name == "class"
+            && let Some((fqcn, _)) = self.schema.by_fqcn.iter().find(|(fqcn, key)| **key == short && fqcn.starts_with("App\\Models\\"))
+        {
+            return Ok(V::new(rust_string(fqcn), Ty::StrRef));
+        }
         let model = self.model_named(class).ok_or_else(|| Gap::Unbound(format!("{class}::{name}")))?;
         let (ty, _) = model
             .consts
@@ -2534,6 +2720,35 @@ impl<'a> Ctx<'a> {
                 let v = self.text(&needle.value)?;
                 let needle = if v.ty == Ty::Str { format!("{}.as_str()", v.wrapped()) } else { v.code };
                 Ok(V::new(format!("crate::support::{table}.iter().any(|(key, _)| *key == {needle})"), Ty::Bool))
+            }
+            "array_search" if !matches!(args, [_, Arg { value: Expr::Call(config, _), .. }] if config == "config") => {
+                let [needle, list] = args else { return Err(Gap::Unsupported("array_search arity".into())) };
+                let list = self.expr(&list.value, None)?;
+                let Ty::List(item) = list.ty.clone() else { return Err(Gap::Untyped(format!("array_search over {}", list.ty))) };
+                let v = self.expr(&needle.value, None)?;
+                let test = match (&v.ty, &*item) {
+                    (a, b) if a == b && a.is_copy() => format!("*item == {}", v.code),
+                    (Ty::Opt(a), b) if **a == *b && b.is_copy() => format!("Some(*item) == {}", v.code),
+                    (Ty::Str | Ty::StrRef, Ty::Str) => format!("*item == {}", v.code),
+                    (a, b) => return Err(Gap::Untyped(format!("array_search of {a} in a list of {b}"))),
+                };
+                Ok(V::new(format!("{}.iter().position(|item| {test})", list.wrapped()), Ty::Opt(Box::new(Ty::Int("usize")))))
+            }
+            "array_column" => {
+                let [list, Arg { value: Expr::Str(column), .. }] = args else { return Err(Gap::Untyped("array_column of a computed column".into())) };
+                let list = self.expr(&list.value, None)?;
+                let model = match list.ty.clone() {
+                    Ty::Models(model) => model,
+                    Ty::List(item) if matches!(*item, Ty::Model(_)) => {
+                        let Ty::Model(model) = *item else { unreachable!() };
+                        model
+                    }
+                    other => return Err(Gap::Untyped(format!("array_column over {other}"))),
+                };
+                let info = self.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
+                let (field, ty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
+                let read = if ty.is_copy() { format!("m.{field}") } else { format!("m.{field}.clone()") };
+                Ok(V::new(format!("{}.iter().map(|m| {read}).collect::<Vec<_>>()", list.wrapped()), Ty::List(Box::new(ty))))
             }
             "array_search" => {
                 let [needle, Arg { value: Expr::Call(config, cargs), .. }] = args else {
@@ -3114,6 +3329,22 @@ impl<'a> Ctx<'a> {
 
     fn binary(&mut self, op: &str, l: &Expr, r: &Expr, want: Option<&Ty>) -> Lowered<V> {
         match op {
+            "instanceof" => {
+                let v = self.expr(l, None)?;
+                let class = match r {
+                    Expr::Name(name) | Expr::Var(name) => name.clone(),
+                    Expr::ClassConst(name, _) => name.clone(),
+                    _ => return Err(Gap::Untyped("instanceof a computed class".into())),
+                };
+                let short = class.trim_start_matches('\\').rsplit('\\').next().unwrap_or(&class).to_owned();
+                match (&v.ty, short.as_str()) {
+                    (Ty::Other(t), "DisplayException") if t == "laravel::Error" => {
+                        Ok(V::op(format!("{}.downcast_ref::<crate::support::DisplayException>().is_some()", v.wrapped()), Ty::Bool))
+                    }
+                    (Ty::Other(t), "Exception" | "Throwable") if t == "laravel::Error" => Ok(V::new("true", Ty::Bool)),
+                    (ty, _) => Err(Gap::Untyped(format!("{ty} instanceof {short}"))),
+                }
+            }
             "." => {
                 let mut parts = Vec::new();
                 flatten_concat(l, &mut parts);
@@ -3517,6 +3748,7 @@ impl<'a> Ctx<'a> {
                 Ty::Int("i64"),
             )),
             (Ty::Bool, _) => Ok(V::op(self.truthy(&v)?, Ty::Bool)),
+            (Ty::Int(_), Ty::Opt(inner)) if matches!(**inner, Ty::Int(_)) => Ok(V::new(format!("{}.map_or(0, |v| v as i64)", v.wrapped()), Ty::Int("i64"))),
             (a, b) => Err(Gap::Untyped(format!("({a}) cast of {b}"))),
         }
     }
@@ -3534,6 +3766,20 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    pub fn insert_value(&mut self, v: V, to: &Ty, column: &str) -> Lowered<V> {
+        match (&v.ty, to) {
+            (Ty::Opt(inner), Ty::Int(k)) if matches!(**inner, Ty::Int(_)) => {
+                self.fallible = true;
+                Ok(V::new(format!("({}.ok_or_else(|| laravel::Error::msg(\"NOT NULL constraint failed: {column}\"))? as {k})", v.wrapped()), to.clone()))
+            }
+            (Ty::Str | Ty::StrRef, Ty::Int(k)) => {
+                self.fallible = true;
+                Ok(V::new(format!("{}.trim().parse::<{k}>().map_err(|e| laravel::Error::msg(e.to_string()))?", v.wrapped()), to.clone()))
+            }
+            _ => self.coerce(v, to),
+        }
+    }
+
     pub fn coerce(&mut self, v: V, to: &Ty) -> Lowered<V> {
         if v.place
             && matches!((&v.ty, to), (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Infer && **b != Ty::Infer)
@@ -3546,6 +3792,11 @@ impl<'a> Ctx<'a> {
             (a, b) if a == b => Ok(v),
             (Ty::StrRef, Ty::Str) => Ok(V::new(v.owned(), Ty::Str)),
             (Ty::Str, Ty::StrRef) => Ok(V { ty: Ty::StrRef, code: if v.place { v.code.clone() } else { v.code.clone() }, ..v }),
+            (Ty::Json, Ty::Str | Ty::Opt(_)) if matches!(to.base(), Ty::Str) => {
+                self.fallible = true;
+                let text = format!("crate::support::json_column_text(&{})?", v.wrapped());
+                Ok(V::new(if to.is_opt() { text } else { format!("{text}.unwrap_or_default()") }, to.clone()))
+            }
             (Ty::Zoned, Ty::Timestamp) => Ok(V::new(format!("{}.timestamp()", v.wrapped()), Ty::Timestamp)),
             (Ty::Int(_), Ty::Int(k)) => Ok(V::op(format!("{} as {k}", v.wrapped()), Ty::Int(k))),
             (Ty::Int(_), Ty::Float) => Ok(V::op(format!("{} as f64", v.wrapped()), Ty::Float)),
@@ -3828,6 +4079,13 @@ fn count_assignments(stmts: &[Stmt], out: &mut BTreeMap<String, usize>) {
                 count_assignments(body, out);
                 for (_, _, b) in catches {
                     count_assignments(b, out);
+                }
+            }
+            Stmt::Expr(Expr::Call(f, args)) if f == TRANSACTION => {
+                if let Some(Arg { value: Expr::Closure(closure), .. }) = args.first()
+                    && let Body::Block(body) = &closure.body
+                {
+                    count_assignments(body, out);
                 }
             }
             _ => {}

@@ -251,6 +251,11 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let mut seed = extensions::seed();
     seed.extend(event_seed);
     let mut state = lower_all(&schema, &units, &mut report, seed);
+    for (key, sig) in &state.signatures {
+        if let Some(unit) = key.strip_suffix(&format!("::{}", events::FIELDS)) {
+            report.signatures.insert((unit.to_owned(), events::FIELDS.to_owned()), (sig.clone(), None));
+        }
+    }
     let mut class_mods = Vec::new();
     for (app, plan, class, info, pending) in &class_units {
         if plan.blocked.is_some() {
