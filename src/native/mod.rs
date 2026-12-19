@@ -34,6 +34,7 @@ pub struct Report {
     pub signatures: BTreeMap<(String, String), (Signature, Option<String>)>,
     pub schema: Schema,
     pub dirs: BTreeMap<String, String>,
+    pub dir_totals: BTreeMap<String, usize>,
     pub notes: BTreeSet<String>,
 }
 
@@ -177,6 +178,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         let mut pending: Pending<'_> = Vec::new();
         for method in &class.methods {
             report.total += 1;
+            *report.dir_totals.entry(app.dir.clone()).or_default() += 1;
             report.dirs.insert(info.name.clone(), app.dir.clone());
             if let Some(gap) = &plan.blocked {
                 report.skipped.push((info.name.clone(), method.name.clone(), gap.clone()));
@@ -789,6 +791,7 @@ fn plan_unit<'c>(schema: &Schema, info: &ModelInfo, class: &'c Class, report: &m
     let mut pending: Pending<'c> = Vec::new();
     for method in &class.methods {
         report.total += 1;
+        *report.dir_totals.entry(info.dir.clone()).or_default() += 1;
         match classify(info, method) {
             Kind::Relation => {
                 if info.relation(&method.name).is_some() {
@@ -1427,6 +1430,30 @@ pub fn print(report: &Report) {
         "Lines: {php} PHP -> {rust} Rust ({:.2} Rust per PHP line)",
         if php == 0 { 0.0 } else { rust as f64 / php as f64 }
     );
+    let dir_of = |unit: &str| report.dirs.get(unit).cloned().unwrap_or_else(|| "app/Models".into());
+    println!("\nBy directory:");
+    for (dir, total) in &report.dir_totals {
+        let emitted: Vec<_> = report.emitted.iter().filter(|e| dir_of(&e.0) == *dir).collect();
+        let php: usize = emitted.iter().map(|e| e.2).sum();
+        let rust: usize = emitted.iter().map(|e| e.3).sum();
+        let mut cats: BTreeMap<&str, usize> = BTreeMap::new();
+        for (_, _, gap) in report.skipped.iter().filter(|s| dir_of(&s.0) == *dir) {
+            *cats.entry(gap.category()).or_default() += 1;
+        }
+        let skipped: usize = cats.values().sum();
+        let cats: Vec<String> = cats.iter().map(|(c, n)| format!("{c} {n}")).collect();
+        let extra = if dir == "app/Models" {
+            format!(", relationships {}, hooks mapped {}", report.relations, report.hooks.len())
+        } else {
+            String::new()
+        };
+        println!(
+            "  {dir}: methods {total}, emitted {}{extra}, skipped {skipped} ({}), lines {php} PHP -> {rust} Rust ({:.2})",
+            emitted.len(),
+            cats.join(", "),
+            if php == 0 { 0.0 } else { rust as f64 / php as f64 }
+        );
+    }
     let mut by_category: BTreeMap<&str, usize> = BTreeMap::new();
     let mut by_reason: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (model, method, gap) in &report.skipped {
