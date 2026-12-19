@@ -169,6 +169,32 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
             let Ty::Query(model) = owner.ty.clone() else { return None };
             Some(create(ctx, &owner, &model, items))
         }
+        Expr::Method(recv, name, args) if (name == "increment" || name == "decrement") && matches!(args.as_slice(), [Arg { value: Expr::Str(_), .. }, _]) => {
+            let [Arg { value: Expr::Str(column), .. }, amount] = args.as_slice() else { return None };
+            let owner = ctx.expr(recv, None).ok()?;
+            let (model, target) = match &owner.ty {
+                Ty::Model(m) => (m.clone(), owned(&owner)),
+                Ty::Opt(inner) if matches!(&**inner, Ty::Model(_)) => {
+                    let Ty::Model(m) = &**inner else { unreachable!() };
+                    (m.clone(), format!("{}.ok_or_else(|| laravel::Error::msg(\"Call to a member function {name}() on null\"))?", wrap(&owner)))
+                }
+                _ => return None,
+            };
+            let info = ctx.schema.model(&model).filter(|i| i.is_model)?;
+            let Some((field, ty)) = info.field(column) else { return Some(Err(Gap::Unbound(format!("{model}::${column}")))) };
+            let inner_ty = match ty {
+                Ty::Opt(inner) => *inner,
+                other => other,
+            };
+            Some((|| {
+                let v = ctx.expr(&amount.value, Some(&inner_ty))?;
+                let v = ctx.coerce(v, &inner_ty)?;
+                ctx.is_async = true;
+                ctx.fallible = true;
+                let op = if name == "increment" { "+=" } else { "-=" };
+                Ok(value(format!("{{\n    let mut target = {target};\n    laravel::model::update!(target {{ {field} {op} {} }}).await?;\n}}", owned(&v)), Ty::Unit))
+            })())
+        }
         Expr::Method(recv, name, args) if name == "lockForUpdate" && args.is_empty() => {
             let q = ctx.expr(recv, None).ok()?;
             let Ty::Query(_) = &q.ty else { return None };
@@ -181,13 +207,20 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
                 return (v.ty == Ty::Other("laravel::Error".into())).then(|| Ok(value(format!("{}.to_string()", v.code), Ty::Str)));
             }
             let owner = ctx.expr(recv, None).ok()?;
-            let Ty::Model(model) = &owner.ty else { return None };
-            let rel = ctx.schema.model(model)?.relation(name)?.clone();
+            let (model, base) = match &owner.ty {
+                Ty::Model(model) => (model.clone(), wrap(&owner)),
+                Ty::Opt(inner) if matches!(&**inner, Ty::Model(_)) => {
+                    let Ty::Model(model) = &**inner else { unreachable!() };
+                    ctx.fallible = true;
+                    (model.clone(), format!("{}.as_ref().ok_or_else(|| laravel::Error::msg(\"Call to a member function {name}() on null\"))?", wrap(&owner)))
+                }
+                _ => return None,
+            };
+            let rel = ctx.schema.model(&model)?.relation(name)?.clone();
             if rel.kind == "MorphTo" {
                 return None;
             }
-            ctx.uses.insert(ctx.schema.path(&rel.related));
-            Some(Ok(value(format!("{}.{}()", wrap(&owner), rel.field), Ty::Query(rel.related))))
+            Some(Ok(value(format!("{base}.{}()", rel.field), Ty::Query(rel.related))))
         }
         Expr::Call(f, args) if f == MORPH_AS => {
             let [Arg { value: Expr::Prop(owner, rel, _), .. }, Arg { value: Expr::Str(class), .. }] = args.as_slice() else { return None };
