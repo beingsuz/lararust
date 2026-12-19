@@ -134,6 +134,37 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
             let Ty::Query(model) = owner.ty.clone() else { return None };
             Some(create(ctx, &owner, &model, items))
         }
+        Expr::Method(recv, name, args) if args.is_empty() && !matches!(&**recv, Expr::Var(v) if v == "this") => {
+            if name == "getMessage" {
+                let Expr::Var(_) = &**recv else { return None };
+                let v = ctx.expr(recv, None).ok()?;
+                return (v.ty == Ty::Other("laravel::Error".into())).then(|| Ok(value(format!("{}.to_string()", v.code), Ty::Str)));
+            }
+            let owner = ctx.expr(recv, None).ok()?;
+            let Ty::Model(model) = &owner.ty else { return None };
+            let rel = ctx.schema.model(model)?.relation(name)?.clone();
+            if rel.kind == "MorphTo" {
+                return None;
+            }
+            ctx.uses.insert(ctx.schema.path(&rel.related));
+            Some(Ok(value(format!("{}.{}()", wrap(&owner), rel.field), Ty::Query(rel.related))))
+        }
+        Expr::Binary(op, l, r) if matches!(op.as_str(), "==" | "===" | "!=" | "!==") && matches!(&**r, Expr::ClassConst(_, c) if c == "class") => {
+            let Expr::ClassConst(class, _) = &**r else { return None };
+            let key = unit_key(ctx, class).or_else(|| ctx.schema.model(class.trim_start_matches('\\').rsplit('\\').next()?).map(|m| m.name.clone()))?;
+            if !ctx.schema.model(&key)?.is_model {
+                return None;
+            }
+            let v = ctx.expr(l, None).ok()?;
+            let shown = v.ty.to_string();
+            if !shown.contains("MorphType<") {
+                return None;
+            }
+            ctx.uses.insert(ctx.schema.path(&key));
+            let test = if v.ty.is_opt() { format!("{}.is_some_and(|t| t.is::<{key}>())", wrap(&v)) } else { format!("{}.is::<{key}>()", wrap(&v)) };
+            let test = if op.starts_with('!') { format!("!{test}") } else { test };
+            Some(Ok(V { code: test, ty: Ty::Bool, atom: !op.starts_with('!'), place: false }))
+        }
         Expr::Method(recv, name, args) if name == "getMessage" && args.is_empty() => {
             let Expr::Var(_) = &**recv else { return None };
             let v = ctx.expr(recv, None).ok()?;

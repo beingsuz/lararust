@@ -558,6 +558,114 @@ pub(super) fn shared_tail(bodies: &[Vec<Stmt>]) -> Option<(String, Vec<Stmt>)> {
     Some((var?, tail?.1))
 }
 
+pub fn rewrite(mut class: Class) -> Class {
+    for method in &mut class.methods {
+        method.body = fold_arrays(&each_loops(&method.body));
+    }
+    class
+}
+
+fn each_loops(body: &[Stmt]) -> Vec<Stmt> {
+    body.iter()
+        .map(|stmt| match stmt {
+            Stmt::Expr(Expr::Method(recv, name, args)) if name == "each" => {
+                let [Arg { value: Expr::Closure(c), .. }] = args.as_slice() else { return stmt.clone() };
+                let (Body::Block(inner), [param]) = (&c.body, c.params.as_slice()) else { return stmt.clone() };
+                let looped = continues(&each_loops(inner));
+                if all_stmts(&looped).iter().any(|s| matches!(s, Stmt::Return(_))) {
+                    return stmt.clone();
+                }
+                Stmt::Foreach((**recv).clone(), None, param.name.clone(), looped)
+            }
+            Stmt::If(arms, otherwise) => Stmt::If(
+                arms.iter().map(|(c, b)| (c.clone(), each_loops(b))).collect(),
+                otherwise.as_ref().map(|b| each_loops(b)),
+            ),
+            other => other.clone(),
+        })
+        .collect()
+}
+
+fn continues(body: &[Stmt]) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    for (i, stmt) in body.iter().enumerate() {
+        let last = i + 1 == body.len();
+        match stmt {
+            Stmt::If(arms, None) if arms.len() == 1 && matches!(arms[0].1.as_slice(), [Stmt::Return(None)]) => {
+                let rest = continues(&body[i + 1..]);
+                if !rest.is_empty() {
+                    out.push(Stmt::If(vec![(Expr::Unary("!".into(), Box::new(arms[0].0.clone())), rest)], None));
+                }
+                return out;
+            }
+            Stmt::Return(None) if last => return out,
+            Stmt::If(arms, otherwise) if last => out.push(Stmt::If(
+                arms.iter().map(|(c, b)| (c.clone(), continues(b))).collect(),
+                otherwise.as_ref().map(|b| continues(b)),
+            )),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+fn keyed_write(stmt: &Stmt, var: &str) -> Option<(String, Expr)> {
+    let Stmt::Expr(Expr::Assign(l, r)) = stmt else { return None };
+    let Expr::Index(base, Some(key)) = &**l else { return None };
+    let (Expr::Var(v), Expr::Str(k)) = (&**base, &**key) else { return None };
+    (v == var).then(|| (k.clone(), (**r).clone()))
+}
+
+fn fold_arrays(body: &[Stmt]) -> Vec<Stmt> {
+    for (i, stmt) in body.iter().enumerate() {
+        let Stmt::Expr(Expr::Assign(l, r)) = stmt else { continue };
+        let (Expr::Var(var), Expr::Array(items)) = (&**l, &**r) else { continue };
+        if items.is_empty() || !items.iter().all(|(k, _)| matches!(k, Some(Expr::Str(_)))) {
+            continue;
+        }
+        let mut items = items.clone();
+        let mut before = Vec::new();
+        let mut j = i + 1;
+        while j < body.len() {
+            if let Some((k, v)) = keyed_write(&body[j], var) {
+                items.push((Some(Expr::Str(k)), v));
+                j += 1;
+                continue;
+            }
+            let Stmt::If(arms, None) = &body[j] else { break };
+            let [(cond, writes)] = arms.as_slice() else { break };
+            let guard = match cond {
+                Expr::Var(t) => t.clone(),
+                Expr::Assign(t, e) if matches!(&**t, Expr::Var(_)) => {
+                    let Expr::Var(t) = &**t else { unreachable!() };
+                    before.push(Stmt::Expr(Expr::Assign(Box::new(Expr::Var(t.clone())), e.clone())));
+                    t.clone()
+                }
+                _ => break,
+            };
+            let folded: Option<Vec<(String, Expr)>> = writes
+                .iter()
+                .map(|w| match keyed_write(w, var)? {
+                    (k, Expr::Prop(r, f, _)) if matches!(&*r, Expr::Var(v) if *v == guard) => Some((k, Expr::Prop(r, f, true))),
+                    _ => None,
+                })
+                .collect();
+            let Some(folded) = folded else { break };
+            items.extend(folded.into_iter().map(|(k, v)| (Some(Expr::Str(k)), v)));
+            j += 1;
+        }
+        let rest = &body[j..];
+        if reads(rest, var) != 1 || assignments(rest, var) != 0 {
+            continue;
+        }
+        let mut out = body[..i].to_vec();
+        out.extend(before);
+        out.extend(substitute(rest, var, &Expr::Array(items)));
+        return out;
+    }
+    body.to_vec()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

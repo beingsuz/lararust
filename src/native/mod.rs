@@ -185,7 +185,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         if let Some(info) = schema.models.get_mut(&app.key) {
             info.param_hints = hints;
         }
-        class_plans.push((app, plan, synthetic(&app.class)));
+        class_plans.push((app, plan, events::rewrite(synthetic(&app.class))));
     }
     let helper_plan = extensions::adjust(&mut schema, &mut class_plans);
     let prepared = extensions::prepare_all(&mut schema, &mut exts);
