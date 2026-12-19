@@ -69,6 +69,36 @@ pub(super) fn with_prelude(sources: &[Source<'_>], lowering: &Lowering) -> Vec<S
     out
 }
 
+pub(super) fn lower_sourced(
+    schema: &Schema,
+    info: &ModelInfo,
+    signatures: &BTreeMap<String, Signature>,
+    body: &[Stmt],
+    sources: &[Source<'_>],
+) -> Result<(Vec<String>, BTreeSet<String>), Gap> {
+    let direct: Vec<Source<'_>> = sources.iter().map(|s| Source { php: s.php, rust: s.from.clone(), ty: s.ty.clone(), from: s.from.clone() }).collect();
+    if let Ok(lowering) = lower_body(schema, info, signatures, body, &direct, false)
+        && lowering.saved.is_empty()
+    {
+        return Ok((lowering.lines, lowering.uses));
+    }
+    let lowering = lower_body(schema, info, signatures, body, sources, false)?;
+    Ok((with_prelude(sources, &lowering), lowering.uses))
+}
+
+pub(super) fn tail_call(lines: &mut [String]) {
+    if let Some(last) = lines.last_mut()
+        && tail_safe(last)
+        && let Some(call) = last.strip_suffix("?;")
+    {
+        *last = call.to_owned();
+    }
+}
+
+fn tail_safe(line: &str) -> bool {
+    line.starts_with("crate::notifications::") || line.split('(').next().is_some_and(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+}
+
 pub(super) fn expr_ty(
     schema: &Schema,
     info: &ModelInfo,
@@ -201,15 +231,8 @@ pub(super) fn listeners(
                     }
                     body = vec![Stmt::Expr(Expr::Call(format!("{SHARED}{base}"), vec![Arg { name: None, value: init }]))];
                 }
-                let lowering = lower_body(schema, &info, signatures, &body, &sources, false)?;
-                let mut lines = with_prelude(&sources, &lowering);
-                if shared.is_some()
-                    && let Some(last) = lines.last_mut()
-                    && let Some(call) = last.strip_suffix("?;")
-                {
-                    *last = call.to_owned();
-                }
-                let mut uses = lowering.uses;
+                let (mut lines, mut uses) = lower_sourced(schema, &info, signatures, &body, &sources)?;
+                tail_call(&mut lines);
                 if !extra.is_empty() {
                     uses.extend(shared_code.as_ref().map(|(_, u)| u.clone()).unwrap_or_default());
                 }
@@ -276,9 +299,8 @@ pub(super) fn observers(schema: &Schema, inv: &Inventory, signatures: &BTreeMap<
                     ty: Ty::Model(observer.model.clone()),
                     from: "event.model".into(),
                 }];
-                let lowering = lower_body(schema, &info, signatures, &prepared.body, &sources, false)?;
-                let lines = with_prelude(&sources, &lowering);
-                let uses = lowering.uses;
+                let (mut lines, uses) = lower_sourced(schema, &info, signatures, &prepared.body, &sources)?;
+                tail_call(&mut lines);
                 let name = format!("{}_observer_{}", snake(&observer.model), method.name);
                 let ty = format!("laravel::model::{kind}<{}>", observer.model);
                 Ok((wrap_listener("#[laravel::event::listener(at_dispatch)]", &name, &ty, &lines), uses))
