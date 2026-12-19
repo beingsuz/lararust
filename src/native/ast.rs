@@ -149,6 +149,17 @@ pub fn parse_return(source: &str) -> Option<Expr> {
 
 pub const DYNAMIC_METHOD: &str = "__dynamic_method";
 
+thread_local! {
+    static INVOCATIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn parse_class_with_invocations(source: &str) -> Option<Class> {
+    INVOCATIONS.with(|flag| flag.set(true));
+    let class = parse_class(source);
+    INVOCATIONS.with(|flag| flag.set(false));
+    class
+}
+
 pub fn parse_class(source: &str) -> Option<Class> {
     let mut parser = Parser::new();
     parser
@@ -567,6 +578,7 @@ impl Reader<'_> {
                     self.text(f).trim_start_matches('\\').to_owned(),
                     self.args(field("arguments")),
                 ),
+                Some(f) if f.kind() == "variable_name" && INVOCATIONS.with(std::cell::Cell::get) => Expr::Call(self.text(f), self.args(field("arguments"))),
                 _ => Expr::Unsupported("dynamic function call".into()),
             },
             "name" | "qualified_name" => Expr::Name(self.text(node)),

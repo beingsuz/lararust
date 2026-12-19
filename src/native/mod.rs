@@ -8,6 +8,7 @@ pub mod diff;
 mod events;
 pub mod ext_check;
 mod extensions;
+pub mod filament;
 pub mod http;
 pub mod livewire;
 mod lower;
