@@ -173,6 +173,25 @@ function copy_pgsql(string $from, string $to): void
     $target->commit();
 }
 
+function run_sql(string $database, string $sql)
+{
+    global $pg;
+    $pdo = connect($database);
+    if ($pg) {
+        return $pdo->exec($sql);
+    }
+    $mode = $pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
+    $pdo->exec("SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_BACKSLASH_ESCAPES')");
+    try {
+        $statement = $pdo->query($sql);
+        do {
+        } while ($statement->nextRowset());
+    } finally {
+        $pdo->exec('SET SESSION sql_mode = '.$pdo->quote($mode));
+    }
+    return null;
+}
+
 function first(string $database, string $table, string $column)
 {
     $columns = columns($database, $table);
@@ -191,7 +210,7 @@ while (($line = fgets(STDIN)) !== false) {
             'create' => create($request['database']),
             'exists' => exists($request['database']),
             'copy' => $pg ? copy_pgsql($request['from'], $request['to']) : copy_mysql($request['from'], $request['to']),
-            'exec' => connect($request['database'])->exec($request['sql']),
+            'exec' => run_sql($request['database'], $request['sql']),
             'snapshot' => snapshot($request['database'], $request['ignored']),
             'first' => first($request['database'], $request['table'], $request['column']),
         };

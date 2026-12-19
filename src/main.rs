@@ -626,7 +626,8 @@ fn record(rust_app: &Path, extra: Option<&Path>, fixtures: Option<&Path>) -> Res
     std::fs::write(workspace.probe(), serde_json::to_string_pretty(&probe)?)?;
     if let Some(fixtures) = fixtures {
         let sql = std::fs::read_to_string(fixtures).with_context(|| format!("reading {}", fixtures.display()))?;
-        db::apply_sql(&workspace.seed(), &sql).context("applying fixtures")?;
+        let dialect = native::dialect::Dialect::of(engine::selected().map(|server| server.connection.as_str()));
+        db::apply_sql(&workspace.seed(), &dialect.rewrite(&sql)).context("applying fixtures")?;
     }
     let mut cases = cases::generate(&probe, &workspace.seed());
     let default_cases = state.php_app.join("lararust.cases.json");

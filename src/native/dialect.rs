@@ -30,7 +30,7 @@ impl Dialect {
             LazyLock::new(|| Regex::new(r"json_extract\((\w+), '\$\[(\d+)\]\.(\w+)'\)").expect("regex"));
         static JSON_LENGTH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"json_array_length\((\w+)\)").expect("regex"));
         static DERIVED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(FROM \(SELECT count\(\*\) AS \w+ FROM \w+\))").expect("regex"));
-        static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\(|WHERE |ORDER BY )key\b").expect("regex"));
+        static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\(|,|WHERE |ORDER BY )key\b").expect("regex"));
         let text_type = if self == Dialect::MySql { "CHAR" } else { "TEXT" };
         let mut out = PRINTF
             .replace_all(sql, |c: &Captures| format!("CAST(CAST({} AS DECIMAL(65,2)) AS {text_type})", &c[1]))
@@ -83,6 +83,7 @@ mod tests {
             "SELECT CAST(`key` AS CHAR) AS c0, CAST(CAST(CAST(amount AS DECIMAL(65,2)) AS CHAR) AS CHAR) AS c1, CAST(DATE_FORMAT(expires_at, '%Y-%m-%d %H:%i:%s') AS CHAR) AS c2 FROM settings WHERE `key` LIKE '%_number' ORDER BY `key`"
         );
         assert_eq!(Dialect::Sqlite.rewrite(sql), sql);
+        assert_eq!(Dialect::MySql.rewrite("INSERT INTO properties (id,name,key,value) VALUES"), "INSERT INTO properties (id,name,`key`,value) VALUES");
         assert_eq!(
             Dialect::Postgres.rewrite("UPDATE services SET expires_at = datetime('now', 'start of day', '-3 days')"),
             "UPDATE services SET expires_at = (date_trunc('day', now() AT TIME ZONE 'UTC') - interval '3 days')"

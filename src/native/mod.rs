@@ -4,7 +4,7 @@ mod bind;
 mod cart;
 mod classes;
 mod clock;
-mod dialect;
+pub mod dialect;
 pub mod diff;
 mod events;
 pub mod ext_check;
