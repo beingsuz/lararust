@@ -28,29 +28,39 @@ pub struct Livewire<'h> {
     pub methods: &'h BTreeMap<String, Callable>,
     pub defaults: &'h BTreeMap<String, String>,
     pub numbers: &'h BTreeMap<String, i64>,
-    pub limits: BTreeMap<String, i64>,
+    pub limits: BTreeMap<String, (i64, i64)>,
     pub method: String,
     pub validatable: bool,
     pub pagination: bool,
     pub state: RefCell<State>,
 }
 
-pub fn limits(body: &[super::super::ast::Stmt]) -> BTreeMap<String, i64> {
-    let text = format!("{body:?}");
-    let mut out = BTreeMap::new();
-    let needle = "Static(\"RateLimiter\", \"tooManyAttempts\", [";
-    let mut rest = text.as_str();
-    while let Some(i) = rest.find(needle) {
-        rest = &rest[i + needle.len()..];
-        if let Some(end) = rest.find(", Arg { name: None, value: Int(") {
-            let key = rest[..end].to_owned();
-            let after = &rest[end + ", Arg { name: None, value: Int(".len()..];
-            if let Some(n) = after.split(')').next().and_then(|n| n.parse().ok()) {
-                out.insert(key, n);
-            }
+pub fn limits(body: &[super::super::ast::Stmt]) -> BTreeMap<String, (i64, i64)> {
+    let (mut maxes, mut decays) = (BTreeMap::new(), BTreeMap::new());
+    super::super::extensions::walk_exprs(body, &mut |e| {
+        let Expr::Static(class, name, args) = e else { return };
+        let (Some(key), Some(second)) = (args.first(), args.get(1).map(|a| &a.value)) else { return };
+        if class.rsplit('\\').next() != Some("RateLimiter") {
+            return;
         }
-    }
-    out
+        let value = match second {
+            Expr::Int(n) => *n,
+            Expr::Call(f, a) if f == "config" => match a.get(1).map(|a| &a.value) {
+                Some(Expr::Int(n)) => *n,
+                _ => return,
+            },
+            _ => return,
+        };
+        match name.as_str() {
+            "tooManyAttempts" => maxes.insert(key_of(key), value),
+            "hit" | "increment" => decays.insert(key_of(key), value),
+            _ => None,
+        };
+    });
+    maxes.into_iter().map(|(key, max)| {
+        let decay = decays.get(&key).copied().unwrap_or(60);
+        (key, (max, decay))
+    }).collect()
 }
 
 fn key_of(arg: &Arg) -> String {
@@ -449,7 +459,8 @@ impl Hook for Livewire<'_> {
             })()),
             "RateLimiter" => Some((|| {
                 let key = text_arg(cx, args, 0, "RateLimiter")?;
-                let limit = self.limits.get(&key_of(&args[0])).copied().ok_or_else(|| Gap::Untyped(format!("RateLimiter::{name}() for a key never checked with tooManyAttempts()")))?;
+                let (max, decay) = self.limits.get(&key_of(&args[0])).copied().ok_or_else(|| Gap::Untyped(format!("RateLimiter::{name}() for a key never checked with tooManyAttempts()")))?;
+                let limit = format!("{max}, {decay}");
                 Self::asynchronous(cx);
                 let key = str_ref(&key);
                 match name {

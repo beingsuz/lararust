@@ -141,19 +141,46 @@ pub fn route_with(name: &str, params: &[String]) -> String {
     laravel::url::to(&format!("/{}", path.join("/")))
 }
 
-pub async fn too_many_attempts(key: &str, max: u32) -> laravel::Result<bool> {
-    Ok(rate_limit::check(key, Limit::per_minute(max)).await?.is_err())
+pub fn route_named(name: &str, params: &[(&str, String)], absolute: bool) -> String {
+    let uri = super::ROUTES.iter().find(|(n, _)| *n == name).map_or("/", |(_, uri)| *uri);
+    let mut used = vec![false; params.len()];
+    let mut segments = Vec::new();
+    for segment in uri.split('/').filter(|s| !s.is_empty()) {
+        let Some(key) = segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else {
+            segments.push(segment.to_owned());
+            continue;
+        };
+        if let Some(i) = params.iter().position(|(k, _)| *k == key.trim_end_matches('?')) {
+            used[i] = true;
+            segments.push(params[i].1.clone());
+        }
+    }
+    let encode = |s: &str| form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+    let query: Vec<String> = params.iter().zip(&used).filter(|(_, used)| !**used).map(|((k, v), _)| format!("{}={}", encode(k), encode(v))).collect();
+    let mut path = format!("/{}", segments.join("/"));
+    if !query.is_empty() {
+        path = format!("{path}?{}", query.join("&"));
+    }
+    if absolute { laravel::url::to(&path) } else { path }
 }
 
-pub async fn available_in(key: &str, max: u32) -> laravel::Result<u64> {
-    Ok(match rate_limit::check(key, Limit::per_minute(max)).await? {
+pub async fn too_many_attempts(key: &str, max: u32, decay: u64) -> laravel::Result<bool> {
+    Ok(rate_limit::check(key, window(max, decay)).await?.is_err())
+}
+
+pub async fn available_in(key: &str, max: u32, decay: u64) -> laravel::Result<u64> {
+    Ok(match rate_limit::check(key, window(max, decay)).await? {
         Ok(_) => 0,
         Err(throttled) => std::time::Duration::try_from(throttled.retry_after()).map_or(0, |d| d.as_secs()),
     })
 }
 
-pub async fn hit(key: &str, max: u32) -> laravel::Result<()> {
-    rate_limit::hit(key, Limit::per_minute(max)).await
+pub async fn hit(key: &str, max: u32, decay: u64) -> laravel::Result<()> {
+    rate_limit::hit(key, window(max, decay)).await
+}
+
+fn window(max: u32, decay: u64) -> Limit {
+    Limit::per(max, std::time::Duration::from_secs(decay))
 }
 
 #[derive(laravel::db::FromRow)]
