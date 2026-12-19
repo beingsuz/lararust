@@ -502,7 +502,10 @@ impl<'a> Ctx<'a> {
                         Ok(vec![format!("{} = {};", local.code, v.owned())])
                     }
                     None => {
-                        let rust = ident(name);
+                        let mut rust = ident(name);
+                        if self.scopes.iter().flat_map(|s| s.values()).any(|v| v.code == rust) || self.params.iter().any(|p| p.rust == rust) {
+                            rust = format!("{rust}_{}", snake(name).len());
+                        }
                         let mutable = self.assigned.get(name).copied().unwrap_or(0) > 1;
                         let ty = v.ty.owned();
                         let code = if v.ty == Ty::StrRef && mutable { v.owned() } else if v.place && !v.ty.is_copy() { v.owned() } else { v.code.clone() };
