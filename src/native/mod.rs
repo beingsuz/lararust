@@ -401,19 +401,32 @@ fn setting_definitions(php_app: &Path) -> BTreeMap<String, String> {
 }
 
 const SETTINGS_RS: &str = "use crate::models::Setting;
+use laravel::time::ToSpan as _;
+
+type Values = std::collections::BTreeMap<String, Option<String>>;
+
+async fn values() -> laravel::Result<Values> {
+    laravel::cache::remember(\"settings\", 30.days(), async || {
+        let mut values = Values::new();
+        for setting in Setting::query().filter(Setting::settingable_type.is_null()).get().await? {
+            let value = match setting.value {
+                Some(value) if setting.encrypted => laravel::crypt::decrypt_string(&value).ok(),
+                value => value,
+            };
+            values.insert(setting.key, value);
+        }
+        Ok(values)
+    })
+    .await
+}
 
 async fn value(key: &str) -> laravel::Result<Option<String>> {
-    let Some(setting) = Setting::query()
-        .filter(Setting::key.eq(key) & Setting::settingable_type.is_null())
-        .first()
-        .await?
-    else {
-        return Ok(None);
-    };
-    Ok(match setting.value {
-        Some(value) if setting.encrypted => laravel::crypt::decrypt_string(&value).ok(),
-        value => value,
-    })
+    Ok(values().await?.get(key).cloned().flatten())
+}
+
+pub async fn flush() -> laravel::Result<()> {
+    laravel::cache::forget(\"settings\").await?;
+    Ok(())
 }
 
 pub async fn text(key: &str) -> laravel::Result<Option<String>> {
