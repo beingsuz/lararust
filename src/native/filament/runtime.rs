@@ -1,7 +1,7 @@
 const FILES: &[(&str, &str)] = &[
     ("Cargo.toml", include_str!("../../../crates/filament-rt/Cargo.toml")),
     ("src/chrome.rs", include_str!("../../../crates/filament-rt/src/chrome.rs")),
-    ("src/form.rs", include_str!("../../../crates/filament-rt/src/form.rs")),
+    ("src/form/mod.rs", include_str!("../../../crates/filament-rt/src/form/mod.rs")),
     ("src/js.rs", include_str!("../../../crates/filament-rt/src/js.rs")),
     ("src/lib.rs", include_str!("../../../crates/filament-rt/src/lib.rs")),
     ("src/notify.rs", include_str!("../../../crates/filament-rt/src/notify.rs")),
@@ -52,6 +52,9 @@ const DEPENDENCY: &str = "filament-rt = { path = \"crates/filament-rt\" }";
 
 pub fn ship(rust_app: &std::path::Path) -> anyhow::Result<()> {
     let dir = rust_app.join("crates/filament-rt");
+    if dir.join("src").exists() {
+        std::fs::remove_dir_all(dir.join("src"))?;
+    }
     for (name, text) in FILES {
         let path = dir.join(name);
         if let Some(parent) = path.parent() {
