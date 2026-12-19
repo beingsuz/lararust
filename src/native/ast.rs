@@ -553,6 +553,14 @@ impl Reader<'_> {
                 sub("left"),
                 sub("right"),
             ),
+            "update_expression" => {
+                let text = self.text(node);
+                let op = if text.contains("--") { "-" } else { "+" };
+                match named(node).next() {
+                    Some(target) => Expr::AssignOp(op.into(), Box::new(self.expr(target)), Box::new(Expr::Int(1))),
+                    None => Expr::Unsupported("update_expression".into()),
+                }
+            }
             "unary_op_expression" => {
                 let op = field("operator").map(|o| self.text(o)).unwrap_or_default();
                 Expr::Unary(op, sub("argument"))
