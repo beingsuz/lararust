@@ -22,6 +22,8 @@ pub struct State {
 }
 
 pub struct Livewire<'h> {
+    pub route_keys: &'h BTreeMap<String, String>,
+    pub policies: &'h BTreeMap<String, String>,
     pub methods: &'h BTreeMap<String, Callable>,
     pub defaults: &'h BTreeMap<String, String>,
     pub numbers: &'h BTreeMap<String, i64>,
@@ -92,6 +94,18 @@ impl Livewire<'_> {
                 _ => Err(Gap::Unsupported(format!("{name} with several fields"))),
             },
             "skipRender" => Ok(V::new("cx.skip_render()", Ty::Unit)),
+            "authorize" => {
+                let [Arg { value: Expr::Str(ability), .. }, target] = args else { return Err(Gap::Untyped("authorize() arguments".into())) };
+                let target = cx.expr(&target.value, None)?;
+                let Ty::Model(model) = &target.ty else { return Err(Gap::Untyped(format!("authorize() of {}", target.ty))) };
+                let check = self.policies.get(&format!("{model}::{ability}")).ok_or_else(|| Gap::Unbound(format!("{model}Policy::{ability}()")))?;
+                cx.ambient = true;
+                cx.fallible = true;
+                Ok(V::new(
+                    format!("{{\n    let policy_user = auth_user.ok_or_else(|| laravel::abort(403))?;\n    let policy_target = &{};\n    if !({check}) {{\n        return Err(laravel::abort(403));\n    }}\n}}", target.wrapped()),
+                    Ty::Unit,
+                ))
+            }
             "redirect" | "redirectRoute" => {
                 let url = if name == "redirect" { text_arg(cx, args, 0, name)? } else { self.route(cx, args)? };
                 let navigate = match named(args, if name == "redirect" { 1 } else { 2 }, "navigate") {
@@ -239,6 +253,18 @@ impl Livewire<'_> {
                 Ok(V::new(format!("crate::livewire::route_with({}, &[{}])", rust_string(name), values.join(", ")), Ty::Str))
             }
             Some(other) => {
+                let target = cx.expr(other, None)?;
+                if let Ty::Model(model) = &target.ty {
+                    let key = match self.route_keys.get(model) {
+                        Some(code) => format!("{{ let m = &{}; {code} }}", target.wrapped()),
+                        None => {
+                            let info = cx.schema.model(model).ok_or_else(|| Gap::Unbound(model.clone()))?;
+                            let (field, _) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{model} key")))?;
+                            format!("{}.{field}.to_string()", target.wrapped())
+                        }
+                    };
+                    return Ok(V::new(format!("crate::livewire::route_with({}, &[{key}])", rust_string(name)), Ty::Str));
+                }
                 let v = cx.text(other)?;
                 Ok(V::new(format!("crate::livewire::route_with({}, &[{}.to_string()])", rust_string(name), v.wrapped()), Ty::Str))
             }

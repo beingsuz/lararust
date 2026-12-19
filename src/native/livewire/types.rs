@@ -62,7 +62,10 @@ pub fn prop(schema: &Schema, class: &LwClass, prop: &Prop, assigned: bool) -> Re
                 });
             }
             if let Some(model) = schema.by_fqcn.get(&fqcn).and_then(|k| schema.model(k)).filter(|m| m.is_model) {
-                return Err(Gap::Unsupported(format!("${} holds the model {}; model properties are not lowered yet", prop.name, model.name)));
+                if nullable {
+                    return Err(Gap::Unsupported(format!("${} holds an optional model", prop.name)));
+                }
+                return Ok(Typed { ty: Ty::Model(model.name.clone()), rust: format!("livewire::Record<{}>", schema.path(&model.name)), view: Some(T::Model(model.name.clone(), 0)), default: None });
             }
             return Err(Gap::Unbound(format!("property type {fqcn} of ${}", prop.name)));
         }

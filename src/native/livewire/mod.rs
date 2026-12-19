@@ -3,6 +3,7 @@ mod class;
 mod emit;
 mod hook;
 mod navigation;
+mod policy;
 mod rules;
 mod runtime;
 mod types;
@@ -71,7 +72,16 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             signatures.insert(format!("{model}::attr:{attr}"), sig.clone());
         }
     }
-    let env = emit::Env { signatures: &signatures, auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened };
+    let (policies, _) = policy::load(php_app, &models.schema, &signatures);
+    let mut route_keys = std::collections::BTreeMap::new();
+    for (model, key) in super::extensions::read_route_keys(php_app) {
+        if let Some(info) = models.schema.model(&model)
+            && let Ok(code) = super::views::context::route_key(info, &key)
+        {
+            route_keys.insert(model, code);
+        }
+    }
+    let env = emit::Env { route_keys: &route_keys, policies: &policies, signatures: &signatures, auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened };
     let mut units = Vec::new();
     let mut classes: Vec<LwClass> = class::load_all(php_app);
     classes.extend(class::load_extensions(php_app));
@@ -104,7 +114,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         report.outcomes.push(Outcome { class: class.fqcn.clone(), name, php_lines, result: outcome });
     }
     let page = views.page().map_err(|gap| anyhow::anyhow!("layouts.app for Livewire pages: {}: {}", gap.category(), gap.detail()))?;
-    write(rust_app, &probe, &units, &page)?;
+    write(rust_app, &probe, &models.schema, &units, &page)?;
     Ok(report)
 }
 
@@ -171,6 +181,9 @@ fn view_lines(php_app: &Path, class: &LwClass) -> usize {
 }
 
 fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool) -> Result<PageRoute, Gap> {
+    if unit.layout.computed_title {
+        return Err(Gap::Untyped(format!("a layout title computed from component state on /{}", route.uri)));
+    }
     if !route.binding_fields.is_empty() {
         return Err(Gap::Unsupported(format!("route model binding on /{}", route.uri)));
     }
@@ -229,7 +242,7 @@ fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool) ->
     Ok(PageRoute { registration, handler, uri: route.uri.trim_matches('/').to_owned(), authenticated: auth, verified })
 }
 
-fn write(rust_app: &Path, probe: &Probe, units: &[(Unit, Option<PageRoute>)], page: &view::Converted) -> Result<()> {
+fn write(rust_app: &Path, probe: &Probe, schema: &super::schema::Schema, units: &[(Unit, Option<PageRoute>)], page: &view::Converted) -> Result<()> {
     let dir = rust_app.join("src/livewire");
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
@@ -282,6 +295,17 @@ fn write(rust_app: &Path, probe: &Probe, units: &[(Unit, Option<PageRoute>)], pa
     code.push_str("use laravel::prelude::*;\n\npub use support::*;\n\n");
     let registered: Vec<String> = units.iter().map(|(u, _)| format!("        components::{}::{},", u.module, u.rust)).collect();
     let _ = write!(code, "livewire::components! {{\n    pub struct Components {{\n{}\n    }}\n}}\n\n", registered.join("\n"));
+    let mut models = BTreeSet::new();
+    for (unit, _) in units {
+        models.extend(unit.records.iter().cloned());
+    }
+    let records: Vec<String> = models
+        .iter()
+        .filter_map(|m| schema.by_fqcn.iter().find(|(_, k)| *k == m).map(|(fqcn, _)| format!("    {} => {},", schema.path(m), rust_string(fqcn))))
+        .collect();
+    if !records.is_empty() {
+        let _ = write!(code, "livewire::records! {{\n{}\n}}\n\n", records.join("\n"));
+    }
     code.push_str("pub const ROUTES: &[(&str, &str)] = &[\n");
     let mut seen = BTreeSet::new();
     for route in &probe.routes {

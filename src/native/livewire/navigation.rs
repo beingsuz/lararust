@@ -56,7 +56,8 @@ fn lower_links(schema: &Schema, numbers: &BTreeMap<String, i64>, body: &[Stmt], 
     let info = ModelInfo { name: "Navigation".into(), ..Default::default() };
     let methods = BTreeMap::new();
     let defaults = BTreeMap::new();
-    let hook = Livewire { methods: &methods, defaults: &defaults, numbers, limits: BTreeMap::new(), method: "navigation".into(), validatable: false, pagination: false, state: RefCell::new(Default::default()) };
+    let policies = BTreeMap::new();
+    let hook = Livewire { route_keys: &policies, policies: &policies, methods: &methods, defaults: &defaults, numbers, limits: BTreeMap::new(), method: "navigation".into(), validatable: false, pagination: false, state: RefCell::new(Default::default()) };
     let signatures = BTreeMap::new();
     let mut ctx = Ctx::new(schema, &info, &signatures, true, Vec::new(), None, &stmts);
     ctx.hook = Some(&hook);
