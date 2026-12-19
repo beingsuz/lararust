@@ -62,6 +62,7 @@ pub enum Verdict {
 pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Outcome>> {
     let cases: Vec<Case> = serde_json::from_str(&std::fs::read_to_string(cases_file)?).context("reading cases")?;
     let report = super::run(php_app, rust_app)?;
+    let dialect = super::dialect::Dialect::of(crate::engine::select(php_app).map(|server| server.connection.as_str()));
     let mut rust_calls = Vec::new();
     let mut php_calls = Vec::new();
     for case in &cases {
@@ -136,9 +137,9 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
             let settings = if rust_app.join("src/settings.rs").exists() { "app::settings::flush().await?;\n            " } else { "" };
             rust_calls.push(format!(
                 "app.scope(async || -> laravel::Result<serde_json::Value> {{\n            app::models::Setting::query().delete().await?;\n            {rust_setup}            laravel::cache::flush().await?;\n            {settings}Ok(serde_json::to_value({}).unwrap())\n        }}).await?",
-                case.rust
+                dialect.rewrite(&case.rust)
             ));
-            php_calls.push(format!("(function () {{ \\Illuminate\\Support\\Once::flush(); {php_setup}return {}; }})()", case.php));
+            php_calls.push(format!("(function () {{ \\Illuminate\\Support\\Once::flush(); {php_setup}return {}; }})()", dialect.rewrite(&case.php)));
             continue;
         }
         let (sig, attr) = report
