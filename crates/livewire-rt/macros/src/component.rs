@@ -205,7 +205,15 @@ pub fn expand(mut item: ItemImpl) -> Result<TokenStream> {
         }
         function.attrs = kept;
         if is_computed {
+            let name = function.sig.ident.to_string();
             computed.push(computed_accessor(function)?);
+            if !events.is_empty() {
+                let wire = camel(&name);
+                for event in events {
+                    listeners.push(quote! { (#event, #wire) });
+                }
+                actions.push((name, wire, method(function)?));
+            }
             continue;
         }
         let name = function.sig.ident.to_string();
