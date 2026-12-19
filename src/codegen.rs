@@ -16,6 +16,7 @@ use crate::state::{State, Status, Unit};
 
 pub const FRONT_DOOR: &str = include_str!("../assets/front_door.rs");
 pub const PENDING: &str = "// lararust: pending";
+pub const PROXY_NOTE: &str = "The front door forwards unported routes to PHP, so PHP sees every client at the front door's address. Add that address to the PHP app's trusted proxies (Laravel's trustProxies, or the app's own setting such as Paymenter's trusted_proxies) so request()->ip() is the client's again: IP rate limits, API key IP allowlists, session IP pinning and audit and login IPs all depend on it.";
 
 pub struct Report {
     pub files: Vec<String>,

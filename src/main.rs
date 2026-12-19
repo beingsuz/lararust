@@ -308,6 +308,7 @@ fn run(cli: Cli) -> Result<()> {
                     println!("  - {note}");
                 }
             }
+            println!("\n{}", codegen::PROXY_NOTE);
             println!(
                 "\nNext: lararust record {0} && lararust gate {0}",
                 rust_app.display()
@@ -504,7 +505,8 @@ fn run(cli: Cli) -> Result<()> {
             println!("\n== views");
             native::views::print(&native::views::run(&php_app, &rust_app)?);
             println!("\n== livewire");
-            native::livewire::print(&native::livewire::run(&php_app, &rust_app)?)
+            native::livewire::print(&native::livewire::run(&php_app, &rust_app)?);
+            println!("\n{}", codegen::PROXY_NOTE);
         }
         Cmd::NativeLivewire { php_app, rust_app } => {
             native::livewire::print(&native::livewire::run(&existing(&php_app)?, &existing(&rust_app)?)?)
