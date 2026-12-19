@@ -256,6 +256,21 @@ async fn render<T: Component, R: Registry>(component: &mut T, cx: &mut Cx<'_>) -
     Ok(html::insert_root_attributes(&out, &[("wire:id", cx.id()), ("wire:name", T::NAME)]))
 }
 
+pub async fn render_view<R: Registry>(http: &Http, view: laravel::view::View) -> laravel::Result<String> {
+    let pending = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let children = Children(pending.clone(), String::new(), String::new());
+    let mut out = view.with_value("livewire", JinjaValue::from_object(children)).render()?.into_string();
+    let requests = std::mem::take(&mut *pending.lock().expect("child list lock"));
+    for (index, child) in requests.into_iter().enumerate() {
+        let markup = match R::mount(http, &child.name, child.params, None).await? {
+            Some(mounted) => mounted.html,
+            None => String::new(),
+        };
+        out = out.replacen(&format!("<!--livewire-child:{index}-->"), &markup, 1);
+    }
+    Ok(out)
+}
+
 fn skipped_html<T: Component>(cx: &Cx<'_>) -> String {
     html::insert_root_attributes("<div></div>", &[("wire:id", cx.id()), ("wire:name", T::NAME)])
 }
