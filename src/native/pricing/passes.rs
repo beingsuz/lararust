@@ -3,7 +3,7 @@ use super::super::events::{map_expr, map_stmts};
 
 pub fn rewrite(mut class: Class) -> Class {
     for method in &mut class.methods {
-        method.body = hoist_conditions(&split_arrays(&map_stmts(&method.body, &mut fold)));
+        method.body = optional_reads(&hoist_conditions(&split_arrays(&map_stmts(&method.body, &mut fold))));
     }
     class
 }
@@ -123,4 +123,43 @@ fn hoist_conditions(body: &[Stmt]) -> Vec<Stmt> {
         }
     }
     out
+}
+
+pub const OPTIONAL: &str = "__optional";
+
+fn optional_reads(body: &[Stmt]) -> Vec<Stmt> {
+    let mut tested = std::collections::BTreeSet::new();
+    map_stmts(body, &mut |e| {
+        if let Expr::Closure(c) = e
+            && let Body::Block(stmts) = &c.body
+        {
+            null_tests(stmts, &mut tested);
+        }
+        None
+    });
+    null_tests(body, &mut tested);
+    map_stmts(body, &mut |e| match e {
+        Expr::Assign(l, r) if matches!((&**l, &**r), (Expr::Var(v), Expr::Prop(..)) if tested.contains(v)) => {
+            Some(Expr::Assign(l.clone(), Box::new(Expr::Call(OPTIONAL.into(), vec![Arg { name: None, value: (**r).clone() }]))))
+        }
+        _ => None,
+    })
+}
+
+fn null_tests(body: &[Stmt], out: &mut std::collections::BTreeSet<String>) {
+    for stmt in body {
+        if let Stmt::If(arms, _) = stmt {
+            for (test, inner) in arms {
+                let test = match test {
+                    Expr::Unary(op, inner) if op == "!" => &**inner,
+                    Expr::Binary(op, l, r) if matches!(op.as_str(), "===" | "!==" | "==" | "!=") && matches!(&**r, Expr::Null) => &**l,
+                    other => other,
+                };
+                if let Expr::Var(v) = test {
+                    out.insert(v.clone());
+                }
+                null_tests(inner, out);
+            }
+        }
+    }
 }

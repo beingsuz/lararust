@@ -1,7 +1,7 @@
 mod passes;
 mod specialize;
 
-pub use passes::rewrite;
+pub use passes::{OPTIONAL, rewrite};
 pub use specialize::specialize;
 
 use std::collections::BTreeSet;
@@ -17,6 +17,11 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
     let _ = want;
     match e {
         Expr::Call(f, args) if f == "session" && matches!(args.first().map(|a| &a.value), Some(Expr::Str(_))) && args.len() <= 2 => Some(session(ctx, args)),
+        Expr::Call(f, args) if f == OPTIONAL && args.len() == 1 => Some(match &args[0].value {
+            Expr::Prop(recv, name, _) => optional_relation(ctx, recv, name).unwrap_or_else(|| ctx.expr(&args[0].value, want)),
+            other => ctx.expr(other, want),
+        }),
+        Expr::Prop(recv, name, _) if matches!(want, Some(Ty::Opt(inner)) if matches!(&**inner, Ty::Model(_))) => optional_relation(ctx, recv, name),
         Expr::New(class, args) if resolves_to(ctx, class, PRICE_CLASS) => price_row(ctx, class, args),
         Expr::Binary(op, l, r) if op == "??" && plain_prop(ctx, l).is_some() => {
             let default = plain_prop(ctx, l)?;
@@ -38,6 +43,29 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
 }
 
 const PRICE_CLASS: &str = "PriceClass";
+
+fn optional_relation(ctx: &mut Ctx<'_>, recv: &Expr, name: &str) -> Option<Result<V, Gap>> {
+    let this = matches!(recv, Expr::Var(v) if v == "this");
+    let model = if this {
+        (ctx.model.is_model && !ctx.is_static && !ctx.constructing).then(|| ctx.model.name.clone())?
+    } else {
+        match probe(ctx, recv)? {
+            Ty::Model(m) => m,
+            _ => return None,
+        }
+    };
+    let rel = ctx.schema.model(&model)?.relation(name).filter(|r| r.kind == "BelongsTo" && !r.nullable)?.clone();
+    Some((|| {
+        let owner = if this { "self".to_owned() } else { wrap(&ctx.expr(recv, None)?) };
+        ctx.is_async = true;
+        ctx.fallible = true;
+        let field = &rel.field;
+        Ok(value(
+            format!("match {owner}.{field}.try_loaded() {{\n    Some(found) => Some(found.clone()),\n    None => {owner}.{field}().first().await?,\n}}"),
+            Ty::Opt(Box::new(Ty::Model(rel.related.clone()))),
+        ))
+    })())
+}
 
 pub fn model_defaults(info: &mut ModelInfo, class: &Class) {
     for (name, _, default) in &class.props {
