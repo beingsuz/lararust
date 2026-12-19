@@ -17,7 +17,7 @@ pub struct Env<'a> {
 
 fn data_ty(resource: &Resource, field: &Field) -> (String, Ty) {
     match &field.kind {
-        Kind::TextInput => ("Option<String>".into(), Ty::Opt(Box::new(Ty::Str))),
+        Kind::TextInput | Kind::NativeSelect { .. } => ("Option<String>".into(), Ty::Opt(Box::new(Ty::Str))),
         Kind::RichEditor => ("filament::RichText".into(), Ty::Other("filament::RichText".into())),
         Kind::Select { .. } => ("Option<filament::wire::Key>".into(), Ty::Other(format!("{}::Key", resource.class))),
         Kind::FileUpload { .. } => ("filament::wire::Files".into(), Ty::Other("filament::wire::Files".into())),
@@ -55,7 +55,7 @@ fn this_record(stmts: &[Stmt]) -> Vec<Stmt> {
 
 fn lower_closure(env: &Env, resource: &Resource, body: &[Stmt], params: Vec<ParamInfo>, binds: Vec<(String, V)>, ret: Option<Ty>, fields: &BTreeMap<String, Ty>) -> Result<(Vec<String>, bool, bool), Gap> {
     let info = env.schema.model(&resource.model).cloned().unwrap_or_default();
-    let hook = Filament { fields, panel: None };
+    let hook = Filament { fields, panel: None, gate: None };
     let mut ctx = Ctx::new(env.schema, &info, env.signatures, true, params, ret, body);
     ctx.hook = Some(&hook);
     let mut lines = ctx.scoped(binds, |ctx| ctx.body(body))?;
@@ -71,6 +71,16 @@ fn lower_closure(env: &Env, resource: &Resource, body: &[Stmt], params: Vec<Para
         return Err(Gap::Unsupported("a closure that reads the request, session or signed-in user".into()));
     }
     Ok((lines, ctx.is_async, ctx.fallible))
+}
+
+fn record_binds(resource: &Resource, closure: &Closure) -> Vec<(String, V)> {
+    let mut binds = vec![("record".to_owned(), V::place("record", Ty::Model(resource.model.clone())))];
+    for param in &closure.params {
+        if param.ty.as_deref().is_some_and(|t| t.trim_start_matches('?') == resource.model) && param.name != "record" {
+            binds.push((param.name.clone(), V::place("record", Ty::Model(resource.model.clone()))));
+        }
+    }
+    binds
 }
 
 pub struct Emitted {
@@ -94,8 +104,16 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     let mut out = String::new();
     let mut helpers = String::new();
     let mut icons = Vec::new();
-    let _ = writeln!(out, "use filament::{{Ability, Field, Form, Kind, Live, Pages, Records, SelectOption, Table, TableQuery}};\n");
-    let _ = writeln!(out, "#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]\npub struct {data} {{");
+    let mut imports = vec!["Ability", "Field", "Form", "Kind", "Operation", "Pages", "Records", "Table", "TableQuery"];
+    if resource.fields.iter().any(|f| !f.live.is_empty()) {
+        imports.push("Live");
+    }
+    if resource.fields.iter().any(|f| matches!(f.kind, Kind::Select { .. })) {
+        imports.push("SelectOption");
+    }
+    imports.sort();
+    let _ = writeln!(out, "use filament::{{{}}};\n", imports.join(", "));
+    let _ = writeln!(out, "#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]\npub struct {data} {{");
     for field in &resource.fields {
         let (ty, _) = data_ty(resource, field);
         if matches!(field.kind, Kind::Select { .. }) {
@@ -104,6 +122,15 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         let _ = writeln!(out, "    pub {}: {ty},", ident(&field.name));
     }
     out.push_str("}\n\n");
+    let defaults: Vec<String> = resource
+        .fields
+        .iter()
+        .map(|f| match &f.default {
+            Some(value) => format!("            {}: Some({}.to_owned()),", ident(&f.name), rust_string(value)),
+            None => format!("            {}: Default::default(),", ident(&f.name)),
+        })
+        .collect();
+    let _ = writeln!(out, "impl Default for {data} {{\n    fn default() -> Self {{\n        {data} {{\n{}\n        }}\n    }}\n}}\n", defaults.join("\n"));
     let _ = writeln!(out, "pub struct {rust};\n");
     let mut updated = Vec::new();
     for field in resource.fields.iter() {
@@ -178,14 +205,52 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     let mut before = String::new();
     if let Some(closure) = &resource.before_delete {
         let body = this_record(&closure_body(closure));
-        let binds = vec![("record".to_owned(), V::place("record", Ty::Model(resource.model.clone())))];
-        let (lines, _, _) = lower_closure(env, resource, &body, Vec::new(), binds, None, &fields_ty)?;
+        let (lines, _, _) = lower_closure(env, resource, &body, Vec::new(), record_binds(resource, closure), None, &fields_ty)?;
         for icon in format!("{lines:?}").split(".icon(\\\"").skip(1) {
             icons.push(icon.split('\\').next().unwrap_or_default().to_owned());
         }
         before = format!(
             "\n    async fn before_delete(record: &{model}, cx: &mut livewire::Cx<'_>, hook: &mut filament::DeleteHook) -> laravel::Result<()> {{\n{}\n        Ok(())\n    }}\n",
             super::super::lower::indent(&lines.join("\n"), 2)
+        );
+    }
+    if let Some(closure) = &resource.after_delete {
+        let body = this_record(&closure_body(closure));
+        let (lines, _, _) = lower_closure(env, resource, &body, Vec::new(), record_binds(resource, closure), None, &fields_ty)?;
+        let _ = write!(
+            before,
+            "\n    async fn after_delete(record: &{model}, cx: &mut livewire::Cx<'_>) -> laravel::Result<()> {{\n        let _ = cx;\n{}\n        Ok(())\n    }}\n",
+            super::super::lower::indent(&lines.join("\n"), 2)
+        );
+    }
+    if let Some(cond) = &resource.header_hidden {
+        let body = this_record(&[Stmt::Return(Some(ast::Expr::Unary("!".into(), Box::new(cond.clone()))))]);
+        let binds = vec![("record".to_owned(), V::place("record", Ty::Model(resource.model.clone())))];
+        let (lines, _, _) = lower_closure(env, resource, &body, Vec::new(), binds, Some(Ty::Bool), &fields_ty)?;
+        let _ = write!(
+            before,
+            "\n    async fn delete_visible(record: &{model}) -> laravel::Result<bool> {{\n{}\n    }}\n",
+            super::super::lower::indent(&lines.join("\n"), 2)
+        );
+    }
+    if let Some(closure) = &resource.before_bulk_delete {
+        let records = closure.params.iter().find(|p| p.ty.is_none() || p.ty.as_deref().is_some_and(|t| t.contains("Collection"))).map(|p| p.name.clone());
+        let body = closure_body(closure);
+        let [Stmt::Foreach(Expr::Var(list), None, item, inner)] = body.as_slice() else {
+            return Err(Gap::Unsupported("a DeleteBulkAction before() closure other than a loop over the records".into()));
+        };
+        if Some(list) != records.as_ref() {
+            return Err(Gap::Unsupported("a DeleteBulkAction before() loop over something other than the records".into()));
+        }
+        let binds = vec![(item.clone(), V::place("record", Ty::Model(resource.model.clone())))];
+        let (lines, _, _) = lower_closure(env, resource, inner, Vec::new(), binds, None, &fields_ty)?;
+        for icon in format!("{lines:?}").split(".icon(\\\"").skip(1) {
+            icons.push(icon.split('\\').next().unwrap_or_default().to_owned());
+        }
+        let _ = write!(
+            before,
+            "\n    async fn before_bulk_delete(records: &[{model}], cx: &mut livewire::Cx<'_>, hook: &mut filament::DeleteHook) -> laravel::Result<()> {{\n        for record in records {{\n{}\n        }}\n        Ok(())\n    }}\n",
+            super::super::lower::indent(&lines.join("\n"), 3)
         );
     }
     let fields: Vec<String> = resource
@@ -196,6 +261,9 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
                 Kind::TextInput => "Kind::TextInput".to_owned(),
                 Kind::RichEditor => "Kind::RichEditor".to_owned(),
                 Kind::Select { searchable, .. } => format!("Kind::Select {{ searchable: {searchable} }}"),
+                Kind::NativeSelect { options } => {
+                    format!("Kind::NativeSelect {{ options: &[{}] }}", options.iter().map(|(k, v)| format!("({}, {})", rust_string(k), rust_string(v))).collect::<Vec<_>>().join(", "))
+                }
                 Kind::FileUpload { accepted } => format!("Kind::FileUpload {{ accepted: &[{}] }}", accepted.iter().map(|a| rust_string(a)).collect::<Vec<_>>().join(", ")),
             };
             let mut code = format!("Field::new({}, {}, {kind})", rust_string(&f.name), rust_string(&f.label));
@@ -212,6 +280,15 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
             }
             if f.span_full {
                 code.push_str(".span_full()");
+            }
+            if let Some(placeholder) = &f.placeholder {
+                let _ = write!(code, ".placeholder({})", rust_string(placeholder));
+            }
+            if let Some(helper) = &f.helper {
+                let _ = write!(code, ".helper({})", rust_string(helper));
+            }
+            if let Some(operation) = f.disabled_on {
+                let _ = write!(code, ".disabled_on(Operation::{operation})");
             }
             format!("                {code},")
         })
@@ -260,13 +337,14 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     };
     let mut fill = Vec::new();
     let mut create = Vec::new();
+    let mut update = Vec::new();
     let mut checks = Vec::new();
     for f in &resource.fields {
         let name = ident(&f.name);
         let ty = column_ty(&f.name)?;
         let (fill_code, save_code) = match (&f.kind, &ty) {
-            (Kind::TextInput, Ty::Str) => (format!("Some(record.{name}.clone())"), format!("data.{name}.clone().unwrap_or_default()")),
-            (Kind::TextInput, Ty::Opt(inner)) if **inner == Ty::Str => (format!("record.{name}.clone()"), format!("data.{name}.clone()")),
+            (Kind::TextInput | Kind::NativeSelect { .. }, Ty::Str) => (format!("Some(record.{name}.clone())"), format!("data.{name}.clone().unwrap_or_default()")),
+            (Kind::TextInput | Kind::NativeSelect { .. }, Ty::Opt(inner)) if **inner == Ty::Str => (format!("record.{name}.clone()"), format!("data.{name}.clone()")),
             (Kind::RichEditor, Ty::Opt(inner)) if **inner == Ty::Str => (format!("filament::RichText::from_html(record.{name}.as_deref().unwrap_or_default())"), format!("Some(data.{name}.to_html())")),
             (Kind::RichEditor, Ty::Str) => (format!("filament::RichText::from_html(&record.{name})"), format!("data.{name}.to_html()")),
             (Kind::Select { .. }, Ty::Opt(inner)) if matches!(**inner, Ty::Int("u64")) => (format!("record.{name}.map(filament::wire::Key::of)"), format!("data.{name}.map(|key| key.0)")),
@@ -274,12 +352,29 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
             (kind, ty) => return Err(Gap::Untyped(format!("{kind:?} field {} over a {ty} column", f.name))),
         };
         fill.push(format!("{name}: {fill_code}"));
-        create.push(format!("{name}: {save_code}"));
+        if f.disabled_on != Some("Create") {
+            create.push(format!("{name}: {save_code}"));
+        }
+        if f.disabled_on != Some("Edit") {
+            update.push(format!("{name}: {save_code}"));
+        }
         match &f.kind {
-            Kind::TextInput => checks.push(format!("        form.check({}, &data.{name}, &mut errors);", rust_string(&f.name))),
+            Kind::TextInput | Kind::NativeSelect { .. } => checks.push(format!("        form.check({}, &data.{name}, operation, &mut errors);", rust_string(&f.name))),
             Kind::RichEditor => checks.push(format!("        form.check_rich({}, &data.{name}, &mut errors);", rust_string(&f.name))),
             _ if f.required => return Err(Gap::Unsupported(format!("required {:?} field {}", f.kind, f.name))),
             _ => {}
+        }
+        if f.unique {
+            let ty = column_ty(&f.name)?;
+            if !matches!(ty.base(), Ty::Str) {
+                return Err(Gap::Untyped(format!("unique {} over a {ty} column", f.name)));
+            }
+            let key = ident(&info.key);
+            let key_value = if matches!(info.key_ty(), Ty::Str) { format!("record.{key}.clone()") } else { format!("record.{key}") };
+            checks.push(format!(
+                "        if form.checks({field}, operation, &errors)\n            && let Some(value) = data.{name}.as_deref().filter(|value| !value.is_empty())\n        {{\n            let mut query = {model}::query().filter({model}::{name}.eq(value));\n            if let Some(record) = record {{\n                query = query.filter({model}::{key}.ne({key_value}));\n            }}\n            if query.exists().await? {{\n                form.reject_taken({field}, &mut errors);\n            }}\n        }}",
+                field = rust_string(&f.name),
+            ));
         }
     }
     let mut options = String::new();
@@ -302,6 +397,12 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
             );
         }
     }
+    let (key_field, key_ty) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{} key", resource.model)))?;
+    let (key_code, find_code) = match key_ty {
+        Ty::Int("u64") => (format!("filament::RecordKey::Int(record.{key_field})"), format!("        let Ok(key) = key.parse::<u64>() else {{ return Ok(None) }};\n        {model}::find(key).await")),
+        Ty::Str => (format!("filament::RecordKey::Text(record.{key_field}.clone())"), format!("        {model}::find(key.to_owned()).await")),
+        other => return Err(Gap::Untyped(format!("record key of type {other}"))),
+    };
     let policy = |ability: &str| -> Result<String, Gap> {
         env.policies.get(&format!("{}::{ability}", resource.model)).cloned().ok_or_else(|| Gap::Unbound(format!("{}Policy::{ability}()", resource.model)))
     };
@@ -309,6 +410,36 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     for (variant, ability) in [("ViewAny", "viewAny"), ("View", "view"), ("Create", "create"), ("Update", "update"), ("Delete", "delete"), ("DeleteAny", "deleteAny")] {
         abilities.push(format!("            Ability::{variant} => {},", policy(ability)?));
     }
+    let lowering = super::meta::Lowering { schema: env.schema, signatures: env.signatures, policies: env.policies };
+    let mut gates = String::new();
+    if let Some(body) = &resource.meta.access {
+        let _ = write!(gates, "\n    async fn can_access(policy_user: &crate::models::User) -> laravel::Result<bool> {{\n{}\n    }}\n", super::super::lower::indent(&lowering.body(&resource.model, body, None)?, 1));
+    }
+    if let Some((param, body)) = &resource.meta.edit {
+        let _ = write!(
+            gates,
+            "\n    async fn can_edit(policy_user: &crate::models::User, record: &{model}) -> laravel::Result<bool> {{\n{}\n    }}\n",
+            super::super::lower::indent(&lowering.body(&resource.model, body, Some((param, &resource.model)))?, 1)
+        );
+    }
+    if let Some(body) = &resource.meta.create {
+        let _ = write!(helpers, "async fn can_create(policy_user: &crate::models::User) -> laravel::Result<bool> {{\n{}\n}}\n\n", lowering.body(&resource.model, body, None)?);
+        if let Some(line) = abilities.iter_mut().find(|l| l.contains("Ability::Create =>")) {
+            *line = line.replacen("Ability::Create => ", "Ability::Create => can_create(policy_user).await? && ", 1);
+        }
+    }
+    let mut base_query = format!("{model}::query()");
+    if !resource.meta.query.is_empty() {
+        let mut expr = ast::Expr::Static(resource.model.clone(), "query".into(), Vec::new());
+        for (name, args) in &resource.meta.query {
+            expr = ast::Expr::Method(Box::new(expr), name.clone(), args.clone());
+        }
+        let (lines, _, _) = lower_closure(env, resource, &[Stmt::Return(Some(expr))], Vec::new(), Vec::new(), None, &fields_ty)?;
+        let [line] = lines.as_slice() else { return Err(Gap::Unsupported("getEloquentQuery() with statements".into())) };
+        base_query = line.trim_start_matches("return ").trim_end_matches(';').to_owned();
+    }
+    let find_code = if resource.meta.query.is_empty() { find_code } else { find_code.replace(&format!("{model}::find("), &format!("{base_query}.find(")) };
+    let bulk_actions = if resource.bulk_delete { "filament::BulkAction::Delete" } else { "" };
     let edit_action = if resource.edit_action { "filament::RecordAction::Edit" } else { "" };
     let _ = write!(
         out,
@@ -340,24 +471,25 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
             per_page: 10,
             per_page_options: &[5, 10, 25, 50],
             record_actions: vec![{edit_action}],
+            bulk_actions: vec![{bulk_actions}],
         }}
     }}
 
-    fn key(record: &{model}) -> u64 {{
-        record.id
+    fn key(record: &{model}) -> filament::RecordKey {{
+        {key_code}
     }}
 
-    async fn find(key: u64) -> laravel::Result<Option<{model}>> {{
-        {model}::find(key).await
+    async fn find(key: &str) -> laravel::Result<Option<{model}>> {{
+{find_code}
     }}
 
     async fn records(query_spec: &TableQuery) -> laravel::Result<Records<{model}>> {{
-        let mut query = {model}::query();
+        let mut query = {base_query};
 {search_code}        let query = match &query_spec.sort {{
 {sorts}
             _ => {default_order},
         }};
-        let page = query.order_by({model}::id.asc()).paginate(query_spec.per_page).page(query_spec.page).await?;
+        let page = query.order_by({model}::{key_field}.asc()).paginate(query_spec.per_page).page(query_spec.page).await?;
         Ok(Records {{ total: page.total(), items: page.items().to_vec() }})
     }}
 
@@ -369,24 +501,28 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         {data} {{ {fill} }}
     }}
 
-    fn validate(data: &{data}) -> Vec<(String, String)> {{
+    async fn validate(data: &{data}, operation: Operation, record: Option<&{model}>) -> laravel::Result<Vec<(String, String)>> {{
+        let _ = record;
         let form = Self::form();
         let mut errors = Vec::new();
 {checks}
-        errors
+        Ok(errors)
     }}
 
-    async fn create(data: &{data}) -> laravel::Result<{model}> {{
+    async fn create(data: &{data}, actor: &filament::Actor<'_>) -> laravel::Result<{model}> {{
+        let _ = actor;
         laravel::model::create!({model} {{ {create} }}).await
     }}
 
-    async fn save(record: {model}, data: &{data}) -> laravel::Result<{model}> {{
+    async fn save(record: {model}, data: &{data}, actor: &filament::Actor<'_>) -> laravel::Result<{model}> {{
+        let _ = actor;
         let mut record = record;
-        laravel::model::update!(record {{ {create} }}).await?;
+        laravel::model::update!(record {{ {update} }}).await?;
         Ok(record)
     }}
 
-    async fn delete(record: {model}) -> laravel::Result<()> {{
+    async fn delete(record: {model}, actor: &filament::Actor<'_>) -> laravel::Result<()> {{
+        let _ = actor;
         record.delete().await
     }}
 
@@ -396,23 +532,13 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         }})
     }}
 
-    fn updated(data: &mut {data}, field: &str, old: Option<String>) {{
-        match field {{
-{updated}
-            _ => {{}}
-        }}
-    }}
-
-    async fn options(field: &str, search: Option<&str>, record: Option<&{model}>) -> laravel::Result<Vec<SelectOption>> {{
-        let _ = record;
-        match field {{
-{options}            _ => Ok(Vec::new()),
-        }}
-    }}
-{before}}}
+{updated}{options}{before}{gates}}}
 
 {helpers}",
         slug = rust_string(&resource.slug),
+        key_code = key_code,
+        find_code = find_code,
+        key_field = key_field,
         model_fqcn = rust_string(&resource.model_fqcn),
         label = rust_string(&resource.label),
         plural = rust_string(&resource.plural),
@@ -427,8 +553,18 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         fill = fill.join(", "),
         checks = checks.join("\n"),
         create = create.join(", "),
+        update = update.join(", "),
         abilities = abilities.join("\n"),
-        updated = updated.join("\n"),
+        updated = if updated.is_empty() {
+            String::new()
+        } else {
+            format!("\n    fn updated(data: &mut {data}, field: &str, old: Option<String>) {{\n        match field {{\n{}\n            _ => {{}}\n        }}\n    }}\n", updated.join("\n"))
+        },
+        options = if options.is_empty() {
+            String::new()
+        } else {
+            format!("\n    async fn options(field: &str, search: Option<&str>, record: Option<&{model}>) -> laravel::Result<Vec<SelectOption>> {{\n        let _ = record;\n        match field {{\n{options}            _ => Ok(Vec::new()),\n        }}\n    }}\n")
+        },
     );
     Ok(Emitted { code: out.trim_end().to_owned() + "\n", rust, module: snake(&resource.model), icons })
 }

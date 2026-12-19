@@ -17,6 +17,10 @@ const FILES: &[(&str, &str)] = &[
 
 const TEMPLATES: &[(&str, &str)] = &[
     ("action_modals.html", include_str!("../../../crates/filament-rt/templates/action_modals.html")),
+    ("bulk_actions.html", include_str!("../../../crates/filament-rt/templates/bulk_actions.html")),
+    ("cell.html", include_str!("../../../crates/filament-rt/templates/cell.html")),
+    ("fields/helper.html", include_str!("../../../crates/filament-rt/templates/fields/helper.html")),
+    ("fields/native_select.html", include_str!("../../../crates/filament-rt/templates/fields/native_select.html")),
     ("fields/file_upload.html", include_str!("../../../crates/filament-rt/templates/fields/file_upload.html")),
     ("fields/rich_editor.html", include_str!("../../../crates/filament-rt/templates/fields/rich_editor.html")),
     ("fields/select.html", include_str!("../../../crates/filament-rt/templates/fields/select.html")),

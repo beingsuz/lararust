@@ -1,5 +1,6 @@
 mod chain;
 mod hook;
+mod meta;
 mod nav;
 mod policy;
 mod emit;
@@ -69,7 +70,7 @@ fn can_access(php_app: &Path, schema: &super::schema::Schema, signatures: &BTree
     let method = class.methods.iter().find(|m| m.name == "canAccessPanel").ok_or_else(|| Gap::Unbound("User::canAccessPanel()".into()))?;
     let info = schema.model("User").ok_or_else(|| Gap::Unbound("model User".into()))?;
     let fields = BTreeMap::new();
-    let hook = hook::Filament { fields: &fields, panel: Some(panel_id) };
+    let hook = hook::Filament { fields: &fields, panel: Some(panel_id), gate: None };
     let params: Vec<ParamInfo> = Vec::new();
     let mut ctx = Ctx::new(schema, info, signatures, false, params, Some(Ty::Bool), &method.body);
     ctx.hook = Some(&hook);
@@ -126,7 +127,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             generated.push(r);
         }
     }
-    let models_used: Vec<String> = generated.iter().map(|r| r.model.clone()).collect();
+    let models_used = nav::models(&parsed);
     let policies = policy::load(php_app, &models.schema, &signatures, &models_used);
     report.notes.extend(policies.notes.iter().cloned());
     let mut sigs = signatures.clone();
@@ -141,6 +142,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         }
     };
     let access = can_access(php_app, &models.schema, &sigs, &panel.id);
+    let lowering = meta::Lowering { schema: &models.schema, signatures: &sigs, policies: &policies.policies };
+    let navigation = navigation(&nav, &lowering, &policies.unguarded, &mut report.notes);
     let env = emit::Env { schema: &models.schema, signatures: &sigs, policies: &policies.policies };
     let mut units = Vec::new();
     let mut icons = Vec::new();
@@ -160,7 +163,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             Err(gap) => outcome.result = Err(gap),
         }
     }
-    write(php_app, rust_app, &panel, &nav, &units, &icons, access.ok(), has_permission)?;
+    write(php_app, rust_app, &panel, &nav, &units, &icons, access.ok(), has_permission, &navigation)?;
     Ok(report)
 }
 
@@ -174,6 +177,7 @@ fn write(
     icons: &[String],
     access: Option<String>,
     has_permission: Option<String>,
+    navigation: &str,
 ) -> Result<()> {
     let dir = rust_app.join("src/admin");
     if dir.exists() {
@@ -199,13 +203,14 @@ fn write(
         .iter()
         .map(|item| {
             format!(
-                "        filament::NavItem {{ label: {}, group: {}, icon: {}, active_icon: {}, sort: {}, path: {} }},",
+                "        filament::NavItem {{ label: {}, group: {}, icon: {}, active_icon: {}, sort: {}, path: {}, badge_color: {} }},",
                 rust_string(&item.label),
                 rust_string(&item.group),
                 rust_string(&item.icon),
                 rust_string(&item.active_icon),
                 item.sort,
-                rust_string(&format!("{base}{}", item.path))
+                rust_string(&format!("{base}{}", item.path)),
+                rust_string(&item.badge_color)
             )
         })
         .collect();
@@ -219,7 +224,8 @@ fn write(
         groups.join(", "),
         items.join("\n")
     );
-    code.push_str("pub struct Admin;\n\nimpl filament::Admin for Admin {\n    type User = crate::models::User;\n\n    fn panel() -> &'static filament::Panel {\n        &PANEL\n    }\n\n    async fn user(request: &Request) -> laravel::Result<Option<crate::models::User>> {\n        request.user::<crate::models::User>().await\n    }\n\n    async fn can_access(user: &crate::models::User) -> laravel::Result<bool> {\n        user.can_access_panel().await\n    }\n\n    fn name(user: &crate::models::User) -> String {\n        user.name()\n    }\n\n    async fn avatar(user: &crate::models::User) -> laravel::Result<String> {\n        Ok(user.get_filament_avatar_url().await?.unwrap_or_default())\n    }\n}\n\n");
+    code.push_str("pub struct Admin;\n\nimpl filament::Admin for Admin {\n    type User = crate::models::User;\n\n    fn panel() -> &'static filament::Panel {\n        &PANEL\n    }\n\n    async fn user(request: &Request) -> laravel::Result<Option<crate::models::User>> {\n        request.user::<crate::models::User>().await\n    }\n\n    async fn can_access(user: &crate::models::User) -> laravel::Result<bool> {\n        user.can_access_panel().await\n    }\n\n    fn name(user: &crate::models::User) -> String {\n        user.name()\n    }\n\n    fn key(user: &crate::models::User) -> u64 {\n        user.id\n    }\n\n    async fn avatar(user: &crate::models::User) -> laravel::Result<String> {\n        Ok(user.get_filament_avatar_url().await?.unwrap_or_default())\n    }\n\n    async fn navigation(policy_user: &crate::models::User) -> laravel::Result<Vec<filament::NavState>> {\n        navigation(policy_user).await\n    }\n}\n\n");
+    code.push_str(navigation);
     if let Some(access) = &access {
         code.push_str(access);
         code.push('\n');
@@ -263,6 +269,75 @@ fn write(
     std::fs::write(rust_app.join("resources/views/filament/sidebar_footer.html"), "")?;
     hook_app(rust_app)?;
     Ok(())
+}
+
+fn navigation(nav: &nav::Navigation, lowering: &meta::Lowering, unguarded: &[String], notes: &mut Vec<String>) -> String {
+    let mut helpers = String::new();
+    let mut states = Vec::new();
+    let mut counter = 0;
+    let mut gate_fn = |body: String, helpers: &mut String| -> String {
+        counter += 1;
+        let user = if body.contains("policy_user") { "policy_user" } else { "_policy_user" };
+        let _ = write!(helpers, "async fn gate_{counter}({user}: &crate::models::User) -> laravel::Result<bool> {{\n{body}\n}}\n\n");
+        format!("gate_{counter}(policy_user).await?")
+    };
+    let access = |model: Option<&str>, meta: &meta::Meta| -> Result<String, Gap> {
+        match (&meta.access, model) {
+            (Some(body), _) => lowering.body(model.unwrap_or_default(), body, None),
+            (None, Some(model)) if unguarded.iter().any(|m| m == model) => Ok("    Ok(true)".into()),
+            (None, Some(model)) => {
+                let code = lowering.policies.get(&format!("{model}::viewAny")).ok_or_else(|| Gap::Unbound(format!("{model}Policy::viewAny()")))?;
+                Ok(format!("    Ok({code})"))
+            }
+            (None, None) => Ok("    Ok(true)".into()),
+        }
+    };
+    for (index, item) in nav.items.iter().enumerate() {
+        let gate = (|| -> Result<(Vec<String>, Option<String>), Gap> {
+            let mut conditions = Vec::new();
+            let (meta, own) = match &item.gate {
+                nav::Gate::Page(meta) => (meta, Some(access(None, meta)?)),
+                nav::Gate::Resource(model, meta) => (meta, Some(access(Some(model), meta)?)),
+                nav::Gate::Cluster(meta, members) => {
+                    let mut any = Vec::new();
+                    for (model, member) in members {
+                        any.push(access(model.as_deref(), member)?);
+                    }
+                    (meta, Some(if any.is_empty() { "    Ok(false)".to_owned() } else { any.join("\u{1}") }))
+                }
+            };
+            if let Some(body) = &meta.register {
+                conditions.push(lowering.body("", body, None)?);
+            }
+            conditions.extend(own);
+            let badge = meta.badge.as_ref().map(|count| lowering.badge(count)).transpose()?;
+            Ok((conditions, badge))
+        })();
+        let (visible, badge) = match gate {
+            Ok((conditions, badge)) => {
+                let mut parts = Vec::new();
+                for condition in conditions {
+                    let any: Vec<String> = condition.split('\u{1}').map(|body| gate_fn(body.to_owned(), &mut helpers)).collect();
+                    parts.push(if any.len() > 1 { format!("({})", any.join(" || ")) } else { any.concat() });
+                }
+                let visible = if parts.is_empty() { "true".to_owned() } else { parts.join(" && ") };
+                let badge = match badge {
+                    Some(body) => {
+                        let _ = write!(helpers, "async fn badge_{index}() -> laravel::Result<Option<String>> {{\n{body}\n}}\n\n");
+                        format!("badge_{index}().await?")
+                    }
+                    None => "None".to_owned(),
+                };
+                (visible, badge)
+            }
+            Err(gap) => {
+                notes.push(format!("navigation entry {}: {}; shown to every panel user without a badge", item.label, gap.detail()));
+                ("true".to_owned(), "None".to_owned())
+            }
+        };
+        states.push(format!("        filament::NavState {{ visible: {visible}, badge: {badge} }},"));
+    }
+    format!("async fn navigation(policy_user: &crate::models::User) -> laravel::Result<Vec<filament::NavState>> {{\n    Ok(vec![\n{}\n    ])\n}}\n\n{helpers}", states.join("\n"))
 }
 
 fn filament_title(label: &str) -> String {

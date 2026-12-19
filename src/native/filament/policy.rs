@@ -8,6 +8,7 @@ use super::super::ty::Ty;
 use super::hook::Filament;
 
 pub struct Lowered {
+    pub unguarded: Vec<String>,
     pub has_permission: Result<String, Gap>,
     pub policies: BTreeMap<String, String>,
     pub notes: Vec<String>,
@@ -20,7 +21,7 @@ fn has_permission(php_app: &Path, schema: &Schema, signatures: &BTreeMap<String,
     let [param] = method.params.as_slice() else { return Err(Gap::Unsupported("User::hasPermission() arity".into())) };
     let info = schema.model("User").ok_or_else(|| Gap::Unbound("model User".into()))?;
     let fields = BTreeMap::new();
-    let hook = Filament { fields: &fields, panel: None };
+    let hook = Filament { fields: &fields, panel: None, gate: None };
     let params = vec![ParamInfo { php: param.name.clone(), rust: param.name.clone(), ty: Ty::StrRef, refined: false }];
     let mut ctx = Ctx::new(schema, info, signatures, false, params, Some(Ty::Bool), &method.body);
     ctx.hook = Some(&hook);
@@ -67,10 +68,11 @@ pub fn load(php_app: &Path, schema: &Schema, signatures: &BTreeMap<String, Signa
     }
     let mut policies = BTreeMap::new();
     let mut notes = Vec::new();
+    let mut unguarded = Vec::new();
     for model in models {
         let path = php_app.join(format!("app/Policies/{model}Policy.php"));
         let Ok(source) = std::fs::read_to_string(&path) else {
-            notes.push(format!("{model} has no policy class"));
+            unguarded.push(model.clone());
             continue;
         };
         let Some(class) = ast::parse_class(&source) else { continue };
@@ -92,7 +94,7 @@ pub fn load(php_app: &Path, schema: &Schema, signatures: &BTreeMap<String, Signa
             let info = ModelInfo { name: class.name.clone(), ..Default::default() };
             let body = [Stmt::Return(Some(cond.clone()))];
             let fields = BTreeMap::new();
-            let hook = Filament { fields: &fields, panel: None };
+            let hook = Filament { fields: &fields, panel: None, gate: None };
             let mut ctx = Ctx::new(schema, &info, &signatures, true, Vec::new(), Some(Ty::Bool), &body);
             ctx.hook = Some(&hook);
             ctx.is_async = true;
@@ -106,5 +108,5 @@ pub fn load(php_app: &Path, schema: &Schema, signatures: &BTreeMap<String, Signa
             }
         }
     }
-    Lowered { has_permission, policies, notes }
+    Lowered { unguarded, has_permission, policies, notes }
 }
