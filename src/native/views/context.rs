@@ -45,6 +45,7 @@ impl T {
             Ty::Date => T::Date,
             Ty::Opt(inner) => T::Opt(Box::new(T::from_ty(inner)?)),
             Ty::List(inner) => T::List(Box::new(T::from_ty(inner)?)),
+            Ty::Json => T::Mixed,
             _ => return None,
         })
     }
@@ -423,6 +424,8 @@ fn rust_ty(ty: &T) -> Option<String> {
         T::Decimal => "laravel::numeric::Decimal".into(),
         T::Opt(inner) => format!("Option<{}>", rust_ty(inner)?),
         T::List(inner) => format!("Vec<{}>", rust_ty(inner)?),
+        T::Map(inner) => format!("indexmap::IndexMap<String, {}>", rust_ty(inner)?),
+        T::Mixed => "serde_json::Value".into(),
         _ => return None,
     })
 }

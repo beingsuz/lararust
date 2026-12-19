@@ -268,7 +268,7 @@ impl Converter<'_, '_> {
             }
             "checked" | "selected" | "disabled" | "required" | "readonly" => {
                 let cond = self.cond(args)?;
-                Ok(format!("{{% if {} %}}{name}{{% endif %}}", cond.code))
+                Ok(format!("{{% if {} %}}{name}{{% endif %}}", cond.wrapped()))
             }
             "error" => {
                 let call = call_args(args.unwrap_or_default())?;

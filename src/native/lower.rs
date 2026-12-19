@@ -736,7 +736,15 @@ impl<'a> Ctx<'a> {
                     .field(field)
                     .ok_or_else(|| Gap::Unbound(format!("{}::${field}", self.model.name)))?;
                 let v = self.expr(value, Some(&ty))?;
-                let v = self.coerce(v, &ty)?;
+                let v = match &v.ty {
+                    Ty::Opt(inner) if !ty.is_opt() && self.model.declared.contains(&format!("prop:{field}")) => {
+                        self.fallible = true;
+                        let message = rust_string(&format!("Cannot assign null to property ${field} of type {ty}"));
+                        let unwrapped = V::new(format!("{}.ok_or_else(|| laravel::Error::msg({message}))?", v.wrapped()), (**inner).clone());
+                        self.coerce(unwrapped, &ty)?
+                    }
+                    _ => self.coerce(v, &ty)?,
+                };
                 if !self.model.is_model {
                     if !self.constructing {
                         self.mut_self = true;
