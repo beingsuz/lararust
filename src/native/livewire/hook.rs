@@ -231,6 +231,13 @@ impl Livewire<'_> {
         match args.get(1).filter(|a| a.name.is_none()).map(|a| &a.value) {
             None => Ok(V::new(format!("crate::livewire::route({})", rust_string(name)), Ty::Str)),
             Some(Expr::Array(items)) if items.is_empty() => Ok(V::new(format!("crate::livewire::route({})", rust_string(name)), Ty::Str)),
+            Some(Expr::Array(items)) => {
+                let mut values = Vec::new();
+                for (_, v) in items {
+                    values.push(format!("{}.to_string()", cx.text(v)?.wrapped()));
+                }
+                Ok(V::new(format!("crate::livewire::route_with({}, &[{}])", rust_string(name), values.join(", ")), Ty::Str))
+            }
             Some(other) => {
                 let v = cx.text(other)?;
                 Ok(V::new(format!("crate::livewire::route_with({}, &[{}.to_string()])", rust_string(name), v.wrapped()), Ty::Str))

@@ -44,7 +44,7 @@ impl<'a> Views<'a> {
         let mut marked = BTreeMap::new();
         for view in lib.files.keys().chain(lib.sources.keys()) {
             if let Some(source) = lib.source(view) {
-                let source = if view == PAGINATION { pagination(&source) } else { source };
+                let source = if view == PAGINATION { pagination(&source) } else { breadcrumbs(&source) };
                 marked.insert(view.clone(), markers(&source));
             }
         }
@@ -175,6 +175,15 @@ fn component_source(source: &str, this_names: &BTreeSet<String>, paginated: &BTr
         }
     }
     text
+}
+
+fn breadcrumbs(source: &str) -> String {
+    let (Some(start), Some(end)) = (source.find("@php"), source.find("@endphp")) else { return source.to_owned() };
+    let block = &source[start..end];
+    if !block.contains("function findBreadcrumb(") || !block.contains("Navigation::getLinks()") {
+        return source.to_owned();
+    }
+    format!("{}@php $breadcrumbs = \\App\\Classes\\Navigation::breadcrumbs(); {}", &source[..start], &source[end..])
 }
 
 fn pagination(source: &str) -> String {

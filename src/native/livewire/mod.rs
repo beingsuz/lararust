@@ -2,6 +2,7 @@ pub(crate) mod blade;
 mod class;
 mod emit;
 mod hook;
+mod navigation;
 mod rules;
 mod runtime;
 mod types;
@@ -58,9 +59,12 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let views = view::Views::new(&found.lib, &models.schema, &models.signatures, &facts);
     let listened = listened(php_app);
     let numbers = number_settings(php_app);
+    let mut report = Report::default();
+    if let Err(gap) = navigation::bind(php_app, rust_app, &models.schema, &numbers) {
+        report.notes.insert(format!("views::ambient navigation seams stay empty: {}: {}", gap.category(), gap.detail()));
+    }
     let auth = auth_flows(rust_app);
     let env = emit::Env { auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened };
-    let mut report = Report::default();
     let mut units = Vec::new();
     let mut classes: Vec<LwClass> = class::load_all(php_app);
     classes.extend(class::load_extensions(php_app));

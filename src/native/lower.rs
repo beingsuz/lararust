@@ -232,6 +232,13 @@ impl<'a> Ctx<'a> {
         self.declare(name, v);
     }
 
+    pub(crate) fn scoped<R>(&mut self, binds: Vec<(String, V)>, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.scopes.push(binds.into_iter().collect());
+        let out = f(self);
+        self.scopes.pop();
+        out
+    }
+
     fn declare(&mut self, name: &str, v: V) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_owned(), v);

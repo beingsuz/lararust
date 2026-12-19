@@ -279,7 +279,8 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     if needs_user {
         render_code.push_str("let auth_user = cx.request().user::<crate::models::User>().await?;\nlet auth_user = auth_user.as_ref();\n");
     }
-    for line in &render_lines {
+    let unused: Vec<String> = lowered.values.iter().map(|(key, _, _)| ident(&snake(key))).filter(|local| !converted.call.contains(local.as_str()) && !paginated.iter().any(|p| ident(&snake(p)) == *local)).collect();
+    for line in render_lines.iter().filter(|l| !unused.iter().any(|u| l.starts_with(&format!("let {u} = ")))) {
         render_code.push_str(line);
         render_code.push('\n');
     }
@@ -333,7 +334,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     code.push_str("use laravel::view::View;\nuse livewire::Cx;\n");
     for path in &state.uses {
         let short = path.rsplit("::").next().unwrap_or(path);
-        let used = regex::Regex::new(&format!(r"(^|[^\w:]){}\b", regex::escape(short))).is_ok_and(|r| r.is_match(&body_text));
+        let used = path.ends_with(" as _") || regex::Regex::new(&format!(r"(^|[^\w:]){}\b", regex::escape(short))).is_ok_and(|r| r.is_match(&body_text));
         if used {
             let _ = writeln!(code, "use {path};");
         }
