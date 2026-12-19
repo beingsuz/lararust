@@ -32,11 +32,12 @@ pub fn directive(conv: &mut Converter, c: &mut Cursor, name: &str, args: Option<
                 _ => Err(Gap::Unsupported("@island".into())),
             }
         }
-        "script" => Ok(format!("{{% set livewire_script_key = {} %}}{{% set livewire_script %}}", string(&block_key(conv, c)))),
-        "endscript" => Ok("{% endset %}{{ livewire.script(livewire_script_key, livewire_script) }}".into()),
-        "once" => Ok(format!("{{% if livewire.once({}) %}}", string(&block_key(conv, c)))),
-        "endonce" => Ok("{% endif %}".into()),
-        "assets" => {
+        "script" if conv.env.lowerer.is_some() => Ok(format!("{{% set livewire_script_key = {} %}}{{% set livewire_script %}}", string(&block_key(conv, c)))),
+        "endscript" if conv.env.lowerer.is_some() => Ok("{% endset %}{{ livewire.script(livewire_script_key, livewire_script) }}".into()),
+        "once" if conv.env.lowerer.is_some() => Ok(format!("{{% if livewire.once({}) %}}", string(&block_key(conv, c)))),
+        "endonce" if conv.env.lowerer.is_some() => Ok("{% endif %}".into()),
+        "once" => Err(Gap::Unsupported("@once outside a Livewire view".into())),
+        "script" | "assets" => {
             let end = format!("end{name}");
             while let Some(token) = c.toks.get(c.i) {
                 c.i += 1;
