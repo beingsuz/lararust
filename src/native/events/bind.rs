@@ -78,6 +78,11 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
         Expr::Static(class, method, args) if class.trim_start_matches('\\') == "DB" && method == "afterCommit" => Some(after_commit(ctx, args)),
         Expr::Call(f, args) if f == DRAFT_GET || f == DRAFT_SET => Some(draft(ctx, f == DRAFT_SET, args)),
         Expr::Static(class, method, args) if class.trim_start_matches('\\') == "DB" && method == "transaction" => transaction(ctx, args),
+        Expr::Static(class, method, args) if class.rsplit('\\').next() == Some("SettingsProvider") && method == "flushCache" && args.is_empty() => {
+            ctx.is_async = true;
+            ctx.fallible = true;
+            Some(Ok(value("crate::settings::flush().await?", Ty::Unit)))
+        }
         Expr::Static(class, method, args) if method == "updateOrCreate" && args.len() == 2 => {
             let key = unit_key(ctx, class).or_else(|| ctx.schema.model(class.trim_start_matches('\\')).map(|m| m.name.clone()))?;
             ctx.schema.model(&key).filter(|i| i.is_model)?;

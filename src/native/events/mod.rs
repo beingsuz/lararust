@@ -63,6 +63,7 @@ struct EventClass {
 #[derive(Debug, Clone, PartialEq)]
 enum Binding {
     Model(&'static str, String),
+    Saved(String),
     Hook(String, String),
     Struct,
 }
@@ -95,6 +96,7 @@ pub struct Inventory {
     jobs: Vec<Job>,
     external: Vec<(String, String)>,
     transient: BTreeMap<String, BTreeMap<String, Expr>>,
+    dispatches: BTreeMap<String, (String, String)>,
 }
 
 pub fn load(php_app: &Path, schema: &Schema) -> Inventory {
@@ -141,6 +143,17 @@ pub fn load(php_app: &Path, schema: &Schema) -> Inventory {
     }
     for (_, _, class) in php_files(&php_app.join("app/Models")) {
         let Some(info) = schema.model(&class.name) else { continue };
+        for (prop, _, default) in &class.props {
+            if prop == "dispatchesEvents"
+                && let Some(Expr::Array(items)) = default
+            {
+                for (k, v) in items {
+                    if let (Some(Expr::Str(when)), Expr::ClassConst(event, _)) = (k, v) {
+                        inv.dispatches.insert(resolve(event, &class), (class.name.clone(), when.clone()));
+                    }
+                }
+            }
+        }
         for (prop, ty, default) in &class.props {
             if let (Some(_), Some(value @ (Expr::Bool(_) | Expr::Int(_) | Expr::Str(_)))) = (ty, default)
                 && info.field(prop).is_none()
@@ -150,7 +163,32 @@ pub fn load(php_app: &Path, schema: &Schema) -> Inventory {
         }
     }
     bind_events(&mut inv);
+    split_saved(&mut inv);
     inv
+}
+
+fn split_saved(inv: &mut Inventory) {
+    let saved: Vec<(String, String)> = inv
+        .bindings
+        .iter()
+        .filter_map(|(fqcn, b)| if let Binding::Saved(model) = b { Some((fqcn.clone(), model.clone())) } else { None })
+        .collect();
+    for (fqcn, model) in saved {
+        for kind in ["Created", "Updated"] {
+            let key = format!("{fqcn}#{kind}");
+            if let Some(event) = inv.events.get(&fqcn).cloned() {
+                inv.events.insert(key.clone(), EventClass { fqcn: key.clone(), key: format!("{}{kind}", event.key), ..event });
+            }
+            inv.bindings.insert(key, Binding::Model(kind, model.clone()));
+        }
+        for listener in &mut inv.listeners {
+            if listener.triggers.contains(&fqcn) {
+                listener.triggers.retain(|t| *t != fqcn);
+                listener.triggers.push(format!("{fqcn}#Created"));
+                listener.triggers.push(format!("{fqcn}#Updated"));
+            }
+        }
+    }
 }
 
 pub fn morph_writes(php_app: &Path) -> BTreeMap<String, Vec<String>> {
@@ -311,6 +349,15 @@ fn bind_events(inv: &mut Inventory) {
         }
     }
     for (fqcn, event) in &inv.events {
+        if let Some((model, when)) = inv.dispatches.get(fqcn) {
+            let binding = match MODEL_EVENTS.iter().find(|(m, _)| m == when) {
+                Some((_, kind)) => Binding::Model(kind, model.clone()),
+                None if when == "saved" => Binding::Saved(model.clone()),
+                None => Binding::Hook(when.clone(), model.clone()),
+            };
+            inv.bindings.insert(fqcn.clone(), binding);
+            continue;
+        }
         let binding = match sites.get(fqcn).map(Vec::as_slice) {
             Some([(model, method, extra)]) if extra.is_empty() && event.simple && event.fields.len() == 1 => {
                 match MODEL_EVENTS.iter().find(|(m, _)| m == method) {
@@ -541,7 +588,7 @@ fn emit_events(
     report: &mut Report,
     files: &mut BTreeMap<(String, String), (Vec<String>, BTreeSet<String>)>,
 ) -> Result<()> {
-    for event in inv.events.values() {
+    for event in inv.events.values().filter(|e| !e.fqcn.contains('#')) {
         report.total += 1;
         *report.dir_totals.entry("app/Events".into()).or_default() += 1;
         report.dirs.insert(event.key.clone(), "app/Events".into());
@@ -556,6 +603,14 @@ fn emit_events(
             }
             Some(Binding::Hook(hook, model)) => {
                 report.hooks.push((event.key.clone(), "event".into(), format!("raised in {model}'s {hook}() hook; its listeners run inside laravel-rust's {hook} hook")));
+                continue;
+            }
+            Some(Binding::Saved(model)) => {
+                report.hooks.push((
+                    event.key.clone(),
+                    "event".into(),
+                    format!("bound to laravel::model::Created<{model}> and Updated<{model}>; its constructor's config refresh is the crate::settings cache flush"),
+                ));
                 continue;
             }
             _ => {}

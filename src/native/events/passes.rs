@@ -12,7 +12,7 @@ pub(super) struct Prepared {
 }
 
 pub(super) fn prepare(body: &[Stmt], class: &Class, inv: &Inventory, event: Option<(&str, &str)>) -> Result<Prepared, Gap> {
-    let body = each_loops(&fold_text(&inline_private(body, class)?));
+    let body = once_guards(&each_loops(&fold_text(&inline_private(body, class)?)));
     let body = qualify(&body, class);
     let body = match event {
         Some((var, fqcn)) => specialize(&body, var, fqcn, class),
@@ -46,6 +46,34 @@ pub(super) fn subject(body: &[Stmt], var: &str, model: &str, changes: Option<&st
         Expr::Prop(r, p, _) if matches!(&**r, Expr::Var(v) if v == var) => transient.and_then(|t| t.get(p)).cloned(),
         _ => None,
     })
+}
+
+fn once_guards(body: &[Stmt]) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    for stmt in body {
+        match stmt {
+            Stmt::Unsupported(kind) if kind.contains("static") => {}
+            Stmt::If(arms, None)
+                if arms.len() == 1
+                    && matches!(&arms[0].0, Expr::Unary(op, x) if op == "!" && matches!(&**x, Expr::Var(_)))
+                    && matches!(arms[0].1.last(), Some(Stmt::Expr(Expr::Assign(l, r))) if matches!(&**r, Expr::Bool(true)) && matches!((&**l, &arms[0].0), (Expr::Var(a), Expr::Unary(_, x)) if matches!(&**x, Expr::Var(b) if a == b))) =>
+            {
+                let body = &arms[0].1;
+                out.extend(once_guards(&body[..body.len() - 1]));
+            }
+            Stmt::Expr(Expr::Method(recv, name, args)) if name == "terminating" && matches!(&**recv, Expr::Call(f, a) if f == "app" && a.is_empty()) => {
+                match args.as_slice() {
+                    [Arg { value: Expr::Closure(c), .. }] => match &c.body {
+                        Body::Expr(e) => out.push(Stmt::Expr((**e).clone())),
+                        Body::Block(b) => out.extend(b.clone()),
+                    },
+                    _ => out.push(stmt.clone()),
+                }
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    out
 }
 
 pub(super) fn chain(e: &Expr) -> Option<(String, String)> {
@@ -383,7 +411,7 @@ pub(super) fn specialize(body: &[Stmt], var: &str, fqcn: &str, class: &Class) ->
                 Expr::ClassConst(n, _) => resolve(n, class),
                 _ => return None,
             };
-            Some(Expr::Bool(target == fqcn))
+            Some(Expr::Bool(target == fqcn.split('#').next().unwrap_or(fqcn)))
         }
         Expr::Prop(r, field, _) if matches!(&**r, Expr::Var(v) if v == var) => Some(Expr::Var(format!("{EVENT_FIELD}{field}"))),
         _ => None,
