@@ -1,6 +1,7 @@
 mod form;
 pub mod js;
 mod notify;
+mod pages;
 pub mod panel;
 mod resource;
 mod rich;
@@ -9,6 +10,7 @@ pub mod wire;
 
 pub use form::{Field, Form, Kind, Live, SelectOption};
 pub use notify::{Notification, Notifications, publish, register_icons};
+pub use pages::{ListPage, MountedAction};
 pub use panel::{NavItem, Panel, context_hash};
 pub use resource::{Ability, Admin, DeleteHook, FormData, Pages, Resource, title};
 pub use rich::RichText;
