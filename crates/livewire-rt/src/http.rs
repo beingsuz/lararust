@@ -185,6 +185,13 @@ fn scripts() -> Result<JinjaValue, laravel::view::minijinja::Error> {
     )))
 }
 
+fn unsupported(feature: &str) -> Result<JinjaValue, laravel::view::minijinja::Error> {
+    Err(laravel::view::minijinja::Error::new(
+        laravel::view::minijinja::ErrorKind::InvalidOperation,
+        format!("{feature} is not supported by the Livewire runtime"),
+    ))
+}
+
 pub struct LivewireServiceProvider<R> {
     config: Config,
     guards: Vec<Guard>,
@@ -279,6 +286,7 @@ impl<R: Registry> ServiceProvider for LivewireServiceProvider<R> {
             environment.add_function("livewire_styles", move || styles(&color));
             environment.add_function("livewire_script_config", script_config);
             environment.add_function("livewire_scripts", scripts);
+            environment.add_function("livewire_unsupported", unsupported);
         });
     }
 }

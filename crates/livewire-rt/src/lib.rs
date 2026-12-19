@@ -65,6 +65,46 @@ pub async fn page<T: Component, R: Registry>(request: laravel::http::Request, co
     mount::<T, R>(&http, component, serde_json::Map::new(), None).await
 }
 
+pub async fn page_with<T: Component, R: Registry>(
+    request: laravel::http::Request,
+    component: T,
+    params: serde_json::Map<String, serde_json::Value>,
+) -> laravel::Result<Mounted> {
+    let http = Http::new(request);
+    mount::<T, R>(&http, component, params, None).await
+}
+
+impl<A: Registry, B: Registry> Registry for (A, B) {
+    fn mount<'a>(
+        request: &'a Http,
+        name: &'a str,
+        params: serde_json::Map<String, serde_json::Value>,
+        parent: Option<Parent>,
+    ) -> BoxFuture<'a, laravel::Result<Option<Mounted>>> {
+        Box::pin(async move {
+            let first_parent = parent.as_ref().map(|p| Parent { id: p.id.clone(), key: p.key.clone() });
+            match A::mount(request, name, params.clone(), first_parent).await? {
+                Some(mounted) => Ok(Some(mounted)),
+                None => B::mount(request, name, params, parent).await,
+            }
+        })
+    }
+
+    fn update<'a>(
+        request: &'a Http,
+        snapshot: serde_json::Map<String, serde_json::Value>,
+        updates: serde_json::Map<String, serde_json::Value>,
+        calls: Vec<Call>,
+    ) -> BoxFuture<'a, laravel::Result<Option<(serde_json::Map<String, serde_json::Value>, Effects)>>> {
+        Box::pin(async move {
+            match A::update(request, snapshot.clone(), updates.clone(), calls.clone()).await? {
+                Some(done) => Ok(Some(done)),
+                None => B::update(request, snapshot, updates, calls).await,
+            }
+        })
+    }
+}
+
 impl Mounted {
     pub fn html(&self) -> laravel::view::Html {
         laravel::view::Html::raw(self.html.clone())

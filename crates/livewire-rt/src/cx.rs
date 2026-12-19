@@ -8,7 +8,7 @@ use laravel::auth::{Auth, Authenticatable};
 use laravel::axum::extract::FromRequestParts;
 use laravel::axum::http::request::Parts;
 use laravel::prelude::*;
-use laravel::validation::{Validate, ValidationError};
+use laravel::validation::{InvalidInput, Validate, ValidationError};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -227,5 +227,30 @@ impl<'r> Cx<'r> {
             Err(ValidationError::Invalid(invalid)) => Err(invalid.into()),
             Err(ValidationError::Failed(error)) => Err(error),
         }
+    }
+
+    pub async fn validate_only<T: Validate + Sync>(&mut self, input: &T, field: &str) -> laravel::Result<()> {
+        let nested = format!("{field}.");
+        let found: Vec<(String, Vec<String>)> = match input.validate().await {
+            Ok(()) => Vec::new(),
+            Err(ValidationError::Invalid(invalid)) => invalid
+                .errors()
+                .iter()
+                .filter(|(key, _)| *key == field || key.starts_with(&nested))
+                .map(|(key, messages)| (key.clone(), messages.clone()))
+                .collect(),
+            Err(ValidationError::Failed(error)) => return Err(error),
+        };
+        self.errors.retain(|key, _| key != field && !key.starts_with(&nested));
+        if found.is_empty() {
+            return Ok(());
+        }
+        let mut invalid = InvalidInput::new();
+        for (key, messages) in self.errors.iter().map(|(k, v)| (k.clone(), v.clone())).chain(found) {
+            for message in messages {
+                invalid.add(key.clone(), message);
+            }
+        }
+        Err(invalid.into())
     }
 }

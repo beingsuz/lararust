@@ -57,9 +57,13 @@ pub trait Registry: Send + Sync + 'static {
 }
 
 #[derive(Debug)]
-struct Children(Arc<std::sync::Mutex<Vec<ChildRequest>>>, String);
+struct Children(Arc<std::sync::Mutex<Vec<ChildRequest>>>, String, String);
 
 impl Object for Children {
+    fn get_value(self: &Arc<Self>, key: &JinjaValue) -> Option<JinjaValue> {
+        (key.as_str() == Some("id")).then(|| JinjaValue::from(self.2.clone()))
+    }
+
     fn call_method(
         self: &Arc<Self>,
         _state: &JinjaState<'_, '_>,
@@ -185,7 +189,7 @@ fn snapshot<T: Component>(component: &T, cx: &Cx<'_>, base: &Map<String, Value>,
 async fn render<T: Component, R: Registry>(component: &mut T, cx: &mut Cx<'_>) -> laravel::Result<String> {
     cx.pending.lock().expect("child list lock").clear();
     let view = component.on_render(cx).await?;
-    let children = Children(cx.pending.clone(), T::NAME.to_owned());
+    let children = Children(cx.pending.clone(), T::NAME.to_owned(), cx.id().to_owned());
     let view = view
         .with_value("errors", JinjaValue::from_serialize(&cx.errors))
         .with_value("livewire", JinjaValue::from_object(children));
