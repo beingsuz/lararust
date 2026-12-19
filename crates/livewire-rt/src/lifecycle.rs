@@ -16,6 +16,8 @@ use crate::cx::{ChildRequest, Cx, ErrorBag, Http};
 use crate::effects::{Effects, UrlEffect};
 use crate::{checksum, html, php_json};
 
+const STANDARD_MEMO: &[&str] = &["id", "name", "path", "method", "origin", "route", "release", "children", "parent", "scripts", "assets", "errors", "locale", "islands"];
+
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -54,6 +56,11 @@ pub trait Registry: Send + Sync + 'static {
         updates: Map<String, Value>,
         calls: Vec<Call>,
     ) -> BoxFuture<'a, laravel::Result<Option<(Map<String, Value>, Effects)>>>;
+
+    fn knows(name: &str) -> bool {
+        let _ = name;
+        true
+    }
 }
 
 #[derive(Debug)]
@@ -203,6 +210,9 @@ fn memo(cx: &Cx<'_>, base: &Map<String, Value>) -> Map<String, Value> {
     let mut memo = Map::new();
     memo.insert("id".into(), Value::String(cx.id().to_owned()));
     memo.insert("name".into(), Value::String(cx.name().to_owned()));
+    for (key, value) in &cx.memo {
+        memo.insert(key.clone(), value.clone());
+    }
     for key in ["path", "method", "origin", "route"] {
         memo.insert(key.into(), base.get(key).cloned().unwrap_or(Value::Null));
     }
@@ -366,6 +376,11 @@ pub async fn update<T: Component, R: Registry>(
             .iter()
             .filter_map(|(k, v)| Some((k.clone(), (v.get(0)?.as_str()?.to_owned(), v.get(1)?.as_str()?.to_owned()))))
             .collect();
+    }
+    for (key, value) in &memo {
+        if !STANDARD_MEMO.contains(&key.as_str()) {
+            cx.memo.insert(key.clone(), value.clone());
+        }
     }
     if let Some(Value::Array(parent)) = memo.get("parent") {
         if let [Value::String(id), Value::String(key)] = parent.as_slice() {

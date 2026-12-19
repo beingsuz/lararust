@@ -101,9 +101,14 @@ pub fn disposition_filename(header: &str) -> String {
     "download".to_owned()
 }
 
+fn partials<S: serde::Serializer>(partials: &IndexMap<String, String>, serializer: S) -> Result<S::Ok, S::Error> {
+    if partials.is_empty() { Vec::<Value>::new().serialize(serializer) } else { partials.serialize(serializer) }
+}
+
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct Effects {
-    pub partials: Vec<Value>,
+    #[serde(serialize_with = "partials")]
+    pub partials: IndexMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub html: Option<String>,
     #[serde(skip_serializing_if = "IndexMap::is_empty")]

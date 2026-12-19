@@ -37,6 +37,10 @@ impl Http {
 }
 
 impl Http {
+    pub(crate) fn parts(&self) -> &Parts {
+        &self.parts
+    }
+
     pub(crate) fn original(&self, route: &OriginalRoute) -> Request {
         let mut parts = self.parts.clone();
         let query = parts.uri.query().map(|query| format!("?{query}")).unwrap_or_default();
@@ -78,6 +82,7 @@ pub struct Cx<'r> {
     pub(crate) previous_children: IndexMap<String, (String, String)>,
     pub(crate) parent: Option<(String, String)>,
     pub(crate) pending: Arc<Mutex<Vec<ChildRequest>>>,
+    pub(crate) memo: IndexMap<String, Value>,
     computed: HashMap<&'static str, Arc<dyn Any + Send + Sync>>,
 }
 
@@ -95,6 +100,7 @@ impl<'r> Cx<'r> {
             previous_children: IndexMap::new(),
             parent: None,
             pending: Arc::default(),
+            memo: IndexMap::new(),
             computed: HashMap::new(),
         }
     }
@@ -159,6 +165,18 @@ impl<'r> Cx<'r> {
         let bytes = laravel::axum::body::to_bytes(body, usize::MAX).await.map_err(|e| laravel::abort_with(500, e.to_string()))?;
         self.effects.download = Some(Download::new(name, bytes, content_type));
         Ok(())
+    }
+
+    pub fn partial(&mut self, name: impl Into<String>, html: impl Into<String>) {
+        self.effects.partials.insert(name.into(), html.into());
+    }
+
+    pub fn memo(&mut self, key: impl Into<String>, value: Value) {
+        self.memo.insert(key.into(), value);
+    }
+
+    pub fn memo_value(&self, key: &str) -> Option<&Value> {
+        self.memo.get(key)
     }
 
     pub fn skip_render(&mut self) {
