@@ -1,0 +1,537 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::super::lower::Gap;
+use super::ast::{self, Arg, Body, Class, Expr, Stmt};
+use super::bind::BACKGROUND;
+use super::{Binding, Inventory, SENDERS, all_stmts, resolve};
+
+pub(super) struct Prepared {
+    pub(super) body: Vec<Stmt>,
+    pub(super) sends: Vec<String>,
+}
+
+pub(super) fn prepare(body: &[Stmt], class: &Class, inv: &Inventory, event: Option<(&str, &str)>) -> Result<Prepared, Gap> {
+    let body = inline_private(body, class)?;
+    let body = qualify(&body, class);
+    let body = match event {
+        Some((var, fqcn)) => specialize(&body, var, fqcn, class),
+        None => body,
+    };
+    let mut sends = Vec::new();
+    let body = strip(&body, inv, &mut sends);
+    let body = dead_stores(&body);
+    let body = hoist(&body);
+    Ok(Prepared { body, sends })
+}
+
+pub(super) fn chain(e: &Expr) -> Option<(String, String)> {
+    let (Expr::Prop(r, _, _) | Expr::Method(r, _, _)) = e else { return None };
+    let Expr::Prop(inner, prop, _) = &**r else { return None };
+    let Expr::Var(var) = &**inner else { return None };
+    (var != "this").then(|| (var.clone(), prop.clone()))
+}
+
+pub(super) fn mentions(stmt: &Stmt, var: &str, prop: &str) -> bool {
+    let mut found = false;
+    let _ = map_stmt(stmt, &mut |e| {
+        if chain(e).is_some_and(|(v, p)| v == var && p == prop) {
+            found = true;
+        }
+        None
+    });
+    found
+}
+
+pub(super) fn writes_to(body: &[Stmt], var: &str, prop: &str) -> bool {
+    all_stmts(body).iter().any(|s| match s {
+        Stmt::Expr(Expr::Assign(l, _) | Expr::AssignOp(_, l, _)) => match &**l {
+            Expr::Var(v) => v == var,
+            Expr::Prop(r, p, _) => p == prop && matches!(&**r, Expr::Var(v) if v == var),
+            _ => false,
+        },
+        _ => false,
+    })
+}
+
+pub(super) fn hoist(body: &[Stmt]) -> Vec<Stmt> {
+    let mut out = body.to_vec();
+    for _ in 0..8 {
+        let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+        let _ = map_stmts(&out, &mut |e| {
+            if let Some(key) = chain(e) {
+                *counts.entry(key).or_default() += 1;
+            }
+            None
+        });
+        let Some(((var, prop), _)) = counts.into_iter().find(|(_, n)| *n >= 2) else { return out };
+        let Some(first) = out.iter().position(|s| mentions(s, &var, &prop)) else { return out };
+        let unconditional = match &out[first] {
+            Stmt::If(arms, _) => mentions(&Stmt::Expr(arms[0].0.clone()), &var, &prop),
+            Stmt::Expr(_) | Stmt::Return(_) => true,
+            _ => false,
+        };
+        if !unconditional || writes_to(&out[first..], &var, &prop) {
+            return out;
+        }
+        let local = if reads(&out, &prop) == 0 && !writes_to(&out, &prop, "") { prop.clone() } else { format!("{prop}Relation") };
+        let target = Expr::Prop(Box::new(Expr::Var(var.clone())), prop.clone(), false);
+        let replaced = map_stmts(&out, &mut |e| match e {
+            Expr::Prop(r, p, _) if *p == prop && matches!(&**r, Expr::Var(v) if *v == var) => Some(Expr::Var(local.clone())),
+            _ => None,
+        });
+        out = replaced;
+        out.insert(first, Stmt::Expr(Expr::Assign(Box::new(Expr::Var(local)), Box::new(target))));
+    }
+    out
+}
+
+pub(super) fn inline_private(body: &[Stmt], class: &Class) -> Result<Vec<Stmt>, Gap> {
+    let mut out = Vec::new();
+    for stmt in body {
+        match stmt {
+            Stmt::Expr(Expr::Method(recv, name, args)) if matches!(&**recv, Expr::Var(v) if v == "this") => {
+                let Some(method) = class.methods.iter().find(|m| m.name == *name) else {
+                    return Err(Gap::Unbound(format!("{}::{name}()", class.name)));
+                };
+                if all_stmts(&method.body).iter().any(|s| matches!(s, Stmt::Return(Some(_)))) {
+                    return Err(Gap::Unsupported(format!("{}::{name}() returns a value", class.name)));
+                }
+                let mut inlined = inline_private(&method.body, class)?;
+                for (p, a) in method.params.iter().zip(args) {
+                    inlined = substitute(&inlined, &p.name, &a.value);
+                }
+                if inlined.iter().any(|s| matches!(s, Stmt::Return(_))) {
+                    return Err(Gap::Unsupported(format!("{}::{name}() returns early", class.name)));
+                }
+                out.extend(inlined);
+            }
+            Stmt::If(arms, otherwise) => {
+                let mut new_arms = Vec::new();
+                for (c, b) in arms {
+                    new_arms.push((c.clone(), inline_private(b, class)?));
+                }
+                let otherwise = match otherwise {
+                    Some(b) => Some(inline_private(b, class)?),
+                    None => None,
+                };
+                out.push(Stmt::If(new_arms, otherwise));
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn map_stmts(body: &[Stmt], f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Vec<Stmt> {
+    body.iter().map(|s| map_stmt(s, f)).collect()
+}
+
+pub(super) fn map_stmt(stmt: &Stmt, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Stmt {
+    match stmt {
+        Stmt::Expr(e) => Stmt::Expr(map_expr(e, f)),
+        Stmt::Return(e) => Stmt::Return(e.as_ref().map(|e| map_expr(e, f))),
+        Stmt::If(arms, otherwise) => {
+            Stmt::If(arms.iter().map(|(c, b)| (map_expr(c, f), map_stmts(b, f))).collect(), otherwise.as_ref().map(|b| map_stmts(b, f)))
+        }
+        Stmt::Foreach(e, k, v, b) => Stmt::Foreach(map_expr(e, f), k.clone(), v.clone(), map_stmts(b, f)),
+        Stmt::Try(b, catches) => {
+            Stmt::Try(map_stmts(b, f), catches.iter().map(|(t, v, b)| (t.clone(), v.clone(), map_stmts(b, f))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+pub(super) fn map_expr(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Expr {
+    if let Some(done) = f(e) {
+        return done;
+    }
+    let args = |args: &[Arg], f: &mut dyn FnMut(&Expr) -> Option<Expr>| -> Vec<Arg> {
+        args.iter().map(|a| Arg { name: a.name.clone(), value: map_expr(&a.value, f) }).collect()
+    };
+    match e {
+        Expr::Prop(r, n, s) => Expr::Prop(Box::new(map_expr(r, f)), n.clone(), *s),
+        Expr::Call(n, a) => Expr::Call(n.clone(), args(a, f)),
+        Expr::Method(r, n, a) => {
+            let r = map_expr(r, f);
+            Expr::Method(Box::new(r), n.clone(), args(a, f))
+        }
+        Expr::Static(c, n, a) => Expr::Static(c.clone(), n.clone(), args(a, f)),
+        Expr::New(c, a) => Expr::New(c.clone(), args(a, f)),
+        Expr::Interp(parts) => Expr::Interp(
+            parts
+                .iter()
+                .map(|p| match p {
+                    ast::Part::Expr(e) => ast::Part::Expr(map_expr(e, f)),
+                    other => other.clone(),
+                })
+                .collect(),
+        ),
+        Expr::Array(items) => Expr::Array(items.iter().map(|(k, v)| (k.as_ref().map(|k| map_expr(k, f)), map_expr(v, f))).collect()),
+        Expr::Binary(op, l, r) => {
+            let l = map_expr(l, f);
+            Expr::Binary(op.clone(), Box::new(l), Box::new(map_expr(r, f)))
+        }
+        Expr::Unary(op, i) => Expr::Unary(op.clone(), Box::new(map_expr(i, f))),
+        Expr::Ternary(c, a, b) => {
+            let c = map_expr(c, f);
+            let a = a.as_ref().map(|a| Box::new(map_expr(a, f)));
+            Expr::Ternary(Box::new(c), a, Box::new(map_expr(b, f)))
+        }
+        Expr::Cast(t, i) => Expr::Cast(t.clone(), Box::new(map_expr(i, f))),
+        Expr::Assign(l, r) => {
+            let l = map_expr(l, f);
+            Expr::Assign(Box::new(l), Box::new(map_expr(r, f)))
+        }
+        Expr::AssignOp(op, l, r) => {
+            let l = map_expr(l, f);
+            Expr::AssignOp(op.clone(), Box::new(l), Box::new(map_expr(r, f)))
+        }
+        Expr::Index(b, k) => {
+            let b = map_expr(b, f);
+            Expr::Index(Box::new(b), k.as_ref().map(|k| Box::new(map_expr(k, f))))
+        }
+        Expr::Throw(i) => Expr::Throw(Box::new(map_expr(i, f))),
+        Expr::Match(s, arms, d) => {
+            let s = map_expr(s, f);
+            let arms = arms.iter().map(|(c, v)| (c.iter().map(|c| map_expr(c, f)).collect(), map_expr(v, f))).collect();
+            Expr::Match(Box::new(s), arms, d.as_ref().map(|d| Box::new(map_expr(d, f))))
+        }
+        Expr::Closure(c) => {
+            let body = match &c.body {
+                Body::Expr(e) => Body::Expr(Box::new(map_expr(e, f))),
+                Body::Block(b) => Body::Block(map_stmts(b, f)),
+            };
+            Expr::Closure(ast::Closure { params: c.params.clone(), body })
+        }
+        other => other.clone(),
+    }
+}
+
+pub(super) fn substitute(body: &[Stmt], var: &str, with: &Expr) -> Vec<Stmt> {
+    map_stmts(body, &mut |e| match e {
+        Expr::Var(v) if v == var => Some(with.clone()),
+        _ => None,
+    })
+}
+
+pub(super) fn qualify(body: &[Stmt], class: &Class) -> Vec<Stmt> {
+    let mut out = map_stmts(body, &mut |e| match e {
+        Expr::New(c, a) => Some(Expr::New(format!("\\{}", resolve(c, class)), a.clone())),
+        _ => None,
+    });
+    for stmt in out.iter_mut() {
+        *stmt = background(stmt);
+    }
+    out
+}
+
+pub(super) fn background(stmt: &Stmt) -> Stmt {
+    if let Stmt::Expr(Expr::Method(recv, name, args)) = stmt
+        && name == "afterResponse"
+        && args.is_empty()
+        && let Expr::Call(f, inner) = &**recv
+        && f == "dispatch"
+        && let [Arg { value: Expr::Closure(c), .. }] = inner.as_slice()
+        && let Body::Block(b) = &c.body
+        && let [Stmt::Expr(Expr::Call(e, event))] = b.as_slice()
+        && e == "event"
+    {
+        return Stmt::Expr(Expr::Call(BACKGROUND.into(), event.clone()));
+    }
+    match stmt {
+        Stmt::If(arms, otherwise) => Stmt::If(
+            arms.iter().map(|(c, b)| (c.clone(), b.iter().map(background).collect())).collect(),
+            otherwise.as_ref().map(|b| b.iter().map(background).collect()),
+        ),
+        other => other.clone(),
+    }
+}
+
+pub(super) fn specialize(body: &[Stmt], var: &str, fqcn: &str, class: &Class) -> Vec<Stmt> {
+    let mapped = map_stmts(body, &mut |e| match e {
+        Expr::Binary(op, l, r) if op == "instanceof" && matches!(&**l, Expr::Var(v) if v == var) => {
+            let target = match &**r {
+                Expr::Name(n) => resolve(n, class),
+                Expr::ClassConst(n, _) => resolve(n, class),
+                _ => return None,
+            };
+            Some(Expr::Bool(target == fqcn))
+        }
+        Expr::Prop(r, field, _) if matches!(&**r, Expr::Var(v) if v == var) => Some(Expr::Var(format!("{EVENT_FIELD}{field}"))),
+        _ => None,
+    });
+    fold_stmts(&mapped)
+}
+
+pub const EVENT_FIELD: &str = "event__";
+
+pub(super) fn constant(e: &Expr) -> Option<bool> {
+    match e {
+        Expr::Bool(b) => Some(*b),
+        Expr::Unary(op, i) if op == "!" => constant(i).map(|b| !b),
+        Expr::Binary(op, l, r) if op == "||" || op == "or" => match (constant(l), constant(r)) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        },
+        Expr::Binary(op, l, r) if op == "&&" || op == "and" => match (constant(l), constant(r)) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(super) fn fold_expr(e: &Expr) -> Expr {
+    let e = map_expr(e, &mut |inner| match inner {
+        Expr::Binary(op, l, r) if op == "&&" || op == "||" => {
+            let (l, r) = (fold_expr(l), fold_expr(r));
+            Some(match (op.as_str(), constant(&l), constant(&r)) {
+                ("&&", Some(true), _) => r,
+                ("&&", _, Some(true)) => l,
+                ("||", Some(false), _) => r,
+                ("||", _, Some(false)) => l,
+                (_, Some(_), _) | (_, _, Some(_)) => {
+                    Expr::Bool(constant(&Expr::Binary(op.clone(), Box::new(l), Box::new(r))).unwrap_or(false))
+                }
+                _ => Expr::Binary(op.clone(), Box::new(l), Box::new(r)),
+            })
+        }
+        Expr::Match(subject, arms, default) if matches!(&**subject, Expr::Bool(true)) => {
+            for (conds, v) in arms {
+                let conds: Vec<Option<bool>> = conds.iter().map(|c| constant(&fold_expr(c))).collect();
+                if conds.contains(&Some(true)) {
+                    return Some(fold_expr(v));
+                }
+                if !conds.iter().all(|c| *c == Some(false)) {
+                    return None;
+                }
+            }
+            default.as_ref().map(|d| fold_expr(d))
+        }
+        _ => None,
+    });
+    e
+}
+
+pub(super) fn fold_stmts(body: &[Stmt]) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    for stmt in body {
+        match stmt {
+            Stmt::If(arms, otherwise) => {
+                let mut kept = Vec::new();
+                let mut rest = otherwise.as_ref().map(|b| fold_stmts(b));
+                for (c, b) in arms {
+                    let c = fold_expr(c);
+                    match constant(&c) {
+                        Some(false) => continue,
+                        Some(true) => {
+                            rest = Some(fold_stmts(b));
+                            break;
+                        }
+                        None => kept.push((c, fold_stmts(b))),
+                    }
+                }
+                match (kept.is_empty(), rest) {
+                    (true, Some(b)) => out.extend(b),
+                    (true, None) => {}
+                    (false, rest) => out.push(Stmt::If(kept, rest)),
+                }
+            }
+            other => out.push(map_stmt(other, &mut |e| Some(fold_expr(e)).filter(|_| matches!(e, Expr::Match(..) | Expr::Binary(..))))),
+        }
+    }
+    out
+}
+
+pub(super) fn is_send(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Static(class, method, _) if SENDERS.contains(&class.trim_start_matches('\\').rsplit('\\').next().unwrap_or(class)) => {
+            Some(format!("{}::{method}()", class.trim_start_matches('\\').rsplit('\\').next().unwrap_or(class)))
+        }
+        Expr::Method(_, name, _) if name == "notify" => Some("->notify()".into()),
+        _ => None,
+    }
+}
+
+pub(super) fn strip(body: &[Stmt], inv: &Inventory, sends: &mut Vec<String>) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    for stmt in body {
+        match stmt {
+            Stmt::Expr(e) if is_send(e).is_some() => sends.push(is_send(e).unwrap_or_default()),
+            Stmt::Expr(Expr::Call(f, args)) if f == "event" || f == BACKGROUND => {
+                let fqcn = match args.as_slice() {
+                    [Arg { value: Expr::New(c, _), .. }] => c.trim_start_matches('\\').to_owned(),
+                    _ => String::new(),
+                };
+                match inv.bindings.get(&fqcn) {
+                    Some(Binding::Model(..) | Binding::Hook(..)) => {}
+                    _ => out.push(stmt.clone()),
+                }
+            }
+            Stmt::If(arms, otherwise) => {
+                let arms: Vec<(Expr, Vec<Stmt>)> = arms.iter().map(|(c, b)| (c.clone(), strip(b, inv, sends))).collect();
+                let otherwise = otherwise.as_ref().map(|b| strip(b, inv, sends)).filter(|b| !b.is_empty());
+                if arms.iter().all(|(_, b)| b.is_empty()) && otherwise.is_none() {
+                    continue;
+                }
+                out.push(Stmt::If(arms, otherwise));
+            }
+            Stmt::Try(b, catches) => out.push(Stmt::Try(strip(b, inv, sends), catches.clone())),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+pub(super) fn reads(body: &[Stmt], var: &str) -> usize {
+    let mut n = 0;
+    let _ = map_stmts(body, &mut |e| {
+        match e {
+            Expr::Var(v) if v == var => n += 1,
+            Expr::Assign(l, r) if matches!(&**l, Expr::Var(v) if v == var) => {
+                let _ = map_expr(r, &mut |e| {
+                    if matches!(e, Expr::Var(v) if v == var) {
+                        n += 1;
+                    }
+                    None
+                });
+                return Some(Expr::Null);
+            }
+            _ => {}
+        }
+        None
+    });
+    n
+}
+
+pub(super) fn pure(e: &Expr) -> bool {
+    match e {
+        Expr::Var(_) | Expr::Str(_) | Expr::Int(_) | Expr::Bool(_) | Expr::Null | Expr::Float(_) => true,
+        Expr::Array(items) => items.is_empty(),
+        Expr::Prop(r, _, _) => pure(r),
+        _ => false,
+    }
+}
+
+pub(super) fn dead_stores(body: &[Stmt]) -> Vec<Stmt> {
+    let mut out = body.to_vec();
+    loop {
+        let mut changed = false;
+        let assigned: BTreeSet<String> = all_stmts(&out)
+            .iter()
+            .filter_map(|s| match s {
+                Stmt::Expr(Expr::Assign(l, _)) => match &**l {
+                    Expr::Var(v) => Some(v.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        for var in assigned {
+            if reads(&out, &var) == 0 {
+                out = drop_assignments(&out, &var);
+                changed = true;
+            }
+        }
+        if !changed {
+            return out;
+        }
+    }
+}
+
+pub(super) fn drop_assignments(body: &[Stmt], var: &str) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    for stmt in body {
+        match stmt {
+            Stmt::Expr(Expr::Assign(l, r)) if matches!(&**l, Expr::Var(v) if v == var) => {
+                if !pure(r) {
+                    out.push(Stmt::Expr((**r).clone()));
+                }
+            }
+            Stmt::If(arms, otherwise) => out.push(Stmt::If(
+                arms.iter().map(|(c, b)| (c.clone(), drop_assignments(b, var))).collect(),
+                otherwise.as_ref().map(|b| drop_assignments(b, var)),
+            )),
+            Stmt::Try(b, catches) => out.push(Stmt::Try(drop_assignments(b, var), catches.clone())),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+pub(super) fn effectful(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match s {
+        Stmt::Return(_) => false,
+        Stmt::If(arms, otherwise) => arms.iter().any(|(_, b)| effectful(b)) || otherwise.as_ref().is_some_and(|b| effectful(b)),
+        _ => true,
+    })
+}
+
+pub(super) fn shared_tail(bodies: &[Vec<Stmt>]) -> Option<(String, Vec<Stmt>)> {
+    if bodies.len() < 2 {
+        return None;
+    }
+    let mut var = None;
+    let mut tail = None;
+    for body in bodies {
+        let [Stmt::Expr(Expr::Assign(l, _)), rest @ ..] = body.as_slice() else { return None };
+        let Expr::Var(v) = &**l else { return None };
+        if rest.is_empty() || var.as_ref().is_some_and(|x: &String| x != v) {
+            return None;
+        }
+        let shown = format!("{rest:?}");
+        if tail.as_ref().is_some_and(|(t, _): &(String, Vec<Stmt>)| *t != shown) {
+            return None;
+        }
+        var = Some(v.clone());
+        tail = Some((shown, rest.to_vec()));
+    }
+    Some((var?, tail?.1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn class(php: &str) -> Class {
+        ast::parse_class(&format!("<?php namespace App\\Listeners; use App\\Events\\A\\Created as ACreated; use App\\Events\\B\\Created as BCreated; class L {{ {php} }}")).expect("class")
+    }
+
+    #[test]
+    fn specializes_a_union_handler_for_one_event() {
+        let class = class(
+            "public function handle(ACreated|BCreated $event): void { $x = match (true) { $event instanceof ACreated => $event->a, default => $event->b }; if ($event instanceof ACreated) { $x->touch(); } else { $x->save(); } }",
+        );
+        let body = specialize(&class.methods[0].body, "event", "App\\Events\\B\\Created", &class);
+        assert!(
+            matches!(&body[0], Stmt::Expr(Expr::Assign(l, r)) if matches!(&**l, Expr::Var(v) if v == "x") && matches!(&**r, Expr::Var(v) if v == "event__b"))
+        );
+        assert!(matches!(&body[1], Stmt::Expr(Expr::Method(_, name, _)) if name == "save"));
+        assert_eq!(body.len(), 2);
+    }
+
+    #[test]
+    fn drops_sends_and_the_locals_only_they_read() {
+        let class = class(
+            "public function handle(): void { $data = []; try { $data = Helper::run($this->x); } catch (Exception $e) { } if ($this->notify) { NotificationHelper::sent($data); } }",
+        );
+        let inv = Inventory::default();
+        let mut sends = Vec::new();
+        let body = dead_stores(&strip(&class.methods[0].body, &inv, &mut sends));
+        assert_eq!(sends, vec!["NotificationHelper::sent()".to_owned()]);
+        assert_eq!(body.len(), 1);
+        let Stmt::Try(inner, _) = &body[0] else { panic!("{body:?}") };
+        assert!(matches!(inner.as_slice(), [Stmt::Expr(Expr::Static(c, m, _))] if c == "Helper" && m == "run"));
+    }
+
+    #[test]
+    fn shares_a_tail_that_only_differs_in_its_source() {
+        let class = class("public function a() { $i = $p->x; $i->save(); } public function b() { $i = $q->y; $i->save(); }");
+        let bodies: Vec<Vec<Stmt>> = class.methods.iter().map(|m| m.body.clone()).collect();
+        let (var, tail) = shared_tail(&bodies).expect("shared");
+        assert_eq!(var, "i");
+        assert_eq!(tail.len(), 1);
+    }
+}

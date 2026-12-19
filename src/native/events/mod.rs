@@ -1,4 +1,5 @@
 mod bind;
+mod passes;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -16,6 +17,8 @@ use crate::naming::{ident, snake};
 pub use bind::intercept;
 
 const MODEL_EVENTS: &[(&str, &str)] = &[("created", "Created"), ("updated", "Updated"), ("deleted", "Deleted")];
+
+const SENDERS: &[&str] = &["NotificationHelper", "Mail", "Notification"];
 
 pub const FIELDS: &str = "__fields";
 
