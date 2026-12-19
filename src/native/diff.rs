@@ -131,6 +131,15 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
                     php_values.join(", ")
                 );
             }
+            if dialect == super::dialect::Dialect::Postgres {
+                for table in &tables {
+                    if case.rows.iter().any(|row| row.table == *table && row.values.contains_key("id")) {
+                        let sql = format!("SELECT setval(pg_get_serial_sequence('{table}', 'id'), COALESCE((SELECT MAX(id) FROM {table}), 1))");
+                        let _ = writeln!(rust_setup, "laravel::db::query!({}).statement().await?;", rust_string(&sql));
+                        let _ = write!(php_setup, "\\Illuminate\\Support\\Facades\\DB::statement({}); ", php_string(&sql));
+                    }
+                }
+            }
             for (var, fixture) in &case.models {
                 let info = report.schema.model(&fixture.model).with_context(|| format!("fixture model {}", fixture.model))?;
                 let _ = writeln!(rust_setup, "let {var} = {};", struct_literal(info, &fixture.attrs)?);
