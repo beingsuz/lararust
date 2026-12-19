@@ -154,6 +154,10 @@ impl<M: Find> Record<M> {
         self.model.as_ref()
     }
 
+    pub fn get_mut(&mut self) -> Option<&mut M> {
+        self.model.as_mut()
+    }
+
     pub fn key(&self) -> Option<u64> {
         self.key
     }
