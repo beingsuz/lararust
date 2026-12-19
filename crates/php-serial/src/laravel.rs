@@ -4,6 +4,7 @@ use crate::json::{Bridge, Dates};
 use crate::value::{Key, Value};
 
 const ERRORS: &str = "errors";
+const FLASH: &str = "_flash";
 const VIEW_ERROR_BAG: &[u8] = b"Illuminate\\Support\\ViewErrorBag";
 const MESSAGE_BAG: &[u8] = b"Illuminate\\Support\\MessageBag";
 const BAGS: &[u8] = b"\0*\0bags";
@@ -93,4 +94,78 @@ fn errors_from_json(json: &Json) -> Option<Value> {
         entries.push((Key::from_text(name), bag));
     }
     Some(Value::Object { class: VIEW_ERROR_BAG.to_vec(), props: vec![(Key::Str(BAGS.to_vec()), Value::Array(entries))] })
+}
+
+pub fn merge_sessions(read: &Map<String, Json>, mine: &Map<String, Json>, theirs: &Map<String, Json>) -> Map<String, Json> {
+    merge_maps(&aged(read), mine, theirs)
+}
+
+fn aged(attributes: &Map<String, Json>) -> Map<String, Json> {
+    let mut aged = attributes.clone();
+    let list = |name: &str| -> Vec<Json> { attributes.get(FLASH).and_then(|flash| flash.get(name)).and_then(Json::as_array).cloned().unwrap_or_default() };
+    for key in list("old").iter().filter_map(Json::as_str) {
+        forget(&mut aged, key);
+    }
+    let mut flash = Map::new();
+    flash.insert("old".into(), Json::Array(list("new")));
+    flash.insert("new".into(), Json::Array(Vec::new()));
+    aged.insert(FLASH.into(), Json::Object(flash));
+    aged
+}
+
+fn forget(attributes: &mut Map<String, Json>, key: &str) {
+    let mut segments: Vec<&str> = key.split('.').collect();
+    let Some(last) = segments.pop() else { return };
+    let mut slot = attributes;
+    for segment in segments {
+        match slot.get_mut(segment) {
+            Some(Json::Object(inner)) => slot = inner,
+            _ => return,
+        }
+    }
+    slot.shift_remove(last);
+}
+
+fn merge_maps(base: &Map<String, Json>, mine: &Map<String, Json>, theirs: &Map<String, Json>) -> Map<String, Json> {
+    let mut out = Map::new();
+    for key in theirs.keys().chain(mine.keys().filter(|key| !theirs.contains_key(*key))) {
+        let merged = if key == FLASH {
+            merge_flash(base.get(key), mine.get(key), theirs.get(key))
+        } else {
+            merge(base.get(key), mine.get(key), theirs.get(key))
+        };
+        if let Some(value) = merged {
+            out.insert(key.clone(), value);
+        }
+    }
+    out
+}
+
+fn merge(base: Option<&Json>, mine: Option<&Json>, theirs: Option<&Json>) -> Option<Json> {
+    if mine == base {
+        return theirs.cloned();
+    }
+    if theirs == base || theirs == mine {
+        return mine.cloned();
+    }
+    match (base, mine, theirs) {
+        (Some(Json::Object(base)), Some(Json::Object(mine)), Some(Json::Object(theirs))) => Some(Json::Object(merge_maps(base, mine, theirs))),
+        _ => mine.cloned(),
+    }
+}
+
+fn merge_flash(base: Option<&Json>, mine: Option<&Json>, theirs: Option<&Json>) -> Option<Json> {
+    let list = |value: Option<&Json>, name: &str| -> Vec<Json> { value.and_then(|flash| flash.get(name)).and_then(Json::as_array).cloned().unwrap_or_default() };
+    let mut flash = Map::new();
+    for name in ["old", "new"] {
+        let (base, mine, theirs) = (list(base, name), list(mine, name), list(theirs, name));
+        let mut merged: Vec<Json> = theirs.into_iter().filter(|key| !base.contains(key) || mine.contains(key)).collect();
+        for key in mine.into_iter().filter(|key| !base.contains(key)) {
+            if !merged.contains(&key) {
+                merged.push(key);
+            }
+        }
+        flash.insert(name.into(), Json::Array(merged));
+    }
+    Some(Json::Object(flash))
 }
