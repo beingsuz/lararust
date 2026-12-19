@@ -1,4 +1,5 @@
 mod bind;
+mod listeners;
 mod passes;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,6 +18,22 @@ use crate::naming::{ident, snake};
 pub use bind::intercept;
 
 const MODEL_EVENTS: &[(&str, &str)] = &[("created", "Created"), ("updated", "Updated"), ("deleted", "Deleted")];
+
+const OBSERVER_METHODS: &[&str] = &[
+    "retrieved",
+    "creating",
+    "created",
+    "updating",
+    "updated",
+    "saving",
+    "saved",
+    "deleting",
+    "deleted",
+    "restoring",
+    "restored",
+    "forceDeleting",
+    "forceDeleted",
+];
 
 const SENDERS: &[&str] = &["NotificationHelper", "Mail", "Notification"];
 
@@ -351,8 +368,33 @@ pub fn emit(
     rust_app: &Path,
     report: &mut Report,
 ) -> Result<()> {
-    let queued_events = BTreeSet::new();
+    let mut queued_events = BTreeSet::new();
+    let mut items = listeners::listeners(schema, inv, signatures, &mut queued_events);
+    items.extend(listeners::observers(schema, inv, signatures, report));
     let mut files: BTreeMap<(String, String), (Vec<String>, BTreeSet<String>)> = BTreeMap::new();
+    for item in items {
+        report.total += 1;
+        *report.dir_totals.entry(item.dir.into()).or_default() += 1;
+        report.dirs.insert(item.unit.clone(), item.dir.into());
+        for send in &item.sends {
+            report.skipped.push((
+                item.unit.clone(),
+                format!("{} send {send}", item.method),
+                Gap::Unsupported("mail and notification sends wait for the Blade and mail template milestone".into()),
+            ));
+        }
+        match item.code {
+            Ok((code, uses)) => {
+                let code = super::rustfmt_item(&code, rust_app);
+                report.emitted.push((item.unit.clone(), item.method.clone(), item.php_lines, code.lines().count()));
+                let module = if item.dir == "app/Jobs" { "jobs" } else { "listeners" };
+                let entry = files.entry((module.into(), item.file.clone())).or_default();
+                entry.0.push(code);
+                entry.1.extend(uses);
+            }
+            Err(gap) => report.skipped.push((item.unit, item.method, gap)),
+        }
+    }
     emit_events(schema, inv, &queued_events, rust_app, report, &mut files)?;
     for module in ["events", "listeners", "jobs"] {
         let dir = rust_app.join("src").join(module);
@@ -386,6 +428,26 @@ pub fn emit(
         report.total += 1;
     }
     Ok(())
+}
+
+struct Item {
+    unit: String,
+    method: String,
+    dir: &'static str,
+    php_lines: usize,
+    file: String,
+    code: Result<(String, BTreeSet<String>), Gap>,
+    sends: Vec<String>,
+}
+
+fn unit_info(schema: &Schema, class: &Class, dir: &str) -> ModelInfo {
+    ModelInfo {
+        name: class.name.clone(),
+        dir: dir.into(),
+        plain: true,
+        aliases: super::classes::aliases(class, schema),
+        ..Default::default()
+    }
 }
 
 fn emit_events(
