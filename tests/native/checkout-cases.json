@@ -230,5 +230,26 @@
   ["jar", "cart"],
   ["update", "auth.logout", {}, [{"method": "logout", "params": []}], "nohtml"],
   ["jar", "cart"]
+ ],
+ "config_options_checkout": [
+  ["sql", "delete from config_option_products; delete from prices where plan_id >= 900; delete from plans where id >= 900; delete from config_options; insert into config_options (id, name, env_variable, type, sort, hidden, parent_id, upgradable) values (70, 'Memory', 'memory', 'select', 1, 0, null, 0), (71, '2 GB', '2048', null, 1, 0, 70, 0), (72, '4 GB', '4096', null, 2, 0, 70, 0), (73, 'Backups', 'backups', 'checkbox', 2, 0, null, 0), (74, 'Yes', '1', null, 1, 0, 73, 0); insert into config_option_products (config_option_id, product_id) values (70, 2), (73, 2); insert into plans (id, name, priceable_type, priceable_id, type, billing_period, billing_unit) values (900, 'Monthly', 'App\\Models\\ConfigOption', 72, 'recurring', 1, 'month'), (901, 'Monthly', 'App\\Models\\ConfigOption', 74, 'recurring', 1, 'month'), (902, 'Monthly', 'App\\Models\\ConfigOption', 71, 'recurring', 1, 'month'); insert into prices (price, setup_fee, currency_code, plan_id) values (2.50, 1.25, 'USD', 900), (1.10, null, 'USD', 901), (0, null, 'USD', 902); delete from notifications where id > 3; delete from cart_items; delete from carts; delete from coupon_products; delete from coupons; delete from service_configs; delete from properties where model_type='App\\Models\\Service'; delete from invoice_items where id > 1000000; update products set stock=null, per_user_limit=null, allow_quantity='disabled'; update settings set value='0' where key='tax_enabled'; delete from tax_rates;insert into carts (id, ulid, user_id, coupon_id, currency_code, created_at, updated_at) values (50, '01J00000000000000000000001', null, null, 'USD', '2026-06-01 10:00:00', '2026-06-01 10:00:00'); insert into cart_items (cart_id, product_id, plan_id, config_options, checkout_config, quantity, created_at, updated_at) values (50, 2, 2, '[{\"option_id\":70,\"option_name\":\"Memory\",\"option_type\":\"select\",\"option_env_variable\":\"memory\",\"value\":72,\"value_name\":\"4 GB\"},{\"option_id\":73,\"option_name\":\"Backups\",\"option_type\":\"checkbox\",\"option_env_variable\":\"backups\",\"value\":74,\"value_name\":\"Yes\"}]', '[]', 1, '2026-06-01 10:00:00', '2026-06-01 10:00:00');"],
+  ["flush"],
+  ["get", "/login", "quiet"],
+  ["update", "auth.login", {"email": "alice@example.test", "password": "secret123"}, [{"method": "submit", "params": []}], "nohtml"],
+  ["cookie", "cart", "01J00000000000000000000001"],
+  ["get", "/cart"],
+  ["update", "cart", {"tos": true}, [{"method": "checkout", "params": []}]],
+  ["query", "select id, user_id, currency_code from orders where id > 4 order by id"],
+  ["query", "select id, status, order_id, product_id, user_id, currency_code, quantity, price, plan_id, coupon_id, expires_at is not null from services where id > 8 order by id"],
+  ["query", "select id, user_id, currency_code, status, number, date(due_at) from invoices where id > 23 order by id"],
+  ["query", "select invoice_id, price, quantity, description, reference_type, reference_id from invoice_items where invoice_id > 23 order by id"],
+  ["query", "select configurable_type, configurable_id, config_option_id, config_value_id from service_configs order by id"],
+  ["query", "select key, name, value, model_type, model_id from properties where model_type = 'App\\Models\\Service' order by id"],
+  ["query", "select id, stock from products order by id"],
+  ["query", "select count(*) from carts"],
+  ["query", "select count(*) from cart_items"],
+  ["query", "select id, user_id, coupon_id from carts order by id"],
+  ["jar", "cart"],
+  ["sql", "delete from config_option_products; delete from prices where plan_id >= 900; delete from plans where id >= 900; delete from config_options;"]
  ]
 }
