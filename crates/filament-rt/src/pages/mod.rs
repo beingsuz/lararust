@@ -53,14 +53,23 @@ pub(super) fn hydrate_mounted(data: &mut Map<String, Value>) -> Result<Vec<Mount
 
 pub(super) async fn authorize<R: Resource>(cx: &Cx<'_>, ability: Ability) -> laravel::Result<<R::Admin as Admin>::User> {
     let user = <R::Admin as Admin>::user(cx.request()).await?.ok_or_else(|| laravel::abort(401))?;
-    if !<R::Admin as Admin>::can_access(&user).await? || !R::can(&user, ability).await? {
+    if !<R::Admin as Admin>::can_access(&user).await? || !R::can_access(&user).await? || (ability != Ability::ViewAny && !R::can(&user, ability).await?) {
         return Err(laravel::abort(403));
     }
     Ok(user)
 }
 
-pub(super) fn header_key(id: &str) -> String {
-    format!("{:x}", md5::compute(id))
+pub(super) fn actor<'a, R: Resource>(cx: &'a Cx<'_>, user: &<R::Admin as Admin>::User) -> crate::resource::Actor<'a> {
+    crate::resource::Actor { request: cx.request(), user: <R::Admin as Admin>::key(user) }
+}
+
+pub(super) fn header_key(names: &[&str]) -> String {
+    let items: String = names.iter().enumerate().map(|(i, name)| format!("i:{i};s:{}:\"{name}\";", name.len())).collect();
+    format!("{:x}", md5::compute(format!("a:{}:{{{items}}}", names.len())))
+}
+
+pub(super) fn record_action_key(key: &str) -> String {
+    format!("{:x}", md5::compute(format!("a:2:{{s:9:\"recordKey\";s:{}:\"{key}\";s:5:\"table\";b:1;}}", key.len())))
 }
 
 pub(super) fn page_context<R: Resource>(cx: &Cx<'_>, page_class: &str, heading: String, crumb: &str) -> Value {
@@ -73,9 +82,31 @@ pub(super) fn page_context<R: Resource>(cx: &Cx<'_>, page_class: &str, heading: 
         "heading": heading,
         "breadcrumbs": [{"label": title(R::PLURAL), "url": R::list_url()}, {"label": crumb, "url": null}],
         "header_actions": [],
-        "header_actions_key": header_key(cx.id()),
+        "header_actions_key": header_key(&[]),
         "modal": null,
     })
+}
+
+pub(super) struct Modal<'a> {
+    pub name: &'a str,
+    pub heading: String,
+}
+
+pub(super) fn modal_html(cx: &Cx<'_>, modal: Option<Modal<'_>>) -> laravel::Result<String> {
+    let modal = modal.map(|m| json!({"name": m.name, "heading": m.heading, "description": "Are you sure you would like to do this?", "submit": "Delete"}));
+    Ok(laravel::view::view("filament.action_modals", json!({"id": cx.id(), "modal": modal})).render()?.into_string())
+}
+
+pub(super) fn sync_modals(cx: &mut Cx<'_>, mounted: usize) {
+    let index = if mounted == 0 { Value::Null } else { json!(mounted - 1) };
+    let id = cx.id().to_owned();
+    cx.dispatch("sync-action-modals", json!({"id": id, "newActionNestingIndex": index, "shouldOverlayParentActions": false}));
+}
+
+pub(super) fn clear_defaults(data: &mut Map<String, Value>) {
+    for key in ["defaultAction", "defaultActionArguments", "defaultActionContext"] {
+        data.insert(key.into(), wire::arr(json!([])));
+    }
 }
 
 pub(super) fn string_param(params: &[Value], index: usize) -> Option<String> {

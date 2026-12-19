@@ -10,10 +10,10 @@ mod table;
 pub mod wire;
 
 pub use chrome::{Chrome, FilamentServiceProvider, GlobalSearch, Sidebar, Topbar, page};
-pub use form::{Field, Form, Kind, Live, SelectOption};
+pub use form::{Field, Form, Kind, Live, Operation, SelectOption};
 pub use notify::{Notification, Notifications, publish, register_icons};
 pub use pages::{CreatePage, EditPage, ListPage, MountedAction};
-pub use panel::{NavItem, Panel, context_hash};
-pub use resource::{Ability, Admin, DeleteHook, FormData, Pages, Resource, title};
+pub use panel::{NavItem, NavState, Panel, context_hash};
+pub use resource::{Ability, Actor, Admin, DeleteHook, FormData, Pages, RecordKey, Resource, title};
 pub use rich::RichText;
-pub use table::{Column, Direction, Pager, RecordAction, Records, Table, TableQuery, parse_sort};
+pub use table::{BulkAction, Column, Direction, Pager, RecordAction, Records, Table, TableQuery, parse_sort};

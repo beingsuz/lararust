@@ -24,6 +24,13 @@ pub struct NavItem {
     pub active_icon: &'static str,
     pub sort: i64,
     pub path: &'static str,
+    pub badge_color: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub struct NavState {
+    pub visible: bool,
+    pub badge: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -40,6 +47,8 @@ pub struct NavLink {
     pub url: String,
     pub icon: String,
     pub active: bool,
+    pub badge: Option<String>,
+    pub badge_color: &'static str,
 }
 
 static KEY: OnceLock<String> = OnceLock::new();
@@ -81,7 +90,9 @@ impl Panel {
         laravel::url::to(path)
     }
 
-    pub fn groups(&self, active: &str, visible: impl Fn(&NavItem) -> bool) -> Vec<NavGroup> {
+    pub fn groups(&self, active: &str, states: &[NavState]) -> Vec<NavGroup> {
+        let state = |item: &NavItem| self.navigation.iter().position(|i| std::ptr::eq(i, item)).and_then(|index| states.get(index));
+        let visible = |item: &NavItem| state(item).is_none_or(|s| s.visible);
         let mut labels: Vec<&'static str> = vec![""];
         labels.extend(self.groups.iter().copied());
         for item in self.navigation {
@@ -102,7 +113,8 @@ impl Panel {
                     .map(|item| {
                         let is_active = active == item.path || active.starts_with(&format!("{}/", item.path)) && item.path != self.path;
                         let svg = if is_active { item.active_icon } else { item.icon };
-                        NavLink { label: item.label, url: self.url(item.path), icon: icon(svg, "fi-sidebar-item-icon fi-icon fi-size-lg"), active: is_active }
+                        let badge = state(item).and_then(|s| s.badge.clone());
+                        NavLink { label: item.label, url: self.url(item.path), icon: icon(svg, "fi-sidebar-item-icon fi-icon fi-size-lg"), active: is_active, badge, badge_color: item.badge_color }
                     })
                     .collect();
                 Some(NavGroup {

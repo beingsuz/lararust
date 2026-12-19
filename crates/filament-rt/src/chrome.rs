@@ -157,7 +157,8 @@ chrome_component!(Topbar, &[("refresh-topbar", "$refresh")], |cx| {
 chrome_component!(Sidebar, &[("refresh-sidebar", "$refresh")], |cx| {
     let active = format!("/{}", cx.request().path().trim_start_matches('/'));
     let panel = A::panel();
-    let groups = panel.groups(&active, |_| true);
+    let user = A::user(cx.request()).await?.ok_or_else(|| laravel::abort(401))?;
+    let groups = panel.groups(&active, &A::navigation(&user).await?);
     Ok(laravel::view::view("filament.sidebar", json!({"id": cx.id(), "base": laravel::url::to(""), "brand": panel.brand, "groups": groups})))
 });
 

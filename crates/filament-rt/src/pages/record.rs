@@ -2,10 +2,10 @@ use laravel::view::View;
 use livewire::{Cx, PropertyError, UrlProperty, WireError};
 use serde_json::{Map, Value, json};
 
-use super::{MountedAction, actions_state, authorize, hydrate_mounted, page_context, string_param};
-use crate::form::SelectOption;
+use super::{Modal, MountedAction, header_key, actions_state, actor, authorize, clear_defaults, hydrate_mounted, modal_html, page_context, string_param, sync_modals};
+use crate::form::{Operation, SelectOption};
 use crate::notify::Notification;
-use crate::resource::{Ability, Admin, DeleteHook, Resource, title};
+use crate::resource::{Ability, Admin, DeleteHook, RecordKey, Resource, title};
 use crate::{js, wire};
 
 const URLS: &[UrlProperty] = &[
@@ -20,17 +20,15 @@ const URLS: &[UrlProperty] = &[
 
 fn previous_url(cx: &Cx<'_>) -> String {
     let request = cx.request();
-    request
-        .headers()
-        .get("referer")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned)
-        .unwrap_or_else(|| laravel::url::to(request.path()))
+    if let Some(referer) = request.headers().get("referer").and_then(|v| v.to_str().ok()) {
+        return referer.to_owned();
+    }
+    request.session().ok().and_then(|session| session.previous_url()).unwrap_or_else(|| laravel::url::to("/"))
 }
 
 pub struct FormPage<R: Resource> {
     data: R::Data,
-    key: Option<u64>,
+    key: Option<RecordKey>,
     previous: String,
     creating: bool,
     mounted: Vec<MountedAction>,
@@ -50,8 +48,8 @@ impl<R: Resource> FormPage<R> {
 
     fn dehydrate(&self) -> Map<String, Value> {
         let mut data = Map::new();
-        let record = || match self.key {
-            Some(key) => json!([null, {"class": R::MODEL, "key": key, "s": "mdl"}]),
+        let record = || match &self.key {
+            Some(key) => json!([null, {"class": R::MODEL, "key": key.wire(), "s": "mdl"}]),
             None => Value::Null,
         };
         if !self.edit {
@@ -64,9 +62,7 @@ impl<R: Resource> FormPage<R> {
         }
         actions_state(&mut data, &self.mounted, &["form", "content", "headerWidgets", "footerWidgets"]);
         if self.defaults_cleared {
-            for key in ["defaultAction", "defaultActionArguments", "defaultActionContext"] {
-                data.insert(key.into(), wire::arr(json!([])));
-            }
+            clear_defaults(&mut data);
         }
         data.insert("parentRecord".into(), Value::Null);
         if self.edit {
@@ -82,7 +78,7 @@ impl<R: Resource> FormPage<R> {
         }
         self.previous = data.remove("previousUrl").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
         self.creating = data.remove("isCreating").and_then(|v| v.as_bool()).unwrap_or(false);
-        self.key = data.remove("record").and_then(|r| r.get(1).and_then(|m| m.get("key")).and_then(Value::as_u64));
+        self.key = data.remove("record").and_then(|r| r.get(1).and_then(|m| m.get("key")).and_then(RecordKey::from_wire));
         self.mounted = hydrate_mounted(&mut data)?;
         self.defaults_cleared = data.get("defaultAction").is_some_and(Value::is_array);
         Ok(())
@@ -109,21 +105,26 @@ impl<R: Resource> FormPage<R> {
     }
 
     async fn record(&self) -> laravel::Result<R::Record> {
-        R::find(self.key.ok_or_else(|| laravel::abort(404))?).await?.ok_or_else(|| laravel::abort(404))
+        let key = self.key.as_ref().ok_or_else(|| laravel::abort(404))?;
+        R::find(&key.to_string()).await?.ok_or_else(|| laravel::abort(404))
     }
 
-    async fn validated(&mut self, cx: &mut Cx<'_>) -> bool {
-        let errors = R::validate(&self.data);
+    fn operation(&self) -> Operation {
+        if self.edit { Operation::Edit } else { Operation::Create }
+    }
+
+    async fn validated(&mut self, cx: &mut Cx<'_>, record: Option<&R::Record>) -> laravel::Result<bool> {
+        let errors = R::validate(&self.data, self.operation(), record).await?;
         cx.reset_errors();
         if errors.is_empty() {
-            return true;
+            return Ok(true);
         }
         for (path, message) in errors {
             cx.add_error(path, message);
         }
         let id = cx.id().to_owned();
         cx.dispatch("form-validation-error", json!({"livewireId": id}));
-        false
+        Ok(false)
     }
 
     async fn schema_call(&self, params: &[Value]) -> laravel::Result<Value> {
@@ -132,8 +133,8 @@ impl<R: Resource> FormPage<R> {
         let field = key.strip_prefix("form.").unwrap_or_default();
         let form = R::form();
         let Some(spec) = form.field(field) else { return Err(laravel::abort(419)) };
-        let record = match self.key {
-            Some(key) => R::find(key).await?,
+        let record = match &self.key {
+            Some(key) => R::find(&key.to_string()).await?,
             None => None,
         };
         let record = record.as_ref();
@@ -157,8 +158,8 @@ impl<R: Resource> FormPage<R> {
     async fn view(&self, cx: &Cx<'_>, user: &<R::Admin as Admin>::User) -> laravel::Result<View> {
         let form = R::form();
         let state = serde_json::to_value(&self.data).unwrap_or(Value::Null);
-        let record = match self.key {
-            Some(key) => R::find(key).await?,
+        let record = match &self.key {
+            Some(key) => R::find(&key.to_string()).await?,
             None => None,
         };
         let mut fields = Vec::new();
@@ -174,11 +175,8 @@ impl<R: Resource> FormPage<R> {
                 }
                 _ => None,
             };
-            let mut view = field.view(&value, label.as_deref());
-            if let Some(message) = cx.errors().get(&format!("data.{}", field.name)).and_then(|m| m.first()) {
-                view["error"] = Value::String(message.clone());
-            }
-            fields.push(view);
+            let error = cx.errors().get(&format!("data.{}", field.name)).and_then(|m| m.first()).cloned();
+            fields.push(field.view(&value, label.as_deref(), self.operation(), error.as_deref()));
         }
         let (class, crumb, heading) = if self.edit {
             ("fi-resource-edit-record-page", "Edit", format!("Edit {}", title(R::LABEL)))
@@ -186,7 +184,7 @@ impl<R: Resource> FormPage<R> {
             ("fi-resource-create-record-page", "Create", format!("Create {}", title(R::LABEL)))
         };
         let mut context = page_context::<R>(cx, class, heading, crumb);
-        if let Some(key) = self.key.filter(|_| self.edit) {
+        if let Some(key) = self.key.as_ref().filter(|_| self.edit) {
             context["record_class"] = json!(format!(" fi-resource-record-{key}"));
         }
         context["fields"] = Value::Array(fields);
@@ -195,62 +193,65 @@ impl<R: Resource> FormPage<R> {
         context["submit_label"] = json!(if self.edit { "Save changes" } else { "Create" });
         context["another"] = json!(!self.edit);
         context["cancel_js"] = json!(js::from(&self.previous));
-        if self.edit && R::can(user, Ability::Delete).await? {
-            let click = format!("mountAction('delete', {{}}, {})", js::from(&json!({"recordKey": self.key.unwrap_or_default().to_string()})));
+        let visible = match &record {
+            Some(record) if self.edit => R::delete_visible(record).await?,
+            _ => false,
+        };
+        if visible && R::can(user, Ability::Delete).await? {
+            let click = format!("mountAction('delete', {{}}, {})", js::from(&json!({"recordKey": self.key.as_ref().map(ToString::to_string).unwrap_or_default()})));
             context["header_actions"] = json!([{"label": "Delete", "color": "danger", "click": click, "key_binding": "mod-d"}]);
+            context["header_actions_key"] = json!(header_key(&["delete"]));
         }
         Ok(laravel::view::view("filament.form_page", context))
     }
 
     fn modal_html(&self, cx: &Cx<'_>) -> laravel::Result<String> {
-        let modal = self.mounted.last().map(|action| {
-            json!({"name": action.name, "heading": format!("Delete {}", title(R::LABEL)), "description": "Are you sure you would like to do this?", "submit": "Delete"})
-        });
-        let html = laravel::view::view("filament.action_modals", json!({"id": cx.id(), "modal": modal})).render()?.into_string();
-        Ok(html)
+        modal_html(cx, self.mounted.last().map(|action| Modal { name: &action.name, heading: format!("Delete {}", title(R::LABEL)) }))
     }
 
     fn sync_modals(&self, cx: &mut Cx<'_>) {
-        let index = if self.mounted.is_empty() { Value::Null } else { json!(self.mounted.len() - 1) };
-        let id = cx.id().to_owned();
-        cx.dispatch("sync-action-modals", json!({"id": id, "newActionNestingIndex": index, "shouldOverlayParentActions": false}));
+        sync_modals(cx, self.mounted.len());
     }
 
     async fn call(&mut self, cx: &mut Cx<'_>, method: &str, params: Vec<Value>) -> laravel::Result<Option<Value>> {
         match (self.edit, method) {
             (false, "create" | "createAnother") => {
                 let user = authorize::<R>(cx, Ability::Create).await?;
-                if !self.validated(cx).await {
+                if !self.validated(cx, None).await? {
                     return Ok(Some(Value::Null));
                 }
-                let record = R::create(&self.data).await?;
+                let record = R::create(&self.data, &actor::<R>(cx, &user)).await?;
                 Notification::make("Created").success().send(cx)?;
                 if method == "createAnother" {
                     self.data = R::Data::default();
                 } else {
-                    self.key = Some(R::key(&record));
+                    let key = R::key(&record);
+                    let url = if R::can_edit(&user, &record).await? { R::edit_url(&key) } else { R::list_url() };
+                    self.key = Some(key);
                     self.creating = true;
-                    let url = if R::can(&user, Ability::Update).await? { R::edit_url(R::key(&record)) } else { R::list_url() };
                     cx.navigate(url);
                 }
             }
             (true, "save") => {
-                authorize::<R>(cx, Ability::Update).await?;
-                if !self.validated(cx).await {
+                let user = authorize::<R>(cx, Ability::Update).await?;
+                let record = self.record().await?;
+                if !R::can_edit(&user, &record).await? {
+                    return Err(laravel::abort(403));
+                }
+                if !self.validated(cx, Some(&record)).await? {
                     return Ok(Some(Value::Null));
                 }
-                let record = self.record().await?;
-                let record = R::save(record, &self.data).await?;
+                let record = R::save(record, &self.data, &actor::<R>(cx, &user)).await?;
                 self.data = R::fill(&record);
                 Notification::make("Saved").success().send(cx)?;
             }
             (_, "callSchemaComponentMethod") => return Ok(Some(self.schema_call(&params).await?)),
             (true, "mountAction") => {
-                if string_param(&params, 0).as_deref() != Some("delete") || !self.can_delete {
+                if string_param(&params, 0).as_deref() != Some("delete") || !self.can_delete || !R::delete_visible(&self.record().await?).await? {
                     return Err(laravel::abort(419));
                 }
                 let mut context = Map::new();
-                context.insert("recordKey".into(), Value::String(self.key.unwrap_or_default().to_string()));
+                context.insert("recordKey".into(), Value::String(self.key.as_ref().map(ToString::to_string).unwrap_or_default()));
                 self.mounted.push(MountedAction { name: "delete".into(), arguments: Map::new(), context, has_unsaved_changes_alert: true });
                 let html = self.modal_html(cx)?;
                 cx.partial("action-modals", html);
@@ -261,8 +262,11 @@ impl<R: Resource> FormPage<R> {
                 if self.mounted.last().map(|a| a.name.as_str()) != Some("delete") {
                     return Err(laravel::abort(419));
                 }
-                authorize::<R>(cx, Ability::Delete).await?;
+                let user = authorize::<R>(cx, Ability::Delete).await?;
                 let record = self.record().await?;
+                if !R::delete_visible(&record).await? {
+                    return Err(laravel::abort(419));
+                }
                 let mut hook = DeleteHook { cancelled: false };
                 R::before_delete(&record, cx, &mut hook).await?;
                 self.mounted.clear();
@@ -271,7 +275,9 @@ impl<R: Resource> FormPage<R> {
                     self.sync_modals(cx);
                     return Ok(Some(Value::Null));
                 }
-                R::delete(record).await?;
+                let kept = record.clone();
+                R::delete(record, &actor::<R>(cx, &user)).await?;
+                R::after_delete(&kept, cx).await?;
                 self.key = None;
                 Notification::make("Deleted").success().send(cx)?;
                 self.sync_modals(cx);
@@ -334,9 +340,13 @@ macro_rules! form_page {
                 <R::Admin as Admin>::panel().memo(cx);
                 self.0.previous = previous_url(cx);
                 if $edit {
-                    let key = params.get("record").and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_u64().map(|k| k.to_string()))).and_then(|k| k.parse().ok()).ok_or_else(|| laravel::abort(404))?;
-                    let record = R::find(key).await?.ok_or_else(|| laravel::abort(404))?;
-                    self.0.key = Some(key);
+                    let key = params.get("record").and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_u64().map(|k| k.to_string()))).ok_or_else(|| laravel::abort(404))?;
+                    let record = R::find(&key).await?.ok_or_else(|| laravel::abort(404))?;
+                    let user = <R::Admin as Admin>::user(cx.request()).await?.ok_or_else(|| laravel::abort(401))?;
+                    if !R::can_edit(&user, &record).await? {
+                        return Err(laravel::abort(403));
+                    }
+                    self.0.key = Some(R::key(&record));
                     self.0.data = R::fill(&record);
                 }
                 Ok(())
@@ -345,6 +355,12 @@ macro_rules! form_page {
             async fn on_boot(&mut self, cx: &mut Cx<'_>) -> laravel::Result<()> {
                 let user = authorize::<R>(cx, $ability).await?;
                 self.0.can_delete = $edit && R::can(&user, Ability::Delete).await?;
+                if self.0.can_delete
+                    && let Some(key) = &self.0.key
+                    && let Some(record) = R::find(&key.to_string()).await?
+                {
+                    self.0.can_delete = R::delete_visible(&record).await?;
+                }
                 Ok(())
             }
 

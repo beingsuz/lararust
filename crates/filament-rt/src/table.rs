@@ -21,6 +21,12 @@ pub struct Table {
     pub per_page: u64,
     pub per_page_options: &'static [u64],
     pub record_actions: Vec<RecordAction>,
+    pub bulk_actions: Vec<BulkAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkAction {
+    Delete,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -4,9 +4,10 @@ use laravel::view::View;
 use livewire::{Cx, PropertyError, UrlProperty, WireError};
 use serde_json::{Map, Value, json};
 
-use super::{MountedAction, actions_state, authorize, hydrate_mounted, page_context, string_param};
-use crate::resource::{Ability, Admin, Resource, title};
-use crate::table::{Direction, Pager, RecordAction, TableQuery, parse_sort};
+use super::{Modal, header_key, record_action_key, MountedAction, actions_state, actor, authorize, clear_defaults, hydrate_mounted, modal_html, page_context, string_param, sync_modals};
+use crate::notify::Notification;
+use crate::resource::{Ability, Admin, DeleteHook, Resource, title};
+use crate::table::{BulkAction, Direction, Pager, RecordAction, TableQuery, parse_sort};
 use crate::wire;
 
 const LIST_URLS: &[UrlProperty] = &[
@@ -26,6 +27,12 @@ const LIST_URLS: &[UrlProperty] = &[
     UrlProperty { property: "paginators.page", alias: Some("page"), history: true, keep: false, except: None, nullable: false },
 ];
 
+fn random_key() -> String {
+    use rand::RngExt;
+    let mut rng = rand::rng();
+    (0..16).map(|_| char::from(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"[rng.random_range(0..62)])).collect()
+}
+
 fn int_param(params: &[Value], index: usize) -> Option<u64> {
     match params.get(index)? {
         Value::Number(n) => n.as_u64(),
@@ -44,13 +51,14 @@ pub struct ListPage<R> {
     per_page_text: bool,
     deselect: bool,
     can_create: bool,
-    can_edit: bool,
+    can_delete_any: bool,
+    defaults_cleared: bool,
     resource: PhantomData<fn() -> R>,
 }
 
 impl<R: Resource> Default for ListPage<R> {
     fn default() -> Self {
-        ListPage { search: String::new(), sort: None, page: 1, per_page: R::table().per_page, selected: Vec::new(), mounted: Vec::new(), per_page_text: false, deselect: false, can_create: false, can_edit: false, resource: PhantomData }
+        ListPage { search: String::new(), sort: None, page: 1, per_page: R::table().per_page, selected: Vec::new(), mounted: Vec::new(), per_page_text: false, deselect: false, can_create: false, can_delete_any: false, defaults_cleared: false, resource: PhantomData }
     }
 }
 
@@ -68,6 +76,9 @@ impl<R: Resource> livewire::State for ListPage<R> {
         data.insert("tableSort".into(), self.sort.clone().map_or(Value::Null, Value::String));
         data.insert("activeTab".into(), Value::Null);
         actions_state(&mut data, &self.mounted, &["content", "headerWidgets", "footerWidgets"]);
+        if self.defaults_cleared {
+            clear_defaults(&mut data);
+        }
         data.insert("parentRecord".into(), Value::Null);
         data.insert("isTableLoaded".into(), Value::Bool(false));
         data.insert("tableRecordsPerPage".into(), if self.per_page_text { json!(self.per_page.to_string()) } else { json!(self.per_page) });
@@ -104,6 +115,7 @@ impl<R: Resource> livewire::State for ListPage<R> {
             None => Vec::new(),
         };
         self.mounted = hydrate_mounted(&mut data)?;
+        self.defaults_cleared = data.get("defaultAction").is_some_and(Value::is_array);
         Ok(())
     }
 
@@ -160,6 +172,10 @@ impl<R: Resource> livewire::State for ListPage<R> {
 }
 
 impl<R: Resource> ListPage<R> {
+    fn bulk_delete(&self) -> bool {
+        self.can_delete_any && R::table().bulk_actions.contains(&BulkAction::Delete)
+    }
+
     fn per_page_key() -> String {
         format!("tables.{:x}_per_page", md5::compute(<Self as livewire::State>::NAME))
     }
@@ -198,7 +214,7 @@ impl<R: Resource> livewire::Component for ListPage<R> {
     async fn on_boot(&mut self, cx: &mut Cx<'_>) -> laravel::Result<()> {
         let user = authorize::<R>(cx, Ability::ViewAny).await?;
         self.can_create = R::can(&user, Ability::Create).await?;
-        self.can_edit = R::can(&user, Ability::Update).await?;
+        self.can_delete_any = R::can(&user, Ability::DeleteAny).await?;
         Ok(())
     }
 
@@ -228,7 +244,7 @@ impl<R: Resource> livewire::Component for ListPage<R> {
         Ok(())
     }
 
-    async fn on_call(&mut self, _cx: &mut Cx<'_>, method: &str, params: Vec<Value>) -> laravel::Result<Option<Value>> {
+    async fn on_call(&mut self, cx: &mut Cx<'_>, method: &str, params: Vec<Value>) -> laravel::Result<Option<Value>> {
         match method {
             "sortTable" => {
                 let column = string_param(&params, 0).unwrap_or_default();
@@ -251,6 +267,57 @@ impl<R: Resource> livewire::Component for ListPage<R> {
                 self.page = 1;
                 self.deselect = true;
             }
+            "getAllSelectableTableRecordKeys" => {
+                if !self.bulk_delete() {
+                    return Err(laravel::abort(419));
+                }
+                let mut query = self.query();
+                query.page = 1;
+                query.per_page = R::records(&TableQuery { per_page: 1, ..query.clone() }).await?.total.max(1);
+                let keys: Vec<Value> = R::records(&query).await?.items.iter().map(|record| Value::String(R::key(record).to_string())).collect();
+                return Ok(Some(Value::Array(keys)));
+            }
+            "mountAction" => {
+                let bulk = params.get(2).and_then(|c| c.get("bulk")).and_then(Value::as_bool) == Some(true);
+                if string_param(&params, 0).as_deref() != Some("delete") || !bulk || !self.bulk_delete() {
+                    return Err(laravel::abort(419));
+                }
+                let context = Map::from_iter([("table".to_owned(), Value::Bool(true)), ("bulk".to_owned(), Value::Bool(true))]);
+                self.mounted.push(MountedAction { name: "delete".into(), arguments: Map::new(), context, has_unsaved_changes_alert: true });
+                let html = modal_html(cx, Some(Modal { name: "delete", heading: format!("Delete selected {}", title(R::PLURAL)) }))?;
+                cx.partial("action-modals", html);
+                sync_modals(cx, self.mounted.len());
+                cx.skip_render();
+            }
+            "callMountedAction" => {
+                if self.mounted.last().map(|a| a.name.as_str()) != Some("delete") || !self.bulk_delete() {
+                    return Err(laravel::abort(419));
+                }
+                let user = authorize::<R>(cx, Ability::DeleteAny).await?;
+                let mut records = Vec::new();
+                for key in &self.selected {
+                    records.extend(R::find(key).await?);
+                }
+                let mut hook = DeleteHook { cancelled: false };
+                R::before_bulk_delete(&records, cx, &mut hook).await?;
+                self.mounted.clear();
+                self.defaults_cleared = true;
+                if hook.cancelled {
+                    sync_modals(cx, 0);
+                    return Ok(Some(Value::Null));
+                }
+                for record in records {
+                    R::delete(record, &actor::<R>(cx, &user)).await?;
+                }
+                Notification::make("Deleted").success().send(cx)?;
+                cx.dispatch("deselectAllTableRecords", json!([])).to_self();
+                sync_modals(cx, 0);
+            }
+            "unmountAction" => {
+                self.mounted.pop();
+                self.defaults_cleared = true;
+                sync_modals(cx, self.mounted.len());
+            }
             _ => return Ok(None),
         }
         Ok(Some(Value::Null))
@@ -260,14 +327,19 @@ impl<R: Resource> livewire::Component for ListPage<R> {
         &[("refresh-page", "$refresh")]
     }
 
-    fn renderless(_method: &str) -> bool {
-        false
+    fn renderless(method: &str) -> bool {
+        method == "getAllSelectableTableRecordKeys"
     }
 
     async fn on_render(&mut self, cx: &mut Cx<'_>) -> laravel::Result<View> {
         let table = R::table();
         let query = self.query();
         let records = R::records(&query).await?;
+        let user = <R::Admin as Admin>::user(cx.request()).await?.ok_or_else(|| laravel::abort(401))?;
+        let mut editable = Vec::new();
+        for record in &records.items {
+            editable.push(R::can_edit(&user, record).await?);
+        }
         let searchable = table.columns.iter().any(|c| c.searchable);
         let columns: Vec<Value> = table
             .columns
@@ -287,24 +359,26 @@ impl<R: Resource> livewire::Component for ListPage<R> {
         let rows: Vec<Value> = records
             .items
             .iter()
-            .map(|record| {
+            .zip(editable)
+            .map(|(record, can_edit)| {
                 let key = R::key(record);
-                let url = self.can_edit.then(|| R::edit_url(key));
+                let url = can_edit.then(|| R::edit_url(&key));
                 let cells: Vec<Value> = table.columns.iter().zip(R::cells(record)).map(|(c, text)| json!({"name": c.name, "css": c.name.replace('_', "-"), "text": text})).collect();
                 let actions: Vec<Value> = table
                     .record_actions
                     .iter()
-                    .filter(|a| **a == RecordAction::Edit && self.can_edit)
-                    .map(|_| json!({"name": "edit", "label": "Edit", "url": R::edit_url(key), "hash": format!("{:x}", md5::compute(format!("edit{key}")))}))
+                    .filter(|a| **a == RecordAction::Edit && can_edit)
+                    .map(|_| json!({"name": "edit", "label": "Edit", "url": R::edit_url(&key), "hash": record_action_key(&key.to_string())}))
                     .collect();
-                json!({"key": key, "url": url, "cells": cells, "actions": actions})
+                json!({"key": key.to_string(), "url": url, "cells": cells, "actions": actions})
             })
             .collect();
         let mut context = page_context::<R>(cx, "fi-resource-list-records-page", title(R::PLURAL), "List");
         if self.can_create {
             context["header_actions"] = json!([{"url": R::create_url(), "label": format!("New {}", R::LABEL), "color": "primary"}]);
+            context["header_actions_key"] = json!(header_key(&["create"]));
         }
-        context["table"] = json!({"searchable": searchable, "search": self.search.trim(), "columns": columns, "rows": rows, "total": records.total});
+        context["table"] = json!({"searchable": searchable, "search": self.search.trim(), "columns": columns, "rows": rows, "total": records.total, "bulk": self.bulk_delete(), "random": random_key()});
         context["pager"] = serde_json::to_value(Pager::new(self.page, self.per_page, records.total, records.items.len() as u64, table.per_page_options)).unwrap_or(Value::Null);
         Ok(laravel::view::view("filament.list_page", context))
     }

@@ -10,11 +10,18 @@ pub enum Live {
     OnBlur,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    Create,
+    Edit,
+}
+
 #[derive(Debug, Clone)]
 pub enum Kind {
     TextInput,
     RichEditor,
     Select { searchable: bool },
+    NativeSelect { options: &'static [(&'static str, &'static str)] },
     FileUpload { accepted: &'static [&'static str] },
 }
 
@@ -27,11 +34,33 @@ pub struct Field {
     pub max_length: Option<u32>,
     pub live: Live,
     pub span_full: bool,
+    pub placeholder: Option<&'static str>,
+    pub helper: Option<&'static str>,
+    pub disabled_on: Option<Operation>,
 }
 
 impl Field {
     pub fn new(name: &'static str, label: &'static str, kind: Kind) -> Self {
-        Field { name, label, kind, required: false, max_length: None, live: Live::Off, span_full: false }
+        Field { name, label, kind, required: false, max_length: None, live: Live::Off, span_full: false, placeholder: None, helper: None, disabled_on: None }
+    }
+
+    pub fn placeholder(mut self, placeholder: &'static str) -> Self {
+        self.placeholder = Some(placeholder);
+        self
+    }
+
+    pub fn helper(mut self, helper: &'static str) -> Self {
+        self.helper = Some(helper);
+        self
+    }
+
+    pub fn disabled_on(mut self, operation: Operation) -> Self {
+        self.disabled_on = Some(operation);
+        self
+    }
+
+    pub fn disabled(&self, operation: Operation) -> bool {
+        self.disabled_on == Some(operation)
     }
 
     pub fn required(mut self) -> Self {
@@ -64,11 +93,20 @@ impl Field {
             Kind::TextInput => "text_input",
             Kind::RichEditor => "rich_editor",
             Kind::Select { .. } => "select",
+            Kind::NativeSelect { .. } => "native_select",
             Kind::FileUpload { .. } => "file_upload",
         }
     }
 
-    pub fn view(&self, state: &Value, label: Option<&str>) -> Value {
+    pub fn view(&self, state: &Value, label: Option<&str>, operation: Operation, error: Option<&str>) -> Value {
+        let disabled = self.disabled(operation);
+        let mut described = Vec::new();
+        if self.helper.is_some() {
+            described.push(format!("form.{}-helper-text", self.name));
+        }
+        if error.is_some() {
+            described.push(format!("form.{}-error", self.name));
+        }
         let key = format!("form.{}", self.name);
         let model = match self.live {
             Live::Off => "",
@@ -81,7 +119,12 @@ impl Field {
             "path": format!("data.{}", self.name),
             "label": self.label,
             "kind": self.kind_name(),
-            "required": self.required,
+            "required": self.required && !disabled,
+            "disabled": disabled,
+            "placeholder": self.placeholder,
+            "helper": self.helper,
+            "error": error,
+            "described": described.join(" "),
             "max_length": self.max_length,
             "model": model,
             "span_full": self.span_full,
@@ -98,6 +141,15 @@ impl Field {
                 view["initial_state_js"] = Value::String(js::from(&initial));
                 view["initial_label_js"] = Value::String(js::from(&label));
                 view["searchable_js"] = Value::String(js::from(searchable));
+            }
+            Kind::NativeSelect { options } => {
+                let selected = match state {
+                    Value::String(s) => s.clone(),
+                    Value::Number(n) => n.to_string(),
+                    _ => String::new(),
+                };
+                view["options"] = Value::Array(options.iter().map(|(value, label)| json!({"value": value, "label": label, "selected": *value == selected})).collect());
+                view["placeholder"] = json!(self.placeholder.unwrap_or("Select an option"));
             }
             Kind::FileUpload { accepted } => {
                 view["accepted_js"] = Value::String(js::from(accepted));
@@ -130,6 +182,10 @@ pub fn too_long(field: &Field, max: u32) -> String {
     format!("The {} field must not be greater than {max} characters.", field.attribute())
 }
 
+pub fn taken(field: &Field) -> String {
+    format!("The {} has already been taken.", field.attribute())
+}
+
 pub fn blank(value: &Option<String>) -> bool {
     value.as_deref().is_none_or(|v| v.trim().is_empty())
 }
@@ -143,8 +199,8 @@ impl Form {
         self.fields.iter().find(|f| f.name == name)
     }
 
-    pub fn check(&self, name: &str, value: &Option<String>, errors: &mut Vec<(String, String)>) {
-        let Some(field) = self.field(name) else { return };
+    pub fn check(&self, name: &str, value: &Option<String>, operation: Operation, errors: &mut Vec<(String, String)>) {
+        let Some(field) = self.field(name).filter(|f| !f.disabled(operation)) else { return };
         let path = field_path(field.name);
         if field.required && blank(value) {
             errors.push((path, required(field)));
@@ -152,6 +208,16 @@ impl Form {
             && longer(value, max)
         {
             errors.push((path, too_long(field, max)));
+        }
+    }
+
+    pub fn checks(&self, name: &str, operation: Operation, errors: &[(String, String)]) -> bool {
+        self.field(name).is_some_and(|f| !f.disabled(operation)) && !errors.iter().any(|(path, _)| *path == field_path(name))
+    }
+
+    pub fn reject_taken(&self, name: &str, errors: &mut Vec<(String, String)>) {
+        if let Some(field) = self.field(name) {
+            errors.push((field_path(field.name), taken(field)));
         }
     }
 
