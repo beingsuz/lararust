@@ -1796,6 +1796,22 @@ impl<'a> Ctx<'a> {
 
     fn collection_method(&mut self, receiver: V, model: &str, name: &str, args: &[Arg]) -> Lowered<V> {
         let list = receiver.wrapped();
+        let filtered = list.strip_suffix(".cloned().collect::<Vec<_>>()").and_then(|head| {
+            let at = head.rfind(".iter().filter(|m| ")?;
+            let test = head[at + ".iter().filter(|m| ".len()..].strip_suffix(')')?;
+            let balanced = |t: &str| t.matches('(').count() == t.matches(')').count() && t.matches('{').count() == t.matches('}').count();
+            (balanced(test) && balanced(&head[..at])).then(|| (head[..at].to_owned(), test.to_owned()))
+        });
+        match (name, args, &filtered) {
+            ("first", [], Some((source, test))) => {
+                return Ok(V::new(format!("{source}.iter().find(|m| {test}).cloned()"), Ty::Opt(Box::new(Ty::Model(model.to_owned())))));
+            }
+            ("isEmpty" | "isNotEmpty", [], Some((source, test))) => {
+                let negate = if name == "isEmpty" { "!" } else { "" };
+                return Ok(V::op(format!("{negate}{source}.iter().any(|m| {test})"), Ty::Bool));
+            }
+            _ => {}
+        }
         match (name, args) {
             ("count", []) => Ok(V::new(format!("{list}.len()"), Ty::Int("usize"))),
             ("first", []) => Ok(V::new(format!("{list}.first().cloned()"), Ty::Opt(Box::new(Ty::Model(model.to_owned()))))),
@@ -1855,6 +1871,9 @@ impl<'a> Ctx<'a> {
                     (a, b) if a == b && a.is_copy() => format!("m.{field} == {}", v.code),
                     (a, b) => return Err(Gap::Untyped(format!("Collection::where of {a} with {b}"))),
                 };
+                if let Some((source, previous)) = &filtered {
+                    return Ok(V::new(format!("{source}.iter().filter(|m| {previous} && {test}).cloned().collect::<Vec<_>>()"), Ty::Models(model.to_owned())));
+                }
                 Ok(V::new(format!("{list}.iter().filter(|m| {test}).cloned().collect::<Vec<_>>()"), Ty::Models(model.to_owned())))
             }
             ("value" | "pluck", [Arg { value: Expr::Str(column), .. }]) => {
