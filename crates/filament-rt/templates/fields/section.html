@@ -1,0 +1,53 @@
+<div wire:partial="schema-component::{{ field.key }}"
+x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:\u0022{{ field.key }}\u0022,\u0022exposedMethods\u0022:[],\u0022path\u0022:\u0022data\u0022,\u0022containerPath\u0022:\u0022data\u0022}'))"
+wire:key="{{ id }}.{{ field.key }}" class="fi-grid-col" style="{% if field.span_full %}--col-span-default: 1 / -1;{% else %}--col-span-default: span 1 / span 1;{% endif %}">
+<div
+class="fi-sc-component"
+>
+<div id="{{ field.key }}" class="fi-sc-section">
+<section
+x-data="{
+isCollapsed: false,
+}"
+x-on:collapse-section.window="if ($event.detail.id == ('{{ field.key }}' ?? $el.id)) isCollapsed = true"
+x-on:expand="isCollapsed = false"
+x-on:expand-section.window="if ($event.detail.id == ('{{ field.key }}' ?? $el.id)) isCollapsed = false"
+x-on:open-section.window="if ($event.detail.id == ('{{ field.key }}' ?? $el.id)) isCollapsed = false"
+x-on:toggle-section.window="if ($event.detail.id == ('{{ field.key }}' ?? $el.id)) isCollapsed = ! isCollapsed"
+x-on:reset-schema-component-state.window="if (($event.detail.livewireId === '{{ id }}') && ($event.detail.schemaKey === 'form')) $nextTick(() => isCollapsed = false)"
+x-bind:class="isCollapsed && 'fi-collapsed'"
+aria-labelledby="{{ field.key }}-heading"
+{% if field.description %}aria-describedby="{{ field.key }}-description"
+{% endif %}class="fi-section fi-section-has-header fi-collapsible">
+<header
+x-on:click="if (! $event.target.closest('.fi-section-header-after-ctn')) isCollapsed = ! isCollapsed"
+class="fi-section-header"
+>
+<div class="fi-section-header-content fi-section-header-content-has-heading">
+<div class="fi-section-header-text-ctn">
+<h2 id="{{ field.key }}-heading" class="fi-section-header-heading"
+>
+{{ field.heading }} </h2>
+{% if field.description %}<p
+id="{{ field.key }}-description" class="fi-section-header-description"
+>
+{{ field.description }} </p>
+{% endif %}</div>
+</div>
+<button type="button" x-on:click.stop="isCollapsed = ! isCollapsed" aria-label="Collapse section" x-bind:aria-label="isCollapsed ? 'Expand section' : 'Collapse section'" aria-expanded="true" x-bind:aria-expanded="(! isCollapsed).toString()" aria-controls="{{ field.key }}-content" class="fi-icon-btn fi-size-md fi-section-collapse-btn">
+<svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon">
+<path fill-rule="evenodd" d="M9.47 6.47a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 1 1-1.06 1.06L10 8.06l-3.72 3.72a.75.75 0 0 1-1.06-1.06l4.25-4.25Z" clip-rule="evenodd"/>
+</svg> </button>
+</header>
+<div
+id="{{ field.key }}-content"
+class="fi-section-content-ctn"
+>
+<div class="fi-section-content fi-grid{{ field.grid.classes }} fi-sc fi-sc-has-gap" style="{{ field.grid.style }}">
+{% for field in field.children %}{% include "filament/fields/" ~ field.kind ~ ".html" %}{% endfor %}
+</div>
+</div>
+</section>
+</div>
+</div>
+</div>

@@ -5,18 +5,7 @@ wire:key="{{ id }}.{{ field.key }}" class="fi-grid-col" style="{% if field.span_
 class="fi-sc-component"
 >
 <div data-field-wrapper class="fi-fo-select-wrp fi-fo-field">
-<div
-class="fi-fo-field-label-col">
-<div
-class="fi-fo-field-label-ctn">
-<label for="{{ field.key }}"
-class="fi-fo-field-label"
->
-<span class="fi-fo-field-label-content">
-{{ field.label }}{% if field.required %}<sup aria-hidden="true" class="fi-fo-field-label-required-mark">*</sup>{% endif %} </span>
-</label>
-</div>
-</div>
+{% include "filament/fields/label.html" %}
 <div class="fi-fo-field-content-col">
 <div x-on:focus-input.stop="$el.querySelector('.fi-select-input-btn')?.focus()" class="fi-fo-select fi-input-wrp{% if field.error %} fi-invalid{% endif %}">
 <div class="fi-input-wrp-content-ctn">
@@ -25,7 +14,7 @@ x-data="{ isLoading: true }"
 x-on:async-component-ready.stop="isLoading = false"
 x-bind:data-loading="isLoading"
 data-loading="true"
-wire:key="{{ id }}.{{ field.key }}.{{ field.hash }}.loading"
+wire:key="{{ id }}.{{ field.key }}.{{ field.select_hash }}.loading"
 class="fi-async-component"
 >
 <div
@@ -76,12 +65,12 @@ hasDynamicSearchResults: true,
 hasInitialNoOptionsMessage: true,
 id: '{{ field.key }}',
 initialOptionLabel: {{ field.initial_label_js | safe }},
-initialOptionLabels: [],
+initialOptionLabels: {{ field.initial_labels_js | safe }},
 initialState: {{ field.initial_state_js | safe }},
 isAutofocused: false,
 isDisabled: false,
 isHtmlAllowed: false,
-isMultiple: false,
+isMultiple: {{ field.multiple | tojson }},
 isReorderable: false,
 isSearchable: {{ field.searchable_js | safe }},
 key: '{{ field.key }}',
@@ -93,7 +82,7 @@ noOptionsMessage: 'No options available.',
 noSearchResultsMessage: 'No options match your search.',
 options: [],
 optionsLimit: 50,
-placeholder: 'Select an option',
+placeholder: {{ field.placeholder_js | safe }},
 position: null,
 removeButtonLabel: 'Remove :label',
 searchDebounce: 1000,
@@ -105,7 +94,7 @@ state: $wire.$entangle('{{ field.path }}', false),
 statePath: '{{ field.path }}',
 })"
 wire:ignore
-wire:key="{{ id }}.{{ field.key }}.{{ field.hash }}"
+wire:key="{{ id }}.{{ field.key }}.{{ field.select_hash }}"
 x-on:set-select-property="$event.detail.isDisabled ? select.disable() : select.enable()"
 class="fi-select-input fi-async-component-content">
 <div x-ref="select"></div>
@@ -113,7 +102,7 @@ class="fi-select-input fi-async-component-content">
 </div>
 </div>
 </div>
-{% if field.error %}<p id="{{ field.key }}-error" data-validation-error class="fi-fo-field-wrp-error-message"> {{ field.error }} </p>{% endif %}
+{% include "filament/fields/helper.html" %}{% if field.error %}<p id="{{ field.key }}-error" data-validation-error class="fi-fo-field-wrp-error-message"> {{ field.error }} </p>{% endif %}
 </div>
 </div>
 </div>

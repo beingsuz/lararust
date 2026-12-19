@@ -1,0 +1,90 @@
+<div wire:partial="schema-component::{{ field.key }}"
+x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:\u0022{{ field.key }}\u0022,\u0022exposedMethods\u0022:[\u0022getUploadedFileAttachmentTemporaryUrl\u0022,\u0022saveUploadedFileAttachmentAndGetUrl\u0022],\u0022path\u0022:\u0022{{ field.path }}\u0022,\u0022containerPath\u0022:\u0022data\u0022}'))"
+wire:key="{{ id }}.{{ field.key }}" class="fi-grid-col" style="{% if field.span_full %}--col-span-default: 1 / -1;{% else %}--col-span-default: span 1 / span 1;{% endif %}">
+<div
+class="fi-sc-component"
+>
+<div data-field-wrapper class="fi-fo-field">
+{% include "filament/fields/label.html" %}
+<div class="fi-fo-field-content-col">
+<div class="fi-fo-markdown-editor fi-input-wrp{% if field.disabled %} fi-disabled{% endif %}{% if field.error %} fi-invalid{% endif %}">
+<div class="fi-input-wrp-content-ctn">
+<div
+x-data="{ isLoading: true }"
+x-on:async-component-ready.stop="isLoading = false"
+x-bind:data-loading="isLoading"
+data-loading="true"
+wire:key="{{ id }}.{{ field.key }}.loading"
+class="fi-async-component"
+>
+<div
+x-show="isLoading"
+role="status"
+aria-live="polite"
+aria-busy="true"
+x-bind:aria-busy="isLoading ? 'true' : 'false'"
+class="fi-async-component-loading"
+>
+<span class="fi-sr-only">Loading...</span>
+<div aria-hidden="true" class="fi-loading-placeholder-content">
+<span aria-hidden="true" class="fi-loading-placeholder">
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-sm fi-loading-indicator-default"></svg>
+<span>Loading...</span>
+</span>
+</div>
+</div>
+<div hidden data-field-accessibility ></div>
+<div
+aria-labelledby="{{ field.key }}-label"
+id="{{ field.key }}"
+role="group"
+x-bind:inert="isLoading"
+x-bind:aria-hidden="isLoading"
+inert
+aria-hidden="true"
+x-load
+x-load-src="{{ base }}/js/filament/forms/components/markdown-editor.js?v=5.12.5.0"
+x-data="markdownEditorFormComponent({
+canAttachFiles: false,
+isLiveDebounced: false,
+isLiveOnBlur: false,
+label: {{ field.label_js | safe }},
+liveDebounce: null,
+maxHeight: null,
+minHeight: '10rem',
+placeholder: {{ field.placeholder_js | safe }},
+state: $wire.$entangle('{{ field.path }}', {{ field.live | tojson }}),
+toolbarButtons: {{ field.toolbar_js | safe }},
+translations: JSON.parse('{\u0022file_attachments_accepted_file_types_message\u0022:\u0022Uploaded files must be of type: :values.\u0022,\u0022file_attachments_max_size_message\u0022:\u0022Uploaded files must not be greater than :max kilobytes.\u0022,\u0022tools\u0022:{\u0022attach_files\u0022:\u0022Attach files\u0022,\u0022blockquote\u0022:\u0022Blockquote\u0022,\u0022bold\u0022:\u0022Bold\u0022,\u0022bullet_list\u0022:\u0022Bullet list\u0022,\u0022code_block\u0022:\u0022Code block\u0022,\u0022heading\u0022:\u0022Heading\u0022,\u0022italic\u0022:\u0022Italic\u0022,\u0022link\u0022:\u0022Link\u0022,\u0022ordered_list\u0022:\u0022Numbered list\u0022,\u0022redo\u0022:\u0022Redo\u0022,\u0022strike\u0022:\u0022Strikethrough\u0022,\u0022table\u0022:\u0022Table\u0022,\u0022undo\u0022:\u0022Undo\u0022}}'),
+uploadFileAttachmentUsing: async (file, onSuccess, onError) => {
+const acceptedTypes = JSON.parse('[\u0022image\\\/png\u0022,\u0022image\\\/jpeg\u0022,\u0022image\\\/gif\u0022,\u0022image\\\/webp\u0022]')
+if (acceptedTypes && ! acceptedTypes.includes(file.type)) {
+return onError('Uploaded files must be of type: image\/png, image\/jpeg, image\/gif, image\/webp.')
+}
+const maxSize = 12288
+if (maxSize && file.size > +maxSize * 1024) {
+return onError('Uploaded files must not be greater than 12288 kilobytes.')
+}
+$wire.upload(`componentFileAttachments.{{ field.path }}`, file, () => {
+$saveUploadedFileAttachmentAndGetUrl()
+.then((url) => {
+if (! url) {
+return onError()
+}
+onSuccess(url)
+})
+})
+},
+})"
+wire:ignore
+class="fi-async-component-content" >
+<textarea x-ref="editor" x-cloak></textarea>
+</div>
+</div>
+</div>
+</div>
+{% include "filament/fields/helper.html" %}{% if field.error %}<p id="{{ field.key }}-error" data-validation-error class="fi-fo-field-wrp-error-message"> {{ field.error }} </p>{% endif %}
+</div>
+</div>
+</div>
+</div>

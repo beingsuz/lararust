@@ -1,0 +1,12 @@
+<div
+class="fi-fo-field-label-col">
+<div
+class="fi-fo-field-label-ctn">
+{% if field.label_tag == "div" %}<div id="{{ field.key }}-label"{% else %}<label for="{{ field.key }}"{% endif %}
+class="fi-fo-field-label"
+>
+<span class="fi-fo-field-label-content">
+{{ field.label }}{% if field.required %}<sup aria-hidden="true" class="fi-fo-field-label-required-mark">*</sup>{% if field.sr_required %}<span class="fi-sr-only"> (required)</span>{% endif %}{% endif %} </span>
+{% if field.label_tag == "div" %}</div>{% else %}</label>{% endif %}
+{% include "filament/fields/hint.html" %}</div>
+</div>

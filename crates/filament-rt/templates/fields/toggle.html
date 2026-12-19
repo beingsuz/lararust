@@ -1,0 +1,46 @@
+<div wire:partial="schema-component::{{ field.key }}"
+x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:\u0022{{ field.key }}\u0022,\u0022exposedMethods\u0022:[],\u0022path\u0022:\u0022{{ field.path }}\u0022,\u0022containerPath\u0022:\u0022data\u0022}'))"
+wire:key="{{ id }}.{{ field.key }}" class="fi-grid-col" style="{% if field.span_full %}--col-span-default: 1 / -1;{% else %}--col-span-default: span 1 / span 1;{% endif %}">
+<div
+class="fi-sc-component"
+>
+<div data-field-wrapper class="fi-fo-field">
+<div
+class="fi-fo-field-label-col">
+<div
+class="fi-fo-field-label-ctn">
+<label for="{{ field.key }}"
+class="fi-fo-field-label"
+>
+<button
+x-data="{ state: $wire.$entangle('{{ field.path }}', {{ field.live | tojson }}) }"
+x-bind:aria-checked="state ? 'true' : 'false'"
+x-on:click="state = ! state"
+x-bind:class="state ? 'fi-toggle-on fi-color fi-color-primary fi-bg-color-500 fi-text-color-500 dark:fi-bg-color-400' : 'fi-toggle-off'"
+{% if field.checked %}x-cloak
+{% endif %}role="switch"
+type="button"
+aria-checked="{{ field.checked | tojson }}" {% if field.disabled %}disabled="disabled" {% endif %}id="{{ field.key }}" wire:target="{{ field.path }}" class="fi-fo-toggle fi-toggle">
+<div>
+<div aria-hidden="true"></div>
+<div aria-hidden="true"></div>
+</div>
+</button>
+{% if field.checked %}<div
+x-cloak="inline-flex"
+wire:ignore
+wire:key="{{ id }}.{{ field.key }}.placeholder"
+class="fi-toggle fi-toggle-on fi-hidden fi-color fi-color-primary fi-bg-color-500 fi-text-color-500 dark:fi-bg-color-400">
+<div>
+<div aria-hidden="true"></div>
+<div aria-hidden="true"></div>
+</div>
+</div>
+{% endif %}<span class="fi-fo-field-label-content">
+{{ field.label }}{% if field.required %}<sup aria-hidden="true" class="fi-fo-field-label-required-mark">*</sup><span class="fi-sr-only"> (required)</span>{% endif %} </span>
+</label>
+{% include "filament/fields/hint.html" %}</div>
+</div>
+{% include "filament/fields/helper.html" %}{% if field.error %}<p id="{{ field.key }}-error" data-validation-error class="fi-fo-field-wrp-error-message"> {{ field.error }} </p>{% endif %}</div>
+</div>
+</div>

@@ -1,0 +1,94 @@
+<div wire:partial="schema-component::{{ field.key }}"
+x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:\u0022{{ field.key }}\u0022,\u0022exposedMethods\u0022:[],\u0022path\u0022:\u0022{{ field.path }}\u0022,\u0022containerPath\u0022:\u0022data\u0022}'))"
+wire:key="{{ id }}.{{ field.key }}" class="fi-grid-col" style="{% if field.span_full %}--col-span-default: 1 / -1;{% else %}--col-span-default: span 1 / span 1;{% endif %}">
+<div
+class="fi-sc-component"
+>
+<div data-field-wrapper class="fi-fo-tags-input-wrp fi-fo-field">
+{% include "filament/fields/label.html" %}
+<div class="fi-fo-field-content-col">
+<div aria-label="{{ field.label }}" role="group" x-on:focus-input.stop="$el.querySelector('input')?.focus()" class="fi-fo-tags-input fi-input-wrp{% if field.disabled %} fi-disabled{% endif %}{% if field.error %} fi-invalid{% endif %}">
+<div class="fi-input-wrp-content-ctn">
+<div
+x-data="{ isLoading: true }"
+x-on:async-component-ready.stop="isLoading = false"
+x-bind:data-loading="isLoading"
+data-loading="true"
+wire:key="{{ id }}.{{ field.key }}.{{ field.select_hash }}.loading"
+class="fi-async-component"
+>
+<div
+x-show="isLoading"
+role="status"
+aria-live="polite"
+aria-busy="true"
+x-bind:aria-busy="isLoading ? 'true' : 'false'"
+class="fi-async-component-loading"
+>
+<span class="fi-sr-only">Loading...</span>
+<div aria-hidden="true" class="fi-loading-placeholder-content">
+<span aria-hidden="true" class="fi-loading-placeholder">
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-sm fi-loading-indicator-default"></svg>
+<span>Loading...</span>
+</span>
+</div>
+</div>
+<div
+x-bind:inert="isLoading"
+x-bind:aria-hidden="isLoading"
+inert
+aria-hidden="true"
+x-load
+x-load-src="{{ base }}/js/filament/forms/components/tags-input.js?v=5.12.5.0"
+x-data="tagsInputFormComponent({
+state: $wire.$entangle('{{ field.path }}', {{ field.live | tojson }}),
+splitKeys: [],
+tagAddedMessage: 'Added: :tag',
+tagRemovedMessage: 'Removed: :tag',
+})"
+class="fi-async-component-content" >
+<input autocomplete="off" {% if field.disabled %}disabled="disabled" {% endif %}id="{{ field.key }}" list="{{ field.key }}-suggestions" {% if field.placeholder %}placeholder="{{ field.placeholder }}" {% endif %}type="text" x-bind="input" class="fi-input" />
+<div x-ref="liveRegion" aria-live="polite" class="fi-sr-only"></div>
+<datalist id="{{ field.key }}-suggestions">
+</datalist>
+<div wire:ignore wire:key="{{ id }}.{{ field.key }}.{{ field.select_hash }}">
+<template x-cloak x-if="state?.length">
+<div
+class="fi-fo-tags-input-tags-ctn"
+>
+<template
+x-for="(tag, index) in state"
+x-bind:key="`${tag}-${index}`"
+>
+<span
+class="fi-badge fi-size-md fi-color fi-color-primary fi-text-color-600 dark:fi-text-color-200" >
+<span class="fi-badge-label-ctn">
+<span class="fi-badge-label">
+<span x-text="tag"></span>
+</span>
+</span>
+<button
+type="button"
+x-on:click.stop="deleteTag(tag)"
+x-bind:aria-label="'Delete: ' + tag"
+class="fi-badge-delete-btn"
+>
+<span
+aria-hidden="true"
+class="fi-badge-delete-btn-icon"
+></span>
+</button>
+</span>
+</template>
+</div>
+</template>
+</div>
+</div>
+</div>
+</div>
+</div>
+{% include "filament/fields/helper.html" %}{% if field.error %}<p id="{{ field.key }}-error" data-validation-error class="fi-fo-field-wrp-error-message"> {{ field.error }} </p>{% endif %}
+</div>
+</div>
+</div>
+</div>
