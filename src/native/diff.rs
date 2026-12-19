@@ -130,7 +130,7 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
                 );
             }
             rust_calls.push(format!(
-                "{{\n            app::models::Setting::query().delete().await?;\n            {rust_setup}            serde_json::to_value({}).unwrap()\n        }}",
+                "{{\n            app::models::Setting::query().delete().await?;\n            {rust_setup}            laravel::cache::flush().await?;\n            serde_json::to_value({}).unwrap()\n        }}",
                 case.rust
             ));
             php_calls.push(format!("(function () {{ \\Illuminate\\Support\\Once::flush(); {php_setup}return {}; }})()", case.php));
