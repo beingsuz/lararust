@@ -171,7 +171,22 @@ fn named_route(root: &str, name: &str, args: &[Value], params: &Kwargs) -> Resul
         .find(|(route, _)| *route == name)
         .map(|(_, uri)| *uri)
         .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, format!("route [{name}] not defined")))?;
-    let mut positional = args.iter();
+    let mut named: Vec<(String, Value)> = Vec::new();
+    let mut listed: Vec<Value> = args.to_vec();
+    for key in params.args() {
+        let value = params.get::<Value>(key)?;
+        match (key, value.kind()) {
+            ("_params", ValueKind::Map) => {
+                for item in value.try_iter()? {
+                    named.push((item.to_string(), value.get_item(&item)?));
+                }
+            }
+            ("_params", ValueKind::Seq) => listed.extend(value.try_iter()?),
+            ("_params", _) => {}
+            _ => named.push((key.to_owned(), value)),
+        }
+    }
+    let mut positional = listed.iter();
     let mut used = Vec::new();
     let mut path = String::new();
     let mut rest = uri;
@@ -181,9 +196,9 @@ fn named_route(root: &str, name: &str, args: &[Value], params: &Kwargs) -> Resul
         let placeholder = &rest[open + 1..close];
         let optional = placeholder.ends_with('?');
         let key = placeholder.trim_end_matches('?').split(':').next().unwrap_or_default();
-        let value = if params.has(key) {
+        let value = if let Some((_, value)) = named.iter().find(|(k, _)| k == key) {
             used.push(key.to_owned());
-            Some(params.get::<Value>(key)?)
+            Some(value.clone())
         } else {
             positional.next().cloned()
         };
@@ -196,9 +211,8 @@ fn named_route(root: &str, name: &str, args: &[Value], params: &Kwargs) -> Resul
     }
     path.push_str(rest);
     let mut query: Vec<String> = Vec::new();
-    for key in params.args() {
+    for (key, value) in &named {
         if !used.iter().any(|u| u == key) {
-            let value: Value = params.get(key)?;
             query.push(format!("{key}={}", form_urlencoded::byte_serialize(route_value(&value).as_bytes()).collect::<String>()));
         }
     }

@@ -134,13 +134,16 @@ impl Env<'_> {
             }
             "route" if self.literal_arg(args, 0, "route name").is_err() => {
                 let name = arg(self, 0)?;
-                match args.get(1).map(|a| &a.value) {
-                    None => {}
-                    Some(Expr::Binary(op, _, default)) if op == "??" && matches!(&**default, Expr::Array(items) if items.is_empty()) => {}
+                let params = match args.get(1).map(|a| &a.value) {
+                    None => String::new(),
+                    Some(Expr::Binary(op, value, default)) if op == "??" && matches!(&**default, Expr::Array(items) if items.is_empty()) => {
+                        let value = self.expr(value)?;
+                        format!(", _params=({0} if {0} is defined and {0} is not none else {{}})", value.wrapped())
+                    }
                     Some(_) => return Err(Gap::Unsupported("route parameters for a computed route name".into())),
-                }
+                };
                 self.helpers.insert("named_route".into());
-                Ok(Out::new(format!("named_route({})", name.code), T::Str))
+                Ok(Out::new(format!("named_route({}{params})", name.code), T::Str))
             }
             "route" => {
                 let route = self.literal_arg(args, 0, "route name")?;
