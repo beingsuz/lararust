@@ -411,6 +411,9 @@ impl Hook for Livewire<'_> {
                 Some(self.this_method(cx, name, args))
             }
             Expr::Call(f, fargs) if f == "session" && fargs.is_empty() => self.session(cx, name, args),
+            Expr::Call(f, fargs) if f == "app" && fargs.is_empty() && name == "setLocale" => {
+                Some(Err(Gap::Unsupported("app()->setLocale(): the generated app reads one process-wide APP_LOCALE and has no per-request locale".into())))
+            }
             Expr::Call(f, fargs) if f == "redirect" && fargs.is_empty() && name == "route" => Some((|| {
                 let url = self.route(cx, args)?;
                 Ok(V::new(format!("cx.redirect({})", url.owned()), Ty::Unit))
@@ -538,6 +541,17 @@ impl Hook for Livewire<'_> {
                 Ok(V::new(format!("crate::livewire::trans({key}, &[{}])", pairs.join(", ")), Ty::Str))
             })()),
             "route" => Some(self.route(cx, args)),
+            "session" if matches!(args, [Arg { value: Expr::Array(_), .. }]) => Some((|| {
+                let [Arg { value: Expr::Array(items), .. }] = args else { unreachable!() };
+                cx.fallible = true;
+                let mut puts = Vec::new();
+                for (k, v) in items {
+                    let Some(Expr::Str(k)) = k else { return Err(Gap::Untyped("session() with a computed key".into())) };
+                    puts.push(format!("cx.request().session()?.put({}, {});", rust_string(k), self.json(cx, v)?));
+                }
+                let last = puts.pop().unwrap_or_default();
+                Ok(V::new(format!("{}{}", puts.iter().map(|p| format!("{p}\n")).collect::<String>(), last.trim_end_matches(';')), Ty::Unit))
+            })()),
             "url" if args.len() == 1 => Some((|| {
                 let path = cx.text(&args[0].value)?;
                 Ok(V::new(format!("laravel::url::to({})", str_ref(&path)), Ty::Str))

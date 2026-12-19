@@ -16,7 +16,7 @@ use crate::naming::rust_string;
 pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Result<V, Gap>> {
     let _ = want;
     match e {
-        Expr::Call(f, args) if f == "session" && !args.is_empty() && args.len() <= 2 => Some(session(ctx, args)),
+        Expr::Call(f, args) if f == "session" && matches!(args.first().map(|a| &a.value), Some(Expr::Str(_))) && args.len() <= 2 => Some(session(ctx, args)),
         Expr::New(class, args) if resolves_to(ctx, class, PRICE_CLASS) => price_row(ctx, class, args),
         Expr::Binary(op, l, r) if op == "??" && plain_prop(ctx, l).is_some() => {
             let default = plain_prop(ctx, l)?;
