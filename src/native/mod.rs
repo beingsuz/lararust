@@ -1430,7 +1430,7 @@ fn lower_method(
     } else if ret != Ty::Unit && !matches!(body.last(), Some(Stmt::Return(_))) && !ends_in_returns(&body) {
         return Err(Gap::Unsupported("implicit null return".into()));
     }
-    if ret == Ty::Unit && fallible && !matches!(body.last(), Some(Stmt::Expr(Expr::Throw(_)))) {
+    if ret == Ty::Unit && fallible && !matches!(body.last(), Some(Stmt::Expr(Expr::Throw(_)) | Stmt::Return(Some(_)))) {
         lines.push("Ok(())".into());
     }
     let receiver = if method.is_static || constructing {

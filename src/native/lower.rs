@@ -144,6 +144,7 @@ pub struct Ctx<'a> {
     pub ambient_session: bool,
     pub fallible: bool,
     pub(crate) hook: Option<&'a dyn Hook>,
+    loops: usize,
     scopes: Vec<BTreeMap<String, V>>,
     narrowed: BTreeMap<String, V>,
     writes: Vec<(String, String)>,
@@ -190,6 +191,7 @@ impl<'a> Ctx<'a> {
             ambient: false,
             ambient_request: false,
             ambient_session: false,
+            loops: 0,
             fallible: false,
             hook: None,
             scopes: vec![BTreeMap::new()],
@@ -422,7 +424,9 @@ impl<'a> Ctx<'a> {
                 };
                 self.scopes.push(BTreeMap::new());
                 self.declare(value, V::place(item.clone(), element));
+                self.loops += 1;
                 let block = self.block(body);
+                self.loops -= 1;
                 self.scopes.pop();
                 Ok(vec![format!("for {item} in {}.iter() {}", list.wrapped(), block?)])
             }
@@ -445,6 +449,7 @@ impl<'a> Ctx<'a> {
                 let block = self.block(body)?;
                 Ok(vec![format!("while {c} {block}")])
             }
+            Stmt::Unsupported(kind) if kind == "break statement" && self.loops > 0 => Ok(vec!["break;".into()]),
             Stmt::Unsupported(kind) => Err(Gap::Unsupported(kind.clone())),
         }
     }
@@ -647,7 +652,7 @@ impl<'a> Ctx<'a> {
                         if v.code == local.code {
                             return Ok(Vec::new());
                         }
-                        if self.depth == 0 && matches!(&local.ty, Ty::Opt(inner) if **inner == v.ty) {
+                        if self.depth == 0 && matches!(&local.ty, Ty::Opt(inner) if **inner == v.ty || (**inner == Ty::StrRef && v.ty == Ty::Str)) {
                             let code = if v.place && !v.ty.is_copy() { v.owned() } else { v.code.clone() };
                             self.declare(name, V::place(local.code.clone(), v.ty.owned()));
                             return Ok(vec![format!("let {} = {code};", local.code)]);
@@ -745,6 +750,7 @@ impl<'a> Ctx<'a> {
         }
         self.saved.insert(owner.code.clone());
         self.is_async = true;
+        self.local_reads.retain(|(v, _), _| v != var);
         let fields: Vec<String> = writes.iter().map(|(f, l, _)| format!("{f}: {l}")).collect();
         Ok(format!("laravel::model::update!({} {{ {} }}).await?;", owner.code, fields.join(", ")))
     }
@@ -917,6 +923,26 @@ impl<'a> Ctx<'a> {
     }
 
     fn if_stmt(&mut self, arms: &[(Expr, Vec<Stmt>)], otherwise: Option<&[Stmt]>) -> Lowered<Vec<String>> {
+        if let ([(cond, body)], None) = (arms, otherwise)
+            && let Some((var, rest)) = null_guard(cond)
+            && self.lookup(&var).is_some_and(|l| matches!(&l.ty, Ty::Opt(inner) if matches!(**inner, Ty::Model(_))))
+        {
+            let inner = match rest {
+                Some(rest) => vec![Stmt::If(vec![(Expr::Unary("!".into(), Box::new(rest)), body.clone())], None)],
+                None => body.clone(),
+            };
+            return self.if_stmt(&[(Expr::Var(var), inner)], None);
+        }
+        if let ([(cond, body)], None) = (arms, otherwise)
+            && let Some((var, rest)) = and_guard(cond)
+            && self.lookup(&var).is_some_and(|l| matches!(&l.ty, Ty::Opt(inner) if matches!(**inner, Ty::Model(_))))
+        {
+            let inner = match rest {
+                Some(rest) => vec![Stmt::If(vec![(rest, body.clone())], None)],
+                None => body.clone(),
+            };
+            return self.if_stmt(&[(Expr::Var(var), inner)], None);
+        }
         let mut code = String::new();
         let mut first = true;
         for (cond, body) in arms {
@@ -933,7 +959,16 @@ impl<'a> Ctx<'a> {
                 self.declare(name, V::place(local.code.clone(), *inner));
                 let block = self.block(body);
                 self.scopes.pop();
-                code.push_str(&format!("if let Some({0}) = {0}.as_ref() {1}", local.code, block?));
+                let block = block?;
+                let used = regex::Regex::new(&format!(r"(^|[^.\w]){}\b", regex::escape(&local.code))).is_ok_and(|r| r.is_match(&block));
+                if !used {
+                    code.push_str(&format!("if {0}.is_some() {1}", local.code, block));
+                } else if block.contains(&format!("laravel::model::update!({} ", local.code)) {
+                    self.mut_locals.insert(local.code.clone());
+                    code.push_str(&format!("if let Some({0}) = {0}.as_mut() {1}", local.code, block));
+                } else {
+                    code.push_str(&format!("if let Some({0}) = {0}.as_ref() {1}", local.code, block));
+                }
                 continue;
             }
             let c = self.expr(cond, Some(&Ty::Bool))?;
@@ -1128,6 +1163,28 @@ impl<'a> Ctx<'a> {
         let Stmt::If(arms, None) = stmt else { return Ok(None) };
         let [(cond, body)] = arms.as_slice() else { return Ok(None) };
         let [Stmt::Return(_)] = body.as_slice() else { return Ok(None) };
+        let tested = match cond {
+            Expr::Unary(op, inner) if op == "!" => Some(&**inner),
+            Expr::Call(f, args) if f == "is_null" && args.len() == 1 => Some(&args[0].value),
+            _ => None,
+        };
+        if let Some(Expr::Var(var)) = tested
+            && let Some(local) = self.lookup(var)
+            && self.depth == 0
+            && !rest.is_empty()
+            && let Ty::Opt(model) = &local.ty
+            && matches!(**model, Ty::Model(_))
+            && !self.params.iter().any(|p| p.php == *var)
+        {
+            let model = (**model).clone();
+            self.depth += 1;
+            let ret = self.stmt(&body[0], false);
+            self.depth -= 1;
+            let ret = ret?.join(" ");
+            let name = local.code.clone();
+            self.declare(var, V::place(name.clone(), model));
+            return Ok(Some(format!("let Some({name}) = {name} else {{\n    {ret}\n}};")));
+        }
         let (field, zero) = match cond {
             Expr::Call(f, args) if f == "empty" || f == "is_null" => match args.as_slice() {
                 [Arg { value: Expr::Prop(recv, field, _), .. }] if matches!(&**recv, Expr::Var(v) if v == "this") => {
@@ -1598,7 +1655,9 @@ impl<'a> Ctx<'a> {
                     return Err(Gap::Unsupported("relation call with arguments".into()));
                 }
                 self.uses.insert(self.schema.path(&related.name));
-                return Ok(V::new(format!("self.{}()", rel.field), Ty::Query(related.name.clone())));
+                let call = format!("self.{}()", rel.field);
+                let call = if matches!(rel.kind.as_str(), "HasMany" | "HasOne" | "MorphMany" | "MorphOne" | "BelongsTo") { call } else { format!("laravel::db::Builder::clone(&{call})") };
+                return Ok(V::new(call, Ty::Query(related.name.clone())));
             }
             if self.model.is_raw_relation(name) {
                 return Err(Gap::Unbound(format!("{}::{name}() relation without a scaffold field", self.model.name)));
@@ -1738,6 +1797,10 @@ impl<'a> Ctx<'a> {
                     _ => {
                         let test = self.truthy(&value)?;
                         match name {
+                            "filter" if test.contains(".await") => Ok(V::new(
+                                format!("{{\n    let mut kept = Vec::new();\n    for {item} in {list}.iter() {{\n        if {test} {{\n            kept.push({item}.clone());\n        }}\n    }}\n    kept\n}}"),
+                                Ty::Models(model.to_owned()),
+                            )),
                             "filter" => Ok(V::new(
                                 format!("{list}.iter().filter(|{item}| {test}).cloned().collect::<Vec<_>>()"),
                                 Ty::Models(model.to_owned()),
@@ -1755,6 +1818,10 @@ impl<'a> Ctx<'a> {
                 let test = match (&fty, &v.ty) {
                     (Ty::Str, Ty::StrRef) | (Ty::Str, Ty::Str) => format!("m.{field} == {}", v.code),
                     (Ty::Opt(i), Ty::StrRef) if **i == Ty::Str => format!("m.{field}.as_deref() == Some({})", v.code),
+                    (Ty::Opt(i), Ty::Opt(j)) if **i == Ty::Str && **j == Ty::StrRef => format!("m.{field}.as_deref() == {}", v.code),
+                    (Ty::Opt(i), b) if **i == *b && b.is_copy() => format!("m.{field} == Some({})", v.code),
+                    (a, Ty::Opt(j)) if **j == *a && a.is_copy() => format!("Some(m.{field}) == {}", v.code),
+                    (Ty::Str, Ty::Opt(j)) if **j == Ty::StrRef => format!("Some(m.{field}.as_str()) == {}", v.code),
                     (a, b) if a == b && a.is_copy() => format!("m.{field} == {}", v.code),
                     (a, b) => return Err(Gap::Untyped(format!("Collection::where of {a} with {b}"))),
                 };
@@ -2398,7 +2465,7 @@ impl<'a> Ctx<'a> {
                 Ok(V::new(format!("{source}.unwrap_or_default()"), Ty::Decimal))
             }
             Ty::Int(_) => Ok(V::new(format!("laravel::numeric::Decimal::from({})", v.code), Ty::Decimal)),
-            Ty::Float => Ok(V::new(format!("laravel::numeric::Decimal::try_from({}).unwrap_or_default()", v.code), Ty::Decimal)),
+            Ty::Float => Ok(V::new(format!("{}.to_string().parse::<laravel::numeric::Decimal>().unwrap_or_default()", v.wrapped()), Ty::Decimal)),
             other => Err(Gap::Untyped(format!("{other} where a decimal is expected"))),
         }
     }
@@ -2736,6 +2803,9 @@ impl<'a> Ctx<'a> {
                 if *inner == Ty::Str && b.ty == Ty::StrRef {
                     return Ok(V::new(format!("{}.as_deref().unwrap_or({})", a.wrapped(), b.code), Ty::StrRef));
                 }
+                if *inner == Ty::StrRef && b.ty == Ty::Str {
+                    return Ok(V::new(format!("match {} {{\n    Some(value) => value.to_owned(),\n    None => {},\n}}", a.wrapped(), b.code), Ty::Str));
+                }
                 let b = self.coerce(b, &inner)?;
                 let src = if a.place && !a.ty.is_copy() { format!("{}.clone()", a.code) } else { a.wrapped() };
                 let fallback = if inner.is_copy() { b.code.clone() } else { b.owned() };
@@ -2821,6 +2891,11 @@ impl<'a> Ctx<'a> {
         };
         let ordering = !matches!(rust, "==" | "!=");
         match (&a.ty, &b.ty) {
+            (Ty::Opt(inner), other) | (other, Ty::Opt(inner)) if matches!(op, "==" | "!=") && inner.is_number() && **inner == *other => {
+                let (opt, plain) = if a.ty.is_opt() { (&a, &b) } else { (&b, &a) };
+                let source = if opt.place && !opt.ty.is_copy() { format!("{}.clone()", opt.code) } else { opt.wrapped() };
+                Ok(V::op(format!("{source}.unwrap_or_default() {rust} {}", plain.wrapped()), Ty::Bool))
+            }
             (Ty::Opt(inner), other) | (other, Ty::Opt(inner)) if !ordering && inner.base() == other.base() || (matches!(**inner, Ty::Str) && *other == Ty::StrRef) => {
                 let (opt, plain) = if a.ty.is_opt() { (&a, &b) } else { (&b, &a) };
                 let opt_code = if matches!(**inner, Ty::Str) { format!("{}.as_deref()", opt.wrapped()) } else { opt.wrapped() };
@@ -3089,6 +3164,7 @@ impl<'a> Ctx<'a> {
             (Ty::Int(_), Ty::Float) => Ok(V::op(format!("{} as f64", v.wrapped()), Ty::Float)),
             (Ty::Int(_) | Ty::Float, Ty::Decimal) => self.decimal(v),
             (Ty::Decimal, Ty::Float) => Ok(V::new(format!("{}.to_f64().unwrap_or_default()", v.wrapped()), Ty::Float)),
+            (Ty::Str, Ty::Opt(inner)) if **inner == Ty::StrRef => Ok(V::new(format!("Some({}.as_str())", v.wrapped()), to.clone())),
             (_, Ty::Opt(inner)) if !v.ty.is_opt() => {
                 let inner_v = self.coerce(v, inner)?;
                 Ok(V::new(format!("Some({})", inner_v.owned()), to.clone()))
@@ -3355,6 +3431,55 @@ fn count_assignments(stmts: &[Stmt], out: &mut BTreeMap<String, usize>) {
             _ => {}
         }
     }
+}
+
+fn and_guard(cond: &Expr) -> Option<(String, Option<Expr>)> {
+    fn conjuncts(e: &Expr, out: &mut Vec<Expr>) {
+        match e {
+            Expr::Binary(op, l, r) if op == "&&" => {
+                conjuncts(l, out);
+                conjuncts(r, out);
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    let mut parts = Vec::new();
+    conjuncts(cond, &mut parts);
+    if parts.len() < 2 {
+        return None;
+    }
+    let Expr::Var(var) = parts.first()? else { return None };
+    let rest = parts[1..]
+        .iter()
+        .filter(|p| !matches!(p, Expr::Var(v) if v == var))
+        .cloned()
+        .reduce(|a, b| Expr::Binary("&&".into(), Box::new(a), Box::new(b)));
+    Some((var.clone(), rest))
+}
+
+fn null_guard(cond: &Expr) -> Option<(String, Option<Expr>)> {
+    fn disjuncts(e: &Expr, out: &mut Vec<Expr>) {
+        match e {
+            Expr::Binary(op, l, r) if op == "||" => {
+                disjuncts(l, out);
+                disjuncts(r, out);
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    let Expr::Unary(op, inner) = cond else { return None };
+    if op != "!" {
+        return None;
+    }
+    let mut parts = Vec::new();
+    disjuncts(inner, &mut parts);
+    let Expr::Unary(not, var) = parts.first()? else { return None };
+    let Expr::Var(var) = &**var else { return None };
+    if not != "!" {
+        return None;
+    }
+    let rest = parts[1..].iter().cloned().reduce(|a, b| Expr::Binary("||".into(), Box::new(a), Box::new(b)));
+    Some((var.clone(), rest))
 }
 
 pub fn indent(code: &str, levels: usize) -> String {
