@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use super::ty::Ty;
 use crate::migrations::TableDef;
 use crate::models_gen;
-use crate::naming::{class_basename, ident, snake};
+use crate::naming::{class_basename, ident};
 use crate::probe::Probe;
 
 #[derive(Debug, Clone)]
@@ -20,7 +20,7 @@ pub struct ModelInfo {
     pub key: String,
     pub fields: BTreeMap<String, (String, Ty)>,
     pub relations: BTreeMap<String, Rel>,
-    pub raw_relations: Vec<String>,
+    pub raw_relations: BTreeMap<String, String>,
     pub consts: BTreeMap<String, (Ty, String)>,
 }
 
@@ -34,7 +34,7 @@ impl ModelInfo {
     }
 
     pub fn is_raw_relation(&self, php: &str) -> bool {
-        self.raw_relations.iter().any(|r| r == php)
+        self.raw_relations.contains_key(php)
     }
 
     pub fn key_ty(&self) -> Ty {
@@ -66,6 +66,7 @@ impl Schema {
 
     pub fn build(probe: &Probe, tables: &BTreeMap<String, TableDef>) -> Schema {
         let mut models = BTreeMap::new();
+        let groups = crate::morphs::groups(probe, tables);
         for model in &probe.models {
             let Some(table) = tables.get(&model.table) else { continue };
             let mut info = ModelInfo {
@@ -99,24 +100,44 @@ impl Schema {
             }
             for relation in &model.relations {
                 let related = class_basename(&relation.related).to_owned();
-                let supported = matches!(
-                    relation.kind.as_str(),
-                    "BelongsTo" | "HasMany" | "HasOne" | "BelongsToMany"
-                ) && probe
+                let scaffolded = probe
                     .model(&relation.related)
                     .is_some_and(|m| tables.contains_key(&m.table));
+                let morph = groups.iter().find(|g| {
+                    relation.foreign_key.as_deref() == Some(&format!("{}_id", g.morph))
+                        && (g.child == related || g.child == model.short)
+                });
+                let supported = scaffolded
+                    && match relation.kind.as_str() {
+                        "BelongsTo" | "HasMany" | "HasOne" | "BelongsToMany" => true,
+                        "MorphMany" | "MorphOne" => morph.is_some_and(|g| g.child == related),
+                        "MorphTo" => morph.is_some_and(|g| g.child == model.short),
+                        "HasManyThrough" => crate::morphs::through(model, relation, probe, tables).is_some(),
+                        _ => false,
+                    };
                 let fk_column = relation
                     .foreign_key
                     .as_deref()
                     .and_then(|fk| table.column(fk));
                 if !supported || (relation.kind == "BelongsTo" && fk_column.is_none()) {
-                    info.raw_relations.push(relation.name.clone());
+                    let fk = relation.foreign_key.clone().unwrap_or_default();
+                    let reason = match relation.kind.as_str() {
+                        _ if !scaffolded => format!("related {related} is not a scaffolded model"),
+                        "BelongsTo" => format!("foreign key {fk} is not a column of {}, so the PHP relation is always null", model.table),
+                        "HasManyThrough" => format!(
+                            "no single pair of declared has-many relations reaches {related} by {fk}; laravel-rust's has_many_through is built from two declared relations"
+                        ),
+                        "MorphTo" => "no morphMany or morphOne points at it, so the #[morph] enum's members are unknown".into(),
+                        "MorphMany" | "MorphOne" => format!("{related} has no {fk} morph columns"),
+                        other => format!("{other} has no laravel-rust equivalent"),
+                    };
+                    info.raw_relations.insert(relation.name.clone(), reason);
                     continue;
                 }
-                let mut field = ident(&snake(&relation.name));
-                if table.column(&field).is_some() {
-                    field = ident(&format!("{field}_{}", snake(&related)));
-                }
+                let (field, related) = match (relation.kind.as_str(), morph) {
+                    ("MorphTo", Some(g)) => (ident(&g.morph), g.enum_name.clone()),
+                    _ => (crate::morphs::relation_field(model, relation, tables), related),
+                };
                 info.relations.insert(
                     relation.name.clone(),
                     Rel {

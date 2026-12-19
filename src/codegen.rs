@@ -462,7 +462,7 @@ fn routes(units: &[Unit], api: bool) -> String {
     code
 }
 
-fn inputs(probe: &Probe, tables: &BTreeMap<String, TableDef>, notes: &mut Vec<String>) -> String {
+pub fn inputs(probe: &Probe, tables: &BTreeMap<String, TableDef>, notes: &mut Vec<String>) -> String {
     let mut code = String::from("#![allow(dead_code)]\n");
     let mut uses = std::collections::BTreeSet::new();
     let mut structs = String::new();

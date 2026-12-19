@@ -639,8 +639,8 @@ impl<'a> Ctx<'a> {
         let ty = match rel.kind.as_str() {
             "BelongsTo" if rel.nullable => Ty::Opt(Box::new(Ty::Model(rel.related.clone()))),
             "BelongsTo" => Ty::Model(rel.related.clone()),
-            "HasOne" => Ty::Opt(Box::new(Ty::Model(rel.related.clone()))),
-            "HasMany" | "BelongsToMany" => Ty::Models(rel.related.clone()),
+            "HasOne" | "MorphOne" => Ty::Opt(Box::new(Ty::Model(rel.related.clone()))),
+            "HasMany" | "BelongsToMany" | "MorphMany" | "HasManyThrough" => Ty::Models(rel.related.clone()),
             _ => return Err(Gap::Unsupported(format!("reading loaded {} relation", rel.kind))),
         };
         if rel.related != self.model.name {
@@ -653,7 +653,7 @@ impl<'a> Ctx<'a> {
         let local = if owner == "self" { field.clone() } else { format!("{owner}_{field}") };
         if !self.hoisted.iter().any(|(l, _)| *l == local) {
             let (loaded, query) = match rel.kind.as_str() {
-                "HasMany" | "BelongsToMany" => ("loaded.to_vec()", "get"),
+                "HasMany" | "BelongsToMany" | "MorphMany" | "HasManyThrough" => ("loaded.to_vec()", "get"),
                 "BelongsTo" if !rel.nullable => ("loaded.clone()", "first_or_fail"),
                 _ => ("loaded.clone()", "first"),
             };

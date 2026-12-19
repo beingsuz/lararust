@@ -106,6 +106,11 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         let file = rust_app.join(&generated.file);
         std::fs::write(&file, code).with_context(|| format!("writing {}", file.display()))?;
     }
+    let mut input_notes = Vec::new();
+    std::fs::write(
+        rust_app.join("src/http/inputs.rs"),
+        crate::codegen::inputs(&probe, &tables, &mut input_notes),
+    )?;
     report.schema = schema;
     Ok(report)
 }
@@ -519,10 +524,11 @@ fn model_impl(
                     report.relations += 1;
                 } else {
                     let kind = relation_kind(method).unwrap_or_else(|| "relation".into());
+                    let reason = info.raw_relations.get(&method.name).cloned().unwrap_or_else(|| "not in the probe".into());
                     report.skipped.push((
                         info.name.clone(),
                         method.name.clone(),
-                        Gap::Unbound(format!("{kind} relation without a scaffold field")),
+                        Gap::Unbound(format!("{kind} relation: {reason}")),
                     ));
                 }
             }
@@ -927,7 +933,7 @@ fn merge(scaffold: &str, generated: Generated) -> String {
         .filter_map(|l| l.strip_prefix("use ").and_then(|l| l.strip_suffix(';')))
         .map(str::to_owned)
         .collect();
-    let (head, rest) = match scaffold.find("\n\n#[model") {
+    let (head, rest) = match scaffold.find("\n\n") {
         Some(i) => scaffold.split_at(i + 1),
         None => ("", scaffold),
     };
