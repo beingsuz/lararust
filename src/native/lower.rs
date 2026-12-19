@@ -3099,8 +3099,12 @@ fn count_assignments(stmts: &[Stmt], out: &mut BTreeMap<String, usize>) {
                 }
             }
             Stmt::Foreach(_, _, _, body) => {
-                count_assignments(body, out);
-                count_assignments(body, out);
+                let mut inner = BTreeMap::new();
+                count_assignments(body, &mut inner);
+                for (name, n) in inner {
+                    let entry = out.entry(name).or_default();
+                    *entry += if *entry > 0 || n > 1 { n + 1 } else { n };
+                }
             }
             Stmt::Try(body, catches) => {
                 count_assignments(body, out);
