@@ -8,7 +8,7 @@ mkdir -p "$app/resources/views"
 cp -r "$here/app/resources/views/probe" "$here/app/resources/views/paymenter" "$app/resources/views/"
 grep -qx "pub mod components;" "$app/src/lib.rs" || sed -i '1i pub mod components;' "$app/src/lib.rs"
 grep -qx "pub mod probes;" "$app/src/http/handlers/mod.rs" || echo "pub mod probes;" >> "$app/src/http/handlers/mod.rs"
-sed -i 's|crate::livewire::provider::<crate::livewire::Components>()|crate::livewire::provider::<(crate::livewire::Components, crate::components::Components)>().persistent_middleware(\&["account", "probe/widgets"], crate::livewire::signed_in)|' "$app/src/app.rs"
+sed -i 's|crate::livewire::provider::<crate::livewire::Components>()|crate::livewire::provider::<(crate::livewire::Components, crate::components::Components)>().persistent_middleware(\&["probe/widgets"], crate::livewire::signed_in)|' "$app/src/app.rs"
 python3 - "$app/src/routes/web.rs" <<'PY'
 import sys
 path = sys.argv[1]
@@ -23,7 +23,6 @@ routes = """    route.get("/probe/counter", crate::http::handlers::probes::count
     route.get("/probe/upload", crate::http::handlers::probes::upload);
     route.get("/probe/download", crate::http::handlers::probes::download);
     route.get("/probe/widgets", crate::http::handlers::probes::widgets).middleware(laravel::auth::Authenticate::via::<crate::auth::UserSessions>());
-    route.get("/account", crate::http::handlers::probes::account).middleware(laravel::auth::Authenticate::via::<crate::auth::UserSessions>());
 """
 if "/probe/counter" not in code:
     code = code.replace("    crate::livewire::routes(route);", routes + "    crate::livewire::routes(route);", 1)

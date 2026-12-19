@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::components::{download, memo, page, paymenter, probes, synths, upload};
+use crate::components::{download, memo, page, probes, synths, upload};
 
 pub async fn counter(request: Request) -> laravel::Result<Response> {
     page::<probes::Counter>(request, "probe.layout").await
@@ -16,10 +16,6 @@ pub async fn host(request: Request) -> laravel::Result<Response> {
 
 pub async fn pager(request: Request) -> laravel::Result<Response> {
     page::<probes::Pager>(request, "probe.layout").await
-}
-
-pub async fn account(request: Request) -> laravel::Result<Response> {
-    page::<paymenter::Account>(request, "paymenter.layout").await
 }
 
 pub async fn widgets(request: Request) -> laravel::Result<Response> {

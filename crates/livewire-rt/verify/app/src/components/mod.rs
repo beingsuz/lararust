@@ -1,7 +1,6 @@
 pub mod download;
 pub mod guards;
 pub mod memo;
-pub mod paymenter;
 pub mod probes;
 pub mod synths;
 pub mod upload;
@@ -22,7 +21,6 @@ livewire::components! {
         memo::Memo,
         upload::Upload,
         download::Download,
-        paymenter::Account,
         probes::Widgets,
     }
 }
