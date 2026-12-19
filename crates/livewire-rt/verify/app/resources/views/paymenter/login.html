@@ -1,0 +1,47 @@
+{% import "paymenter.form" as form %}
+<form method="POST"
+    class="mx-auto flex flex-col gap-2 mt-4 px-6 sm:px-14 pb-10 bg-primary-800 rounded-md xl:max-w-[40%] w-full"
+    wire:submit="submit" id="login">
+    <div class="flex flex-col items-center my-14">
+        <!--[if BLOCK]><![endif]--><!--[if ENDBLOCK]><![endif]-->        <h1 class="text-2xl text-center mt-6">Sign in to your account </h1>
+    </div>
+    {{ form.input("email", type="email", label="Email", placeholder="Your email address", attrs='wire:model="email" autocomplete="email webauthn"', required=true, hide_required=true) }}
+    {{ form.input("password", type="password", label="Password", placeholder="Your password", attrs='wire:model="password" autocomplete="current-password"', required=true, hide_required=true) }}
+    <div class="flex flex-row">
+        {{ form.checkbox("remember", "Remember me", attrs='wire:model="remember"') }}
+        <a class="text-sm text-secondary-500 text-secondary hover:underline ml-auto"
+            href="{{ url("/password/request") }}">
+            Forgot your password?
+        </a>
+    </div>
+
+    <!--[if BLOCK]><![endif]--><!--[if ENDBLOCK]><![endif]-->
+    {{ form.submit_button("Sign in", class="w-full") }}
+
+        <div x-data="passkeyLogin" x-cloak  x-show="supported"  class="flex flex-col items-center mt-4">
+        <div class="my-5 flex items-center w-full">
+            <span aria-hidden="true" class="h-0.5 grow rounded bg-primary-700"></span>
+            <span class="rounded-full px-3 py-1 text-xs font-medium bg-primary-700 text-gray-200">
+                Or sign in with
+            </span>
+            <span aria-hidden="true" class="h-0.5 grow rounded bg-primary-700"></span>
+        </div>
+        <div class="flex flex-row flex-wrap justify-center mt-2 gap-4">
+            <button type="button" x-show="supported" x-on:click="signIn" x-bind:disabled="loading"
+                class="flex items-center justify-center px-4 h-10 border border-neutral rounded-md text-primary-100 disabled:opacity-50">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-5 mr-2" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8"/><path d="m18 5 3 3"/><path d="m15 8 2 2"/></svg>
+                <span x-show="!loading">Sign in with a passkey</span>
+                <span x-show="loading">Waiting for your passkey…</span>
+            </button>
+            <!--[if BLOCK]><![endif]-->            <!--[if BLOCK]><![endif]--><!--[if ENDBLOCK]><![endif]-->                        <!--[if BLOCK]><![endif]--><!--[if ENDBLOCK]><![endif]-->                        <!--[if BLOCK]><![endif]--><!--[if ENDBLOCK]><![endif]-->            <!--[if ENDBLOCK]><![endif]-->        </div>
+        <p x-show="error" x-text="error" role="alert" class="mt-2 text-sm text-red-400"></p>
+    </div>
+
+    <div class="text-base text-center rounded-md py-2 mt-6 text-sm">
+        Don&#039;t have an account?
+        <a class="text-sm text-secondary-500 text-secondary hover:underline" href="{{ url("/register") }}"
+            wire:navigate>
+            Sign up
+        </a>
+    </div>
+</form>

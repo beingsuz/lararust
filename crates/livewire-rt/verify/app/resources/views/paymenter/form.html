@@ -1,0 +1,39 @@
+{% macro input(name, type="text", label=none, placeholder=none, attrs="", required=false, hide_required=false, dirty=false) -%}
+<fieldset class="flex flex-col w-full ">
+    <!--[if BLOCK]><![endif]-->{% if label %}        <label for="{{ name }}" class="mb-1 text-sm text-primary-100">
+            {{ label }}
+            <!--[if BLOCK]><![endif]-->{% if required and not hide_required %}                <span class="text-red-500">*</span>
+            {% endif %}<!--[if ENDBLOCK]><![endif]-->        </label>
+    {% endif %}<!--[if ENDBLOCK]><![endif]-->    <input type="{{ type }}" id="{{ name }}" name="{{ name }}"
+        class="block w-full text-sm text-base bg-background-secondary border border-neutral rounded-md shadow-sm focus:outline-none transition-all duration-300 ease-in-out disabled:bg-background-secondary/50 disabled:cursor-not-allowed   px-2.5 py-2.5 "
+        placeholder="{{ placeholder or label or "" }}"
+        {% if dirty %} wire:dirty.class="!border-yellow-600" {% endif %}        {{ attrs|safe }}{% if required %} required{% endif %} />
+    <!--[if BLOCK]><![endif]-->{% if error(name) %}        <p class="text-red-500 text-xs">{{ error(name) }}</p>
+    {% endif %}<!--[if ENDBLOCK]><![endif]--></fieldset>
+{%- endmacro %}
+
+{% macro checkbox(name, label, attrs="") -%}
+<div class="flex items-center ">
+    
+    <input type="checkbox" name="{{ name }}" id="{{ name }}"
+        {{ attrs|safe }}
+        class="form-checkbox size-4 text-primary rounded focus:ring-secondary hover:bg-secondary ring-offset-primary-800 focus:ring-2 bg-background-secondary border-neutral" />
+    <label class="ml-2 text-sm text-primary-100" for="{{ name }}">
+        <!--[if BLOCK]><![endif]-->            {{ label }}
+        <!--[if ENDBLOCK]><![endif]-->    </label>
+
+    <!--[if BLOCK]><![endif]-->{% if error(name) %}        <p class="text-red-500 text-xs">{{ error(name) }}</p>
+    {% endif %}<!--[if ENDBLOCK]><![endif]--></div>
+{%- endmacro %}
+
+{% macro submit_button(label, class="") -%}
+<button 
+    class="flex items-center gap-2 justify-center bg-primary text-white text-sm font-semibold hover:bg-primary/80 py-2.5 lg:py-2 px-4.5 rounded-md w-full duration-300 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 {{ class }}" type="submit">
+    <!--[if BLOCK]><![endif]-->        <div role="status" wire:loading >
+            <svg aria-hidden="true" class="size-6 me-2 fill-background animate-spin" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M12 3C16.9706 3 21 7.02944 21 12H19C19 8.13401 15.866 5 12 5V3Z"/></svg>            <span class="sr-only">Loading...</span>
+        </div>
+        <div wire:loading.remove >
+            {{ label }}
+        </div>
+    <!--[if ENDBLOCK]><![endif]--></button>
+{%- endmacro %}

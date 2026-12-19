@@ -1,0 +1,25 @@
+{% import "paymenter.form" as form %}
+<div class="container mt-14">
+    <div class="flex flex-row items-center pb-4">
+    <!--[if BLOCK]><![endif]-->{% if breadcrumb %}                <span class="text-2xl font-bold">
+                    {{ breadcrumb }}
+                </span>
+    {% else %}        <span class="text-lg font-bold">Home</span>
+    {% endif %}<!--[if ENDBLOCK]><![endif]--></div>    <div class="px-2">
+
+        <div class="grid md:grid-cols-2 gap-3">
+
+            {{ form.input("first_name", label="First name", placeholder="Your first name", attrs='wire:model="first_name"', required=true, dirty=true) }}
+            {{ form.input("last_name", label="Last name", placeholder="Your last name", attrs='wire:model="last_name"', required=true, dirty=true) }}
+
+            {{ form.input("email", type="email", label="Email", placeholder="Your email address", attrs='wire:model="email"', required=true, dirty=true) }}
+
+        </div>
+
+
+        <button 
+    class="flex items-center gap-2 justify-center bg-primary text-white text-sm font-semibold hover:bg-primary/80 py-2.5 lg:py-2 px-4.5 rounded-md w-full duration-300 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 w-full mt-4" wire:click="submit">
+    <!--[if BLOCK]><![endif]-->        Update
+    <!--[if ENDBLOCK]><![endif]--></button>
+    </div>
+</div>

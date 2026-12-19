@@ -1,0 +1,28 @@
+{% macro links(paginator) -%}
+<div class="flex justify-center">
+    <!--[if BLOCK]><![endif]-->{% if paginator.has_pages %}        <nav role="navigation" aria-label="Pagination Navigation" class="flex gap-2 items-center">
+            <span>
+                <!--[if BLOCK]><![endif]-->{% if paginator.on_first_page %}                    <span class="bg-background-secondary text-white px-4 py-2 rounded-lg cursor-not-allowed">&laquo; Previous</span>
+                {% else %}                    <button wire:click="previousPage" wire:loading.attr="disabled" rel="prev" class="bg-background-secondary text-white px-4 py-2 rounded-lg">&laquo; Previous</button>
+                {% endif %}<!--[if ENDBLOCK]><![endif]-->            </span>
+
+            <!--[if BLOCK]><![endif]-->{% for element in paginator.elements %}                <!--[if BLOCK]><![endif]-->{% if element is sequence %}                    <!--[if BLOCK]><![endif]-->{% for page in element %}                        <!--[if BLOCK]><![endif]-->{% if page == paginator.current_page or page <= 2 or page > paginator.last_page - 2 or (paginator.current_page - page)|abs <= 1 %}                            <span>
+                                <button wire:click="gotoPage({{ page }})" wire:loading.attr="disabled"
+                                    class="{{ 'bg-background-secondary/30 text-white' if page == paginator.current_page else 'bg-background-secondary text-white' }} px-4 py-2 rounded-lg cursor-pointer">{{ page }}</button>
+                            </span>
+                        {% elif page == 3 or page == paginator.last_page - 3 %}                            <span class="bg-background-secondary text-white px-4 py-2 rounded-lg">
+                                <span>...</span>
+                            </span>
+                        {% endif %}<!--[if ENDBLOCK]><![endif]-->                    {% endfor %}<!--[if ENDBLOCK]><![endif]-->                {% else %}                    <span class="bg-background-secondary text-white px-4 py-2 rounded-lg">
+                        <span>...</span>
+                    </span>
+                {% endif %}<!--[if ENDBLOCK]><![endif]-->            {% endfor %}<!--[if ENDBLOCK]><![endif]-->
+
+            <span>
+                <!--[if BLOCK]><![endif]-->{% if paginator.on_last_page %}                    <span class="bg-background-secondary text-white px-4 py-2 rounded-lg cursor-not-allowed">Next &raquo;</span>
+                {% else %}                    <button wire:click="nextPage" wire:loading.attr="disabled" rel="next"
+                        class="bg-background-secondary text-white px-4 py-2 rounded-lg">Next &raquo;</button>
+                {% endif %}<!--[if ENDBLOCK]><![endif]-->            </span>
+        </nav>
+    {% endif %}<!--[if ENDBLOCK]><![endif]--></div>
+{%- endmacro %}

@@ -1,0 +1,38 @@
+{% import "paymenter.pagination" as pagination %}
+<div class="container mt-14 space-y-4">
+    <div class="flex flex-row items-center pb-4">
+    <!--[if BLOCK]><![endif]-->{% if breadcrumb %}                <span class="text-2xl font-bold">
+                    {{ breadcrumb }}
+                </span>
+    {% else %}        <span class="text-lg font-bold">Home</span>
+    {% endif %}<!--[if ENDBLOCK]><![endif]--></div>
+    <!--[if BLOCK]><![endif]-->{% for invoice in invoices %}
+<a href="{{ url("/invoices/" ~ invoice.number) }}" wire:navigate>
+        <div class="bg-background-secondary hover:bg-background-secondary/80 border border-neutral p-4 rounded-lg mb-4">
+        <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-3">
+            <div class="bg-secondary/10 p-2 rounded-lg">
+                <svg class="size-5 text-secondary" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M20 22H4C3.44772 22 3 21.5523 3 21V3C3 2.44772 3.44772 2 4 2H20C20.5523 2 21 2.44772 21 3V21C21 21.5523 20.5523 22 20 22ZM19 20V4H5V20H19ZM8 9H16V11H8V9ZM8 13H16V15H8V13Z"/></svg>            </div>
+            <span class="font-medium">Invoice #{{ invoice.number }}</span>
+            <span class="text-base/50 font-semibold">
+                <svg class="size-1 text-base/20" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22Z"/></svg>            </span>
+            <span class="text-base text-sm">{{ invoice.total }}</span>
+            </div>
+            <div class="size-5 rounded-md p-0.5
+                {% if invoice.status == "paid" %} text-success bg-success/20
+                {% elif invoice.status == "cancelled" %} text-info bg-info/20
+                {% else %} text-warning bg-warning/20
+                {% endif %}">
+                <!--[if BLOCK]><![endif]-->{% if invoice.status == "paid" %}                    <svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22ZM17.4571 9.45711L11 15.9142L6.79289 11.7071L8.20711 10.2929L11 13.0858L16.0429 8.04289L17.4571 9.45711Z"/></svg>{% elif invoice.status == "pending" %}                    <svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM11 15V17H13V15H11ZM11 7V13H13V7H11Z"/></svg>{% endif %}                <!--[if ENDBLOCK]><![endif]-->            </div>
+        </div>
+        <!--[if BLOCK]><![endif]-->{% for item in invoice.items %}            <p class="text-base text-sm">Item: {{ item }} (Invoice Date: {{ invoice.date }})</p>
+        {% endfor %}<!--[if ENDBLOCK]><![endif]-->        </div>
+    </a>
+    {% else %}
+    <div class="bg-background-secondary border border-neutral p-4 rounded-lg">
+        <p class="text-base text-sm">No invoices found.</p>
+    </div>
+    {% endfor %}<!--[if ENDBLOCK]><![endif]-->
+
+    {{ pagination.links(links) }}
+</div>

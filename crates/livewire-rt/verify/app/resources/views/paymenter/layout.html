@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>
+        Paymenter{% if title is defined %} - {{ title }}{% endif %}
+    </title>
+    {{ livewire_styles() }}
+    <link rel="preload" as="style" href="/default/assets/app-B_mPcHbG.css" /><link rel="modulepreload" as="script" href="/default/assets/app-CJ8RaD8s.js" /><link rel="stylesheet" href="/default/assets/app-B_mPcHbG.css" data-navigate-track="reload" /><script type="module" src="/default/assets/app-CJ8RaD8s.js" data-navigate-track="reload"></script>    <style>
+    :root {
+        --color-primary: 229 100% 64%;
+        --color-secondary: 237 33% 60%;
+        --color-neutral: 220 25% 85%;
+        --color-base: 0 0% 0%;
+        --color-muted: 220 0% 53%;
+        --color-inverted: 100 100% 100%;
+        --color-success: 142 71% 45%;
+        --color-error: 0 75% 60%;
+        --color-warning: 25 95% 53%;
+        --color-inactive: 0 0% 63%;
+        --color-info: 210 100% 60%;
+        --color-background: 100 100% 100%;
+        --color-background-secondary: 0 0% 97%;
+    }
+
+    .dark {
+        --color-primary: 229 100% 64%;
+        --color-secondary: 237 33% 60%;
+        --color-neutral: 0 0% 17%;
+        --color-base: 100 100% 100%;
+        --color-muted: 0 0% 40%;
+        --color-inverted: 220 14% 60%;
+        --color-background: 240 18% 9%;
+        --color-background-secondary: 240 13% 11%;
+    }
+</style>
+                
+    <meta name="theme-color" content="hsl(229, 100%, 64%)">
+
+    
+</head>
+
+<body class="w-full bg-background text-base min-h-screen flex flex-col antialiased"
+    x-cloak
+    x-data="{
+        theme: $persist('system').as('theme_mode'),
+        systemDark: window.matchMedia('(prefers-color-scheme: dark)').matches,
+        init() {
+            window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
+                this.systemDark = e.matches;
+            });
+        },
+        get isDark() {
+            return this.theme === 'dark' || (this.theme === 'system' && this.systemDark);
+        }
+    }"
+    :class="{'dark': isDark}"
+>
+    <div class="w-full flex flex-grow">
+        <div class="flex flex-col flex-grow overflow-auto">
+            <main class="mt-16 grow">
+                {{ slot }}
+            </main>
+            <div x-data>
+    <template x-for="(notification, index) in $store.notifications.notifications" :key="notification.id">
+        <div x-show="notification.show" x-transition:enter="transition ease-out duration-300"
+            x-transition:enter-start="opacity-0 scale-90" x-transition:enter-end="opacity-100 scale-100"
+            x-transition:leave="transition ease-in duration-300" x-transition:leave-start="opacity-100 scale-100"
+            x-transition:leave-end="opacity-0 scale-90" @click="$store.notifications.removeNotification(notification.id)"
+            :class="notification.type === 'success' ? 'bg-secondary' : 'bg-red-500'"
+            class="fixed text-white px-4 py-2 rounded shadow-md mb-4 z-50"
+            :style="'top: ' + (20 + index * 60) + 'px;left: 50%; transform: translateX(-50%);'">
+            <p x-text="notification.message"></p>
+        </div>
+    </template>
+</div>
+
+        </div>
+    </div>
+    {{ livewire_script_config() }}
+</body>
+
+</html>

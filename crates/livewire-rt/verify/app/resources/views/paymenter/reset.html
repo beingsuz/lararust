@@ -1,0 +1,14 @@
+{% import "paymenter.form" as form %}
+<form method="POST" class="mx-auto flex flex-col gap-2 mt-4 px-6 sm:px-14 pb-10 bg-primary-800 rounded-md xl:max-w-[40%] w-full"
+    wire:submit="submit" id="reset">
+    <div class="flex flex-col items-center my-14">
+        <!--[if BLOCK]><![endif]--><!--[if ENDBLOCK]><![endif]-->        <h1 class="text-2xl text-center mt-6">Reset password </h1>
+    </div>
+    {{ form.input("email", label="Email", placeholder="Your email address", attrs='wire:model="email" disabled="disabled"', required=true) }}
+
+    {{ form.input("password", type="password", label="Password", placeholder="Your password", attrs='wire:model="password"', required=true) }}
+    {{ form.input("password_confirm", type="password", label="Confirm Password", placeholder="Confirm your password", attrs='wire:model="password_confirmation"', required=true) }}
+
+    <!--[if BLOCK]><![endif]--><!--[if ENDBLOCK]><![endif]-->
+    {{ form.submit_button("Reset password", class="w-full") }}
+</form>
