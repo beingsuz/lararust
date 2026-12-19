@@ -270,7 +270,8 @@ pub fn field(php_app: &Path, expr: &Expr) -> Result<Field, Gap> {
                 _ => return Err(Gap::Untyped("afterStateUpdated with a non-closure".into())),
             },
             ("relationship", Kind::Select { relationship, .. }) => {
-                *relationship = (string(named(args, "name", 0))?, string(named(args, "titleAttribute", 1))?);
+                let title = string(named(args, "titleAttribute", 1)).map_err(|_| Gap::Unsupported(format!("Select {} relationship without a literal titleAttribute", field.name)))?;
+                *relationship = (string(named(args, "name", 0))?, title);
                 if let Some(arg) = named(args, "modifyQueryUsing", 2) {
                     field.modify_query = Some(closure(Some(arg)).ok_or_else(|| Gap::Untyped(format!("modifyQueryUsing on {} that is not a closure", field.name)))?);
                 }
