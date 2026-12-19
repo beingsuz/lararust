@@ -124,6 +124,12 @@ pub fn changes(before: &Snapshot, after: &Snapshot) -> Changes {
 
 /// Replace `target` with a copy of `seed`, dropping any journal files left beside it.
 pub fn restore(seed: &Path, target: &Path) -> Result<()> {
+    if target.exists() {
+        let mut conn = rusqlite::Connection::open(target)?;
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
+        conn.restore(rusqlite::DatabaseName::Main, seed, None::<fn(rusqlite::backup::Progress)>)?;
+        return Ok(());
+    }
     for suffix in ["-wal", "-shm", "-journal"] {
         let _ = std::fs::remove_file(format!("{}{suffix}", target.display()));
     }
