@@ -1,0 +1,595 @@
+use std::collections::HashSet;
+
+use laravel::db::{Builder, Condition, col};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use laravel::time::civil::Date;
+use serde_json::{Map, Value};
+
+#[derive(Default)]
+pub struct Params {
+    include: Option<String>,
+    include_list: bool,
+    sort: Option<String>,
+    filters: Vec<(String, Option<String>)>,
+    fields: Vec<(String, Option<String>)>,
+    fields_scalar: bool,
+    page: Option<String>,
+    per_page: Option<String>,
+    sparse: Fields,
+}
+
+fn bracketed<'a>(key: &'a str, name: &str) -> Option<&'a str> {
+    key.strip_prefix(name)?.strip_prefix('[')?.strip_suffix(']')
+}
+
+fn upsert(list: &mut Vec<(String, Option<String>)>, key: &str, value: Option<String>) {
+    match list.iter_mut().find(|(k, _)| k == key) {
+        Some(entry) => entry.1 = value,
+        None => list.push((key.to_owned(), value)),
+    }
+}
+
+impl Params {
+    pub fn parse(request: &Request) -> Params {
+        let mut params = Params::default();
+        let query = request.uri().query().unwrap_or_default();
+        for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+            let trimmed = value.trim();
+            let value = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+            match key.as_ref() {
+                "include" => params.include = value,
+                "sort" => params.sort = value,
+                "page" => params.page = value,
+                "per_page" => params.per_page = value,
+                "fields" => params.fields_scalar = value.is_some(),
+                "include[]" => params.include_list = true,
+                key => {
+                    if let Some(name) = bracketed(key, "filter") {
+                        upsert(&mut params.filters, name, value);
+                    } else if let Some(kind) = bracketed(key, "fields") {
+                        upsert(&mut params.fields, kind, value);
+                    }
+                }
+            }
+        }
+        params.sparse = Fields(
+            params
+                .fields
+                .iter()
+                .map(|(kind, list)| (kind.clone(), split(list.as_deref())))
+                .collect(),
+        );
+        params
+    }
+
+    pub fn includes(&self) -> Vec<String> {
+        split(self.include.as_deref())
+    }
+
+    fn sorts(&self) -> Vec<String> {
+        split(self.sort.as_deref())
+    }
+
+    pub fn fields(&self) -> &Fields {
+        &self.sparse
+    }
+
+    fn rendering(&self) -> laravel::Result<()> {
+        if self.include_list {
+            return Err(laravel::abort_with(
+                400,
+                "The include parameter must be a comma seperated list of relationship paths.",
+            ));
+        }
+        if self.fields_scalar {
+            return Err(laravel::abort_with(400, "The fields parameter must be an array of resource types."));
+        }
+        Ok(())
+    }
+
+    pub fn filter<M>(&self, mut query: Builder<M>, table: &str, allowed: &[&str]) -> laravel::Result<Builder<M>> {
+        let unknown: Vec<&str> = self
+            .filters
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .filter(|name| !allowed.contains(name))
+            .collect();
+        if !unknown.is_empty() {
+            return Err(laravel::abort_with(
+                400,
+                format!(
+                    "Requested filter(s) `{}` are not allowed. Allowed filter(s) are `{}`.",
+                    unknown.join(", "),
+                    allowed.join(", ")
+                ),
+            ));
+        }
+        for name in allowed {
+            let Some((_, Some(value))) = self.filters.iter().find(|(n, _)| n == name) else {
+                continue;
+            };
+            let column = format!("{table}.{name}");
+            if value.contains(',') {
+                let parts: Vec<&str> = value.split(',').filter(|part| !part.is_empty()).collect();
+                let Some(condition) = parts
+                    .iter()
+                    .map(|part| partial(&column, part))
+                    .reduce(|a, b| a | b)
+                else {
+                    continue;
+                };
+                query = query.filter(condition);
+            } else {
+                let value = match value.as_str() {
+                    "true" => "1",
+                    "false" => "",
+                    other => other,
+                };
+                query = query.filter(partial(&column, value));
+            }
+        }
+        Ok(query)
+    }
+
+    pub fn check_includes(&self, allowed: &[&str]) -> laravel::Result<()> {
+        let mut names: Vec<String> = Vec::new();
+        for include in allowed {
+            let parts: Vec<&str> = include.split('.').collect();
+            for depth in 1..=parts.len() {
+                let path = parts[..depth].join(".");
+                let mut expanded = vec![path.clone()];
+                if depth == 1 {
+                    expanded.push(format!("{path}Count"));
+                    expanded.push(format!("{path}Exists"));
+                }
+                for name in expanded {
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+            }
+        }
+        let unknown: Vec<String> = self.includes().into_iter().filter(|i| !names.contains(i)).collect();
+        if !unknown.is_empty() {
+            let mut message = format!("Requested include(s) `{}` are not allowed. ", unknown.join(", "));
+            if names.is_empty() {
+                message.push_str("There are no allowed includes.");
+            } else {
+                message.push_str(&format!("Allowed include(s) are `{}`.", names.join(", ")));
+            }
+            return Err(laravel::abort_with(400, message));
+        }
+        for include in self.includes() {
+            if include.ends_with("Count") || include.ends_with("Exists") {
+                continue;
+            }
+            let parts: Vec<&str> = include.split('.').collect();
+            for depth in 1..=parts.len() {
+                let table = parts[..depth].join(".").snake().plural();
+                if let Some((_, requested)) = self.fields.iter().find(|(kind, _)| *kind == table) {
+                    return Err(laravel::abort_with(
+                        400,
+                        format!(
+                            "Requested field(s) `{}` are not allowed (yet). If you want to allow these fields, please make sure to call the QueryBuilder's `allowedFields` method before the `allowedIncludes` method.",
+                            requested.as_deref().unwrap_or_default().split(',').collect::<Vec<_>>().join(", ")
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn sort<M>(&self, mut query: Builder<M>, allowed: &[&str]) -> laravel::Result<Builder<M>> {
+        let requested = self.sorts();
+        let unknown: Vec<&str> = requested
+            .iter()
+            .map(|sort| sort.trim_start_matches('-'))
+            .filter(|name| !allowed.contains(name))
+            .collect();
+        if !unknown.is_empty() {
+            return Err(laravel::abort_with(
+                400,
+                format!(
+                    "Requested sort(s) `{}` is not allowed. Allowed sort(s) are `{}`.",
+                    unknown.join(", "),
+                    allowed.join(", ")
+                ),
+            ));
+        }
+        for sort in &requested {
+            let name = sort.trim_start_matches('-');
+            query = query.order_by(if sort.starts_with('-') { col(name).desc() } else { col(name).asc() });
+        }
+        Ok(query)
+    }
+
+    pub fn page(&self, default: i64) -> laravel::Result<Page> {
+        let number = self
+            .page
+            .as_deref()
+            .and_then(|p| p.parse::<i64>().ok())
+            .filter(|p| *p >= 1)
+            .unwrap_or(1);
+        let (size, shown) = match self.per_page.as_deref() {
+            None => (default, Value::from(default)),
+            Some(text) => match text.parse::<i64>() {
+                Ok(0) => (default, Value::from(default)),
+                Ok(size) if size < -1 => return Err(laravel::Error::msg("a negative per_page leaves an offset without a limit")),
+                Ok(size) => (size, Value::from(text)),
+                Err(_) => return Err(laravel::Error::msg(format!("per_page {text:?} is not an integer"))),
+            },
+        };
+        Ok(Page { number, size, shown })
+    }
+}
+
+fn split(value: Option<&str>) -> Vec<String> {
+    value
+        .unwrap_or_default()
+        .split(',')
+        .filter(|part| !part.is_empty() && *part != "0")
+        .map(str::to_owned)
+        .collect()
+}
+
+fn partial(column: &str, value: &str) -> Condition {
+    col(column).contains(value.to_lowercase())
+}
+
+pub struct Page {
+    number: i64,
+    size: i64,
+    shown: Value,
+}
+
+impl Page {
+    pub fn apply<M>(&self, query: Builder<M>) -> Builder<M> {
+        let query = query.offset(u64::try_from((self.number - 1) * self.size).unwrap_or(0));
+        match u64::try_from(self.size + 1) {
+            Ok(limit) => query.limit(limit),
+            Err(_) => query,
+        }
+    }
+
+    pub fn slice<T>(&self, mut rows: Vec<T>) -> (Vec<T>, bool) {
+        let more = i64::try_from(rows.len()).unwrap_or(i64::MAX) > self.size;
+        let keep = if self.size >= 0 {
+            usize::try_from(self.size).unwrap_or(usize::MAX).min(rows.len())
+        } else {
+            rows.len().saturating_sub(usize::try_from(-self.size).unwrap_or(usize::MAX))
+        };
+        rows.truncate(keep);
+        (rows, more)
+    }
+}
+
+#[derive(Default)]
+pub struct Fields(Vec<(String, Vec<String>)>);
+
+impl Fields {
+    fn allows(&self, kind: &str, name: &str) -> bool {
+        match self.0.iter().find(|(k, _)| k == kind) {
+            Some((_, names)) => names.iter().any(|n| n == name),
+            None => true,
+        }
+    }
+}
+
+pub trait Attribute {
+    fn attribute(&self) -> Value;
+}
+
+macro_rules! plain {
+    ($($ty:ty),*) => {
+        $(impl Attribute for $ty {
+            fn attribute(&self) -> Value {
+                Value::from(self.clone())
+            }
+        })*
+    };
+}
+
+plain!(u64, i64, f64, bool, String);
+
+impl<T: Attribute> Attribute for &T {
+    fn attribute(&self) -> Value {
+        (*self).attribute()
+    }
+}
+
+impl Attribute for Value {
+    fn attribute(&self) -> Value {
+        self.clone()
+    }
+}
+
+impl<T: Attribute> Attribute for Option<T> {
+    fn attribute(&self) -> Value {
+        self.as_ref().map_or(Value::Null, Attribute::attribute)
+    }
+}
+
+impl Attribute for Timestamp {
+    fn attribute(&self) -> Value {
+        Value::from(self.strftime("%Y-%m-%dT%H:%M:%S.000000Z").to_string())
+    }
+}
+
+impl Attribute for Date {
+    fn attribute(&self) -> Value {
+        Value::from(self.strftime("%Y-%m-%dT00:00:00.000000Z").to_string())
+    }
+}
+
+impl<E> Attribute for laravel::model::MorphType<E> {
+    fn attribute(&self) -> Value {
+        Value::from(self.to_string())
+    }
+}
+
+impl Attribute for laravel::str::Uuid {
+    fn attribute(&self) -> Value {
+        Value::from(self.to_string())
+    }
+}
+
+pub struct Flag(pub bool);
+
+impl Attribute for Flag {
+    fn attribute(&self) -> Value {
+        Value::from(u8::from(self.0))
+    }
+}
+
+pub struct Number<'a>(pub &'a laravel::numeric::Decimal);
+
+impl Attribute for Number<'_> {
+    fn attribute(&self) -> Value {
+        match (self.0.is_integer(), self.0.to_i64(), self.0.to_f64()) {
+            (true, Some(whole), _) => Value::from(whole),
+            (_, _, Some(float)) => Value::from(float),
+            _ => Value::from(self.0.to_string()),
+        }
+    }
+}
+
+pub struct Scaled<'a>(pub &'a laravel::numeric::Decimal, pub i64);
+
+impl Attribute for Scaled<'_> {
+    fn attribute(&self) -> Value {
+        Value::from(self.0.round(self.1).with_scale(self.1).to_string())
+    }
+}
+
+pub struct Resource<'f> {
+    kind: &'static str,
+    id: String,
+    fields: &'f Fields,
+    attributes: Map<String, Value>,
+    relationships: Map<String, Value>,
+    meta: Map<String, Value>,
+    direct: Vec<Map<String, Value>>,
+    nested: Vec<Map<String, Value>>,
+}
+
+pub struct Rendered {
+    object: Map<String, Value>,
+    included: Vec<Map<String, Value>>,
+}
+
+fn identifier(kind: &str, id: &str) -> Value {
+    serde_json::json!({ "type": kind, "id": id })
+}
+
+impl<'f> Resource<'f> {
+    pub fn new(kind: &'static str, id: impl ToString, fields: &'f Fields) -> Self {
+        Resource {
+            kind,
+            id: id.to_string(),
+            fields,
+            attributes: Map::new(),
+            relationships: Map::new(),
+            meta: Map::new(),
+            direct: Vec::new(),
+            nested: Vec::new(),
+        }
+    }
+
+    pub fn attr(&mut self, name: &str, value: impl Attribute) -> &mut Self {
+        if self.fields.allows(self.kind, name) {
+            self.attributes.insert(name.to_owned(), value.attribute());
+        }
+        self
+    }
+
+    pub fn meta(&mut self, name: &str, value: Value) -> &mut Self {
+        self.meta.insert(name.to_owned(), value);
+        self
+    }
+
+    pub fn one(&mut self, name: &str, related: Option<Rendered>) -> &mut Self {
+        let data = match related {
+            Some(related) => {
+                let id = identifier(&related.kind(), &related.id());
+                self.direct.push(related.object);
+                self.nested.extend(related.included);
+                id
+            }
+            None => Value::Null,
+        };
+        self.relationships.insert(name.to_owned(), serde_json::json!({ "data": data }));
+        self
+    }
+
+    pub fn many(&mut self, name: &str, related: impl IntoIterator<Item = Rendered>) -> &mut Self {
+        let mut data = Vec::new();
+        let mut seen = HashSet::new();
+        let mut nested = Vec::new();
+        for related in related {
+            let key = (related.kind(), related.id());
+            if seen.insert(key.clone()) {
+                data.push(identifier(&key.0, &key.1));
+            }
+            self.direct.push(related.object);
+            nested.extend(related.included);
+        }
+        self.nested.extend(nested);
+        self.relationships.insert(name.to_owned(), serde_json::json!({ "data": data }));
+        self
+    }
+
+    pub fn render(&mut self) -> Rendered {
+        let mut object = Map::new();
+        object.insert("id".into(), Value::from(self.id.clone()));
+        object.insert("type".into(), Value::from(self.kind));
+        for (key, map) in [
+            ("attributes", std::mem::take(&mut self.attributes)),
+            ("relationships", std::mem::take(&mut self.relationships)),
+            ("meta", std::mem::take(&mut self.meta)),
+        ] {
+            if !map.is_empty() {
+                object.insert(key.into(), Value::Object(map));
+            }
+        }
+        let mut included = std::mem::take(&mut self.direct);
+        included.append(&mut self.nested);
+        Rendered { object, included }
+    }
+}
+
+impl Rendered {
+    fn kind(&self) -> String {
+        self.object["type"].as_str().unwrap_or_default().to_owned()
+    }
+
+    fn id(&self) -> String {
+        self.object["id"].as_str().unwrap_or_default().to_owned()
+    }
+}
+
+fn unique(items: impl IntoIterator<Item = Map<String, Value>>) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    items
+        .into_iter()
+        .filter(|item| {
+            seen.insert((
+                item["type"].as_str().unwrap_or_default().to_owned(),
+                item["id"].as_str().unwrap_or_default().to_owned(),
+            ))
+        })
+        .map(Value::Object)
+        .collect()
+}
+
+fn respond(document: Map<String, Value>) -> Response {
+    Json(Value::Object(document)).with_header("content-type", "application/vnd.api+json")
+}
+
+pub fn single(params: &Params, resource: Rendered) -> laravel::Result<Response> {
+    params.rendering()?;
+    let mut document = Map::new();
+    document.insert("data".into(), Value::Object(resource.object));
+    let included = unique(resource.included);
+    if !included.is_empty() {
+        document.insert("included".into(), Value::Array(included));
+    }
+    Ok(respond(document))
+}
+
+pub fn page(request: &Request, params: &Params, page: &Page, resources: Vec<Rendered>, more: bool) -> laravel::Result<Response> {
+    if !resources.is_empty() {
+        params.rendering()?;
+    }
+    let path = request.url();
+    let url = |number: i64| format!("{path}?page={number}");
+    let count = i64::try_from(resources.len()).unwrap_or(i64::MAX);
+    let mut links = Map::new();
+    links.insert("first".into(), Value::from(url(1)));
+    if page.number > 1 {
+        links.insert("prev".into(), Value::from(url(page.number - 1)));
+    }
+    if more {
+        links.insert("next".into(), Value::from(url(page.number + 1)));
+    }
+    let from = (count > 0).then(|| (page.number - 1) * page.size + 1);
+    let mut meta = Map::new();
+    meta.insert("current_page".into(), Value::from(page.number));
+    meta.insert("current_page_url".into(), Value::from(url(page.number)));
+    meta.insert("from".into(), Value::from(from));
+    meta.insert("path".into(), Value::from(path.clone()));
+    meta.insert("per_page".into(), page.shown.clone());
+    meta.insert("to".into(), Value::from(from.map(|from| from + count - 1)));
+    let mut data = Vec::new();
+    let mut included = Vec::new();
+    for resource in resources {
+        data.push(Value::Object(resource.object));
+        included.extend(resource.included);
+    }
+    let mut document = Map::new();
+    document.insert("data".into(), Value::Array(data));
+    document.insert("links".into(), Value::Object(links));
+    document.insert("meta".into(), Value::Object(meta));
+    let included = unique(included);
+    if !included.is_empty() {
+        document.insert("included".into(), Value::Array(included));
+    }
+    Ok(respond(document))
+}
+
+pub fn no_content() -> Response {
+    StatusCode::NO_CONTENT.into_response()
+}
+
+pub fn truthy(value: &Option<Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(Value::Object(items)) => !items.is_empty(),
+        Some(Value::String(s)) => !s.is_empty() && s != "0",
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+    }
+}
+
+pub fn in_array(haystack: &Option<Value>, needle: &str) -> laravel::Result<bool> {
+    match haystack {
+        Some(Value::Array(items)) => Ok(items.iter().any(|item| match item {
+            Value::String(s) => s == needle,
+            Value::Number(n) => needle.parse::<f64>().ok() == n.as_f64(),
+            Value::Bool(b) => *b == (!needle.is_empty() && needle != "0"),
+            Value::Null => needle.is_empty(),
+            _ => false,
+        })),
+        Some(Value::Object(items)) => Ok(items.values().any(|item| item.as_str() == Some(needle))),
+        _ => Err(laravel::Error::msg("in_array(): Argument #2 ($haystack) must be of type array")),
+    }
+}
+
+pub fn has(paths: &[String], name: &str) -> bool {
+    paths.iter().any(|p| p == name || p.strip_prefix(name).is_some_and(|rest| rest.starts_with('.')))
+}
+
+pub fn nested(paths: &[String], name: &str) -> Option<Vec<String>> {
+    has(paths, name).then(|| {
+        paths
+            .iter()
+            .filter_map(|p| p.strip_prefix(name).and_then(|rest| rest.strip_prefix('.')))
+            .map(str::to_owned)
+            .collect()
+    })
+}
+
+pub fn keyed(entries: impl IntoIterator<Item = (String, Value)>) -> Value {
+    let map: Map<String, Value> = entries.into_iter().collect();
+    if map.is_empty() { Value::Array(Vec::new()) } else { Value::Object(map) }
+}
+
+pub fn authorized(allowed: bool) -> laravel::Result<()> {
+    if allowed { Ok(()) } else { Err(laravel::abort_with(403, "This action is unauthorized.")) }
+}
+
+pub fn json_response(status: u16, body: Value) -> Response {
+    Json(body).with_status(status)
+}
