@@ -112,7 +112,7 @@ function snapshot(string $database, array $ignored): array
 function copy_mysql(string $from, string $to): void
 {
     $source = tables($from);
-    if (!exists($to) || tables($to) !== $source) {
+    if (!exists($to) || shape($to) !== shape($from)) {
         create($to);
         $target = connect($to);
         $target->exec('SET FOREIGN_KEY_CHECKS = 0');
@@ -123,21 +123,53 @@ function copy_mysql(string $from, string $to): void
     }
     $target = connect($to);
     $target->exec('SET FOREIGN_KEY_CHECKS = 0');
+    $from_state = table_state($from, $source);
+    $to_state = table_state($to, $source);
     foreach ($source as $table) {
-        $target->exec('DELETE FROM '.quote($table));
-        $target->exec('INSERT INTO '.quote($table).' SELECT * FROM '.quote($from).'.'.quote($table));
-        if (in_array('id', columns($from, $table), true)) {
-            $next = connect($from)->query('SELECT COALESCE(MAX(`id`), 0) + 1 FROM '.quote($table))->fetchColumn();
-            $target->exec('ALTER TABLE '.quote($table).' AUTO_INCREMENT = '.(int) $next);
+        if ($from_state[$table][0] !== $to_state[$table][0]) {
+            $target->exec('DELETE FROM '.quote($table));
+            $target->exec('INSERT INTO '.quote($table).' SELECT * FROM '.quote($from).'.'.quote($table));
+        }
+        if ($from_state[$table][1] !== null && $from_state[$table][1] !== table_state($to, [$table])[$table][1]) {
+            $target->exec('ALTER TABLE '.quote($table).' AUTO_INCREMENT = '.(int) $from_state[$table][1]);
         }
     }
     $target->exec('SET FOREIGN_KEY_CHECKS = 1');
 }
 
+function shape(string $database): array
+{
+    global $pg;
+    $schema = $pg ? "'public'" : 'DATABASE()';
+    $type = $pg ? 'data_type' : 'column_type';
+    return connect($database)->query("SELECT table_name, column_name, $type FROM information_schema.columns WHERE table_schema = $schema ORDER BY table_name, ordinal_position")->fetchAll(PDO::FETCH_NUM);
+}
+
+function table_state(string $database, array $tables): array
+{
+    $pdo = connect($database);
+    try {
+        $pdo->exec('SET SESSION information_schema_stats_expiry = 0');
+    } catch (PDOException) {
+    }
+    $state = [];
+    foreach ($pdo->query('CHECKSUM TABLE '.implode(', ', array_map('quote', $tables)))->fetchAll(PDO::FETCH_NUM) as [$name, $checksum]) {
+        $state[substr($name, strpos($name, '.') + 1)] = [$checksum, null];
+    }
+    $statement = $pdo->prepare('SELECT table_name, auto_increment FROM information_schema.tables WHERE table_schema = DATABASE()');
+    $statement->execute();
+    foreach ($statement->fetchAll(PDO::FETCH_NUM) as [$name, $next]) {
+        if (isset($state[$name])) {
+            $state[$name][1] = $next;
+        }
+    }
+    return $state;
+}
+
 function copy_pgsql(string $from, string $to): void
 {
     $source = tables($from);
-    if (!exists($to) || tables($to) !== $source) {
+    if (!exists($to) || shape($to) !== shape($from)) {
         drop_database($to);
         disconnect($from);
         connect(null)->exec('CREATE DATABASE '.quote($to).' TEMPLATE '.quote($from));
