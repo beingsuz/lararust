@@ -207,12 +207,57 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    fn model_literal(&mut self, target: &ModelInfo, args: &[Arg]) -> Lowered<V> {
+        let given: BTreeMap<String, &Expr> = match args {
+            [] => BTreeMap::new(),
+            [Arg { value: Expr::Array(items), .. }] => {
+                let mut map = BTreeMap::new();
+                for (k, v) in items {
+                    let Some(Expr::Str(k)) = k else { return Err(Gap::Untyped("model attribute key".into())) };
+                    map.insert(k.clone(), v);
+                }
+                map
+            }
+            _ => return Err(Gap::Untyped(format!("new {} with computed attributes", target.name))),
+        };
+        let mut fields = Vec::new();
+        for (php, (rust, ty)) in &target.fields {
+            let value = match given.get(php) {
+                Some(v) => {
+                    let v = self.expr(v, Some(ty))?;
+                    let v = match (&v.ty, ty) {
+                        (Ty::Opt(inner), t) if **inner == *t => {
+                            let source = if v.place && !v.ty.is_copy() { format!("{}.clone()", v.code) } else { v.wrapped() };
+                            V::new(format!("{source}.unwrap_or_default()"), t.clone())
+                        }
+                        _ => self.coerce(v, ty)?,
+                    };
+                    v.owned()
+                }
+                None => match ty {
+                    Ty::Opt(_) => "None".into(),
+                    Ty::Int(_) | Ty::Float | Ty::Bool | Ty::Str | Ty::Decimal => "Default::default()".into(),
+                    other => return Err(Gap::Untyped(format!("unsaved {} needs `{php}` of {other}", target.name))),
+                },
+            };
+            fields.push(format!("{rust}: {value}"));
+        }
+        for rel in target.relations.values() {
+            fields.push(format!("{}: Default::default()", rel.field));
+        }
+        fields.push("__connection: Default::default()".into());
+        self.notes.insert(format!("{}: new {} becomes an unsaved model value", self.model.name, target.name));
+        let path = self.schema.path(&target.name);
+        self.uses.insert(path);
+        Ok(V::new(format!("{} {{ {} }}", target.name, fields.join(", ")), Ty::Model(target.name.clone())))
+    }
+
     fn new_object(&mut self, class: &str, args: &[Arg]) -> Lowered<V> {
         let Some(target) = self.model_named(class) else {
             return Err(Gap::Unbound(format!("new {class}")));
         };
         if target.is_model {
-            return Err(Gap::Unsupported(format!("new {class} model instance")));
+            return self.model_literal(target, args);
         }
         let name = target.name.clone();
         let Some(sig) = self.other_signature(&name, "__construct")? else {
@@ -832,7 +877,7 @@ impl<'a> Ctx<'a> {
                 return self.loaded(rel);
             }
             let model = self.model.name.clone();
-            if let Some(sig) = self.other_signature(&model, &format!("attr:{name}"))? {
+            if let Some(sig) = self.other_signature(&model, &format!("attr:{}", snake(name)))? {
                 return self.call_signature(&sig, Vec::new());
             }
             return Err(Gap::Unbound(format!("{}::${name}", self.model.name)));
@@ -1183,7 +1228,7 @@ impl<'a> Ctx<'a> {
             ("where", [Arg { value: Expr::Str(column), .. }, value]) => {
                 let info = self.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
                 let (field, fty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
-                let v = self.expr(&value.value, Some(fty.base()))?;
+                let v = self.enum_value(&value.value, fty.base())?;
                 let test = match (&fty, &v.ty) {
                     (Ty::Str, Ty::StrRef) | (Ty::Str, Ty::Str) => format!("m.{field} == {}", v.code),
                     (Ty::Opt(i), Ty::StrRef) if **i == Ty::Str => format!("m.{field}.as_deref() == Some({})", v.code),
@@ -1211,9 +1256,14 @@ impl<'a> Ctx<'a> {
                 let [param] = closure.params.as_slice() else {
                     return Err(Gap::Unsupported("sum closure parameters".into()));
                 };
-                let Body::Expr(body) = &closure.body else {
-                    return Err(Gap::Unsupported("sum closure with statements".into()));
+                let body = match &closure.body {
+                    Body::Expr(e) => e.clone(),
+                    Body::Block(stmts) => match stmts.as_slice() {
+                        [Stmt::Return(Some(e))] => Box::new(e.clone()),
+                        _ => return Err(Gap::Unsupported("sum closure with statements".into())),
+                    },
                 };
+                let body = &body;
                 let item = ident(&param.name);
                 self.scopes.push(BTreeMap::new());
                 self.declare(&param.name, V::place(item.clone(), Ty::Model(model.to_owned())));
@@ -1651,6 +1701,19 @@ impl<'a> Ctx<'a> {
         Ok(V::new(code, inner))
     }
 
+    fn enum_value(&mut self, value: &Expr, column: &Ty) -> Lowered<V> {
+        if let (Ty::Enum(name), Expr::Prop(recv, prop, _)) = (column, value)
+            && prop == "value"
+            && let Expr::ClassConst(_, _) = &**recv
+        {
+            let v = self.expr(recv, None)?;
+            if v.ty == Ty::Enum(name.clone()) {
+                return Ok(v);
+            }
+        }
+        self.expr(value, Some(column))
+    }
+
     fn decimal(&mut self, v: V) -> Lowered<V> {
         match &v.ty {
             Ty::Decimal => Ok(v),
@@ -2018,6 +2081,11 @@ impl<'a> Ctx<'a> {
                 let b = V::new(format!("{source}.unwrap_or_default()"), (**y).clone());
                 self.unify_numbers(a, b)
             }
+            (Ty::Float, Ty::Decimal) => {
+                let b = V::new(format!("{}.to_f64().unwrap_or_default()", b.wrapped()), Ty::Float);
+                Ok((a, b))
+            }
+            (Ty::Decimal, Ty::Float) => Ok((V::new(format!("{}.to_f64().unwrap_or_default()", a.wrapped()), Ty::Float), b)),
             (Ty::Decimal, Ty::Int(_)) => {
                 let b = V::new(format!("laravel::numeric::Decimal::from({})", b.code), Ty::Decimal);
                 Ok((a, b))
@@ -2269,6 +2337,7 @@ impl<'a> Ctx<'a> {
             (Ty::Int(_), Ty::Int(k)) => Ok(V::op(format!("{} as {k}", v.wrapped()), Ty::Int(k))),
             (Ty::Int(_), Ty::Float) => Ok(V::op(format!("{} as f64", v.wrapped()), Ty::Float)),
             (Ty::Int(_) | Ty::Float, Ty::Decimal) => self.decimal(v),
+            (Ty::Decimal, Ty::Float) => Ok(V::new(format!("{}.to_f64().unwrap_or_default()", v.wrapped()), Ty::Float)),
             (_, Ty::Opt(inner)) if !v.ty.is_opt() => {
                 let inner_v = self.coerce(v, inner)?;
                 Ok(V::new(format!("Some({})", inner_v.owned()), to.clone()))

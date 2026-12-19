@@ -1139,6 +1139,9 @@ fn lower_method(
             }
         }
         if ty == Ty::Infer {
+            ty = body_use_ty(&body, &p.name).unwrap_or(Ty::Infer);
+        }
+        if ty == Ty::Infer {
             ty = match &p.default {
                 Some(Expr::Str(_)) => Ty::StrRef,
                 Some(Expr::Int(_)) => Ty::Int("i64"),
@@ -1289,6 +1292,69 @@ fn lower_method(
     Ok((sig, Emitted { code, php_lines: method.lines }, uses, notes))
 }
 
+fn body_use_ty(body: &[Stmt], param: &str) -> Option<Ty> {
+    fn walk(e: &Expr, param: &str, out: &mut Vec<Option<Ty>>) {
+        match e {
+            Expr::Cast(t, inner) if matches!(&**inner, Expr::Var(v) if v == param) => out.push(match t.as_str() {
+                "float" | "double" => Some(Ty::Float),
+                "int" | "integer" => Some(Ty::Int("i64")),
+                "string" => Some(Ty::StrRef),
+                "bool" | "boolean" => Some(Ty::Bool),
+                _ => None,
+            }),
+            Expr::Var(v) if v == param => out.push(None),
+            Expr::Prop(r, _, _) | Expr::Unary(_, r) | Expr::Cast(_, r) | Expr::Throw(r) => walk(r, param, out),
+            Expr::Method(r, _, args) => {
+                walk(r, param, out);
+                args.iter().for_each(|a| walk(&a.value, param, out));
+            }
+            Expr::Binary(_, l, r) | Expr::Assign(l, r) | Expr::AssignOp(_, l, r) => {
+                walk(l, param, out);
+                walk(r, param, out);
+            }
+            Expr::Ternary(c, a, b) => {
+                walk(c, param, out);
+                if let Some(a) = a {
+                    walk(a, param, out);
+                }
+                walk(b, param, out);
+            }
+            Expr::Call(_, args) | Expr::Static(_, _, args) | Expr::New(_, args) => args.iter().for_each(|a| walk(&a.value, param, out)),
+            Expr::Array(items) => items.iter().for_each(|(_, v)| walk(v, param, out)),
+            _ => {}
+        }
+    }
+    fn stmts(body: &[Stmt], param: &str, out: &mut Vec<Option<Ty>>) {
+        for stmt in body {
+            match stmt {
+                Stmt::Expr(e) | Stmt::Return(Some(e)) => walk(e, param, out),
+                Stmt::If(arms, otherwise) => {
+                    for (c, b) in arms {
+                        walk(c, param, out);
+                        stmts(b, param, out);
+                    }
+                    if let Some(b) = otherwise {
+                        stmts(b, param, out);
+                    }
+                }
+                Stmt::Foreach(e, _, _, b) => {
+                    walk(e, param, out);
+                    stmts(b, param, out);
+                }
+                Stmt::Try(b, c) => {
+                    stmts(b, param, out);
+                    c.iter().for_each(|(_, _, b)| stmts(b, param, out));
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut uses = Vec::new();
+    stmts(body, param, &mut uses);
+    let first = uses.first()?.clone()?;
+    uses.iter().all(|u| u.as_ref() == Some(&first)).then_some(first)
+}
+
 fn assigned_prop(body: &[Stmt], param: &str) -> Option<String> {
     body.iter().find_map(|stmt| match stmt {
         Stmt::Expr(Expr::Assign(target, value)) => match (&**target, &**value) {
@@ -1373,6 +1439,8 @@ fn unify_returns(returns: &[Ty]) -> Result<Ty, Gap> {
         ty = match ty {
             None => Some(r),
             Some(t) if t == r => Some(t),
+            Some(Ty::Opt(inner)) if *inner == r => Some(Ty::Opt(inner)),
+            Some(t) if Ty::Opt(Box::new(t.clone())) == r => Some(r),
             Some(t) => return Err(Gap::Untyped(format!("returns both {t} and {r}"))),
         };
     }
