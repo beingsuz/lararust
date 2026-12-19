@@ -214,6 +214,7 @@ fn markdown(text: &Value, options: Kwargs) -> Result<Value, Error> {
     let source = if text.is_none() || text.is_undefined() { String::new() } else { text.to_string() };
     let strip = options.get::<Option<String>>("html_input")?.as_deref() == Some("strip");
     let safe_links = options.get::<Option<bool>>("allow_unsafe_links")? == Some(false);
+    let soft_break = options.get::<Option<Value>>("renderer")?.and_then(|r| r.get_attr("soft_break").ok()).filter(|v| !v.is_undefined()).map(|v| v.to_string());
     options.assert_all_used()?;
     let mut settings = comrak::Options::default();
     settings.extension.table = true;
@@ -222,7 +223,11 @@ fn markdown(text: &Value, options: Kwargs) -> Result<Value, Error> {
     settings.extension.tasklist = true;
     settings.render.r#unsafe = !strip;
     settings.render.escape = false;
+    settings.render.hardbreaks = soft_break.is_some();
     let mut html = comrak::markdown_to_html(&source, &settings);
+    if let Some(soft_break) = &soft_break {
+        html = html.replace("<br />\n", soft_break);
+    }
     if strip {
         html = html.replace("<!-- raw HTML omitted -->", "");
     }
