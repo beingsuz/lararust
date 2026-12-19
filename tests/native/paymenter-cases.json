@@ -3629,7 +3629,7 @@
      "currency_code": "USD",
      "quantity": 1,
      "price": 10,
-     "expires_at": "2026-02-01",
+     "expires_at": "2026-02-01 00:00:00",
      "created_at": "2026-01-01 00:00:00",
      "updated_at": "2026-01-01 00:00:00"
     }
@@ -4227,8 +4227,8 @@
     }
    }
   ],
-  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM invoices ORDER BY id\"))]]; })()",
-  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })])]) }"
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM invoices ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })])]) }"
  },
  {
   "name": "paid renewal extends the due date by 1 month",
@@ -4316,7 +4316,7 @@
      "price": 10,
      "created_at": "2026-01-01 00:00:00",
      "updated_at": "2026-01-01 00:00:00",
-     "expires_at": "2026-01-31"
+     "expires_at": "2026-01-31 00:00:00"
     }
    },
    {
@@ -4334,8 +4334,8 @@
     }
    }
   ],
-  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
-  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
  },
  {
   "name": "paid renewal extends the due date by 1 year",
@@ -4423,7 +4423,7 @@
      "price": 10,
      "created_at": "2026-01-01 00:00:00",
      "updated_at": "2026-01-01 00:00:00",
-     "expires_at": "2028-02-29"
+     "expires_at": "2028-02-29 00:00:00"
     }
    },
    {
@@ -4441,8 +4441,8 @@
     }
    }
   ],
-  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
-  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
  },
  {
   "name": "paid renewal extends the due date by 2 week",
@@ -4530,7 +4530,7 @@
      "price": 10,
      "created_at": "2026-01-01 00:00:00",
      "updated_at": "2026-01-01 00:00:00",
-     "expires_at": "2026-01-31"
+     "expires_at": "2026-01-31 00:00:00"
     }
    },
    {
@@ -4548,8 +4548,8 @@
     }
    }
   ],
-  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
-  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
  },
  {
   "name": "paid renewal extends the due date by 10 day",
@@ -4637,7 +4637,7 @@
      "price": 10,
      "created_at": "2026-01-01 00:00:00",
      "updated_at": "2026-01-01 00:00:00",
-     "expires_at": "2026-12-25"
+     "expires_at": "2026-12-25 00:00:00"
     }
    },
    {
@@ -4655,8 +4655,8 @@
     }
    }
   ],
-  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
-  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
  },
  {
   "name": "paid renewal extends the due date by 30 hour",
@@ -4744,7 +4744,7 @@
      "price": 10,
      "created_at": "2026-01-01 00:00:00",
      "updated_at": "2026-01-01 00:00:00",
-     "expires_at": "2026-01-31"
+     "expires_at": "2026-01-31 00:00:00"
     }
    },
    {
@@ -4762,8 +4762,8 @@
     }
    }
   ],
-  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
-  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
  },
  {
   "name": "paid renewal of a suspended service restarts from today",
@@ -4851,7 +4851,7 @@
      "price": 10,
      "created_at": "2026-01-01 00:00:00",
      "updated_at": "2026-01-01 00:00:00",
-     "expires_at": "2025-06-30"
+     "expires_at": "2025-06-30 00:00:00"
     }
    },
    {
@@ -4958,7 +4958,7 @@
      "price": 10,
      "created_at": "2026-01-01 00:00:00",
      "updated_at": "2026-01-01 00:00:00",
-     "expires_at": "2026-01-31"
+     "expires_at": "2026-01-31 00:00:00"
     }
    },
    {
@@ -4976,8 +4976,8 @@
     }
    }
   ],
-  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
-  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
  },
  {
   "name": "paid credit deposit adds to the balance",
@@ -5246,7 +5246,7 @@
      "price": 10,
      "created_at": "2026-01-01 00:00:00",
      "updated_at": "2026-01-01 00:00:00",
-     "expires_at": "2026-01-31"
+     "expires_at": "2026-01-31 00:00:00"
     }
    },
    {
@@ -5277,8 +5277,8 @@
     }
    }
   ],
-  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM service_upgrades ORDER BY id\"))]]; })()",
-  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM service_upgrades ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })])]) }"
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM service_upgrades ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(datetime(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM service_upgrades ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })])]) }"
  },
  {
   "name": "paid invoice snapshot keeps invoice-visible properties",
@@ -5411,5 +5411,100 @@
   },
   "php": "(function () { $before = config('settings.company_name'); \\App\\Models\\Setting::updateOrCreate(['key' => 'company_name'], ['value' => 'Acme 2']); return [$before, config('settings.company_name')]; })()",
   "rust": "{ let before = app::settings::text(\"company_name\").await?; let mut s = app::models::Setting::query().filter(app::models::Setting::key.eq(\"company_name\")).first().await?.unwrap(); laravel::model::update!(s { value: Some(\"Acme 2\") }).await?; serde_json::json!([before, app::settings::text(\"company_name\").await?]) }"
+ },
+ {
+  "name": "an immediate cancellation cancels the service, its invoices and restocks",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "stock": 5,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "plans",
+    "values": {
+     "id": 1,
+     "name": "Monthly",
+     "priceable_type": "App\\Models\\Product",
+     "priceable_id": 1,
+     "type": "recurring",
+     "billing_period": 1,
+     "billing_unit": "month"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "plan_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 2,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "reference_type": "App\\Models\\Service",
+     "reference_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_cancellations\"); \\App\\Models\\ServiceCancellation::forceCreate(['service_id' => 1, 'type' => 'immediate', 'reason' => 'x']); return array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(s.status AS TEXT) AS c0, CAST(i.status AS TEXT) AS c1, CAST(p.stock AS TEXT) AS c2 FROM services s, invoices i, products p WHERE s.id = 1 AND i.id = 1 AND p.id = 1\")); })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM service_cancellations\").statement().await?; laravel::model::create!(app::models::ServiceCancellation { service_id: 1u64, type_column: \"immediate\", reason: Some(\"x\") }).await?; let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(s.status AS TEXT) AS c0, CAST(i.status AS TEXT) AS c1, CAST(p.stock AS TEXT) AS c2 FROM services s, invoices i, products p WHERE s.id = 1 AND i.id = 1 AND p.id = 1\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } serde_json::json!(out) }"
  }
 ]
