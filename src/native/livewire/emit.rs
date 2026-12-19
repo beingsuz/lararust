@@ -278,12 +278,18 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
             for php in &to_infer {
                 let mut types: Vec<&Ty> = inferred.iter().filter(|(f, t)| f == php && *t != Ty::Infer && !matches!(t, Ty::Opt(inner) if **inner == Ty::Infer)).map(|(_, t)| t).collect();
                 types.dedup();
-                if let [ty] = types.as_slice()
-                    && matches!(ty, Ty::List(_) | Ty::Models(_))
-                    && probe_info.fields.get(php).is_none_or(|(_, t)| t != *ty)
+                let scalar = |t: &Ty| matches!(t, Ty::Int(_) | Ty::Str | Ty::Bool | Ty::Decimal | Ty::Float);
+                let unset = class.props.iter().any(|p| p.name == *php && matches!(p.default, None | Some(Expr::Null)));
+                let learn = match types.as_slice() {
+                    [ty @ (Ty::List(_) | Ty::Models(_))] => Some((*ty).clone()),
+                    [ty] if unset && scalar(ty) => Some(Ty::Opt(Box::new((*ty).clone()))),
+                    _ => None,
+                };
+                if let Some(ty) = learn
+                    && probe_info.fields.get(php).is_none_or(|(_, t)| *t != ty)
                 {
                     let rust = probe_info.fields.get(php).map_or_else(|| ident(&snake(php)), |(r, _)| r.clone());
-                    probe_info.fields.insert(php.clone(), (rust, (*ty).clone()));
+                    probe_info.fields.insert(php.clone(), (rust, ty));
                     learned = true;
                 }
             }
