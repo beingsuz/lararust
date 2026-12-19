@@ -1,5 +1,6 @@
 use std::future::Future;
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::wire::{Wire, WireError};
@@ -10,6 +11,132 @@ pub trait Find: Clone + Send + Sync + 'static {
     fn find_by_key(key: u64) -> impl Future<Output = laravel::Result<Option<Self>>> + Send;
 
     fn key(&self) -> u64;
+
+    fn find_many(keys: Vec<u64>) -> impl Future<Output = laravel::Result<Vec<Self>>> + Send {
+        async move {
+            let mut found = Vec::with_capacity(keys.len());
+            for key in keys {
+                if let Some(model) = Self::find_by_key(key).await? {
+                    found.push(model);
+                }
+            }
+            Ok(found)
+        }
+    }
+}
+
+pub const ELOQUENT_COLLECTION: &str = "Illuminate\\Database\\Eloquent\\Collection";
+
+#[derive(Debug, Clone)]
+pub struct Records<M> {
+    keys: Vec<u64>,
+    models: Option<Vec<M>>,
+}
+
+impl<M: Find> Records<M> {
+    pub fn new(models: Vec<M>) -> Self {
+        Self { keys: models.iter().map(Find::key).collect(), models: Some(models) }
+    }
+
+    pub fn all(&self) -> &[M] {
+        self.models.as_deref().unwrap_or_default()
+    }
+
+    pub fn keys(&self) -> &[u64] {
+        &self.keys
+    }
+
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, M> {
+        self.all().iter()
+    }
+
+    pub fn into_vec(self) -> Vec<M> {
+        self.models.unwrap_or_default()
+    }
+
+    pub fn retain(&mut self, mut keep: impl FnMut(&M) -> bool) {
+        if let Some(models) = &mut self.models {
+            models.retain(|model| keep(model));
+            self.keys = models.iter().map(Find::key).collect();
+        }
+    }
+}
+
+impl<M> Default for Records<M> {
+    fn default() -> Self {
+        Self { keys: Vec::new(), models: Some(Vec::new()) }
+    }
+}
+
+impl<M: Find> From<Vec<M>> for Records<M> {
+    fn from(models: Vec<M>) -> Self {
+        Self::new(models)
+    }
+}
+
+impl<'a, M: Find> IntoIterator for &'a Records<M> {
+    type Item = &'a M;
+    type IntoIter = std::slice::Iter<'a, M>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<M: Find> Serialize for Records<M>
+where
+    M: Serialize,
+{
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.all().serialize(serializer)
+    }
+}
+
+impl<M: Find> Wire for Records<M> {
+    fn dehydrate(&self) -> Value {
+        let model_class = if self.keys.is_empty() { Value::Null } else { json!(M::CLASS) };
+        json!([null, {"keys": self.keys, "class": ELOQUENT_COLLECTION, "modelClass": model_class, "s": "elcln"}])
+    }
+
+    fn hydrate(value: Value) -> Result<Self, WireError> {
+        let keys = value
+            .get(1)
+            .and_then(|meta| meta.get("keys"))
+            .and_then(Value::as_array)
+            .map(|keys| keys.iter().filter_map(Value::as_u64).collect())
+            .unwrap_or_default();
+        Ok(Self { keys, models: None })
+    }
+
+    fn from_plain(_value: Value) -> Result<Self, WireError> {
+        Err(WireError::Type("models, which can't be set from the browser"))
+    }
+
+    fn update(&mut self, _path: &[&str], _value: Value) -> Result<(), WireError> {
+        Err(WireError::Type("models, which can't be set from the browser"))
+    }
+
+    async fn load(&mut self) -> laravel::Result<()> {
+        if self.models.is_none() {
+            let mut unique = self.keys.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            let found = M::find_many(unique).await?;
+            let models: Vec<M> =
+                self.keys.iter().filter_map(|key| found.iter().find(|model| model.key() == *key).cloned()).collect();
+            self.keys = models.iter().map(Find::key).collect();
+            self.models = Some(models);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone)]
