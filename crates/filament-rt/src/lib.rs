@@ -1,7 +1,13 @@
+mod form;
 pub mod js;
 pub mod panel;
+mod resource;
 mod rich;
+mod table;
 pub mod wire;
 
+pub use form::{Field, Form, Kind, Live, SelectOption};
 pub use panel::{NavItem, Panel, context_hash};
+pub use resource::{Ability, Admin, DeleteHook, FormData, Pages, Resource, title};
 pub use rich::RichText;
+pub use table::{Column, Direction, Pager, RecordAction, Records, Table, TableQuery, parse_sort};
