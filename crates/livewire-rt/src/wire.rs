@@ -254,6 +254,13 @@ impl<T: Wire> Wire for Vec<T> {
     fn from_plain(value: Value) -> Result<Self, WireError> {
         items(value)?.into_iter().map(T::from_plain).collect()
     }
+
+    async fn load(&mut self) -> laravel::Result<()> {
+        for item in self.iter_mut() {
+            item.load().await?;
+        }
+        Ok(())
+    }
 }
 
 impl<T: Wire> Wire for IndexMap<String, T> {
@@ -268,6 +275,13 @@ impl<T: Wire> Wire for IndexMap<String, T> {
     fn from_plain(value: Value) -> Result<Self, WireError> {
         entries(value)?.into_iter().map(|(k, v)| Ok((k, T::from_plain(v)?))).collect()
     }
+
+    async fn load(&mut self) -> laravel::Result<()> {
+        for item in self.values_mut() {
+            item.load().await?;
+        }
+        Ok(())
+    }
 }
 
 impl<T: Wire> Wire for BTreeMap<String, T> {
@@ -281,6 +295,13 @@ impl<T: Wire> Wire for BTreeMap<String, T> {
 
     fn from_plain(value: Value) -> Result<Self, WireError> {
         entries(value)?.into_iter().map(|(k, v)| Ok((k, T::from_plain(v)?))).collect()
+    }
+
+    async fn load(&mut self) -> laravel::Result<()> {
+        for item in self.values_mut() {
+            item.load().await?;
+        }
+        Ok(())
     }
 }
 
