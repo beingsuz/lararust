@@ -59,6 +59,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let mut units = Vec::new();
     let mut classes: Vec<LwClass> = class::load_all(php_app);
     classes.extend(class::load_extensions(php_app));
+    let mut counted = BTreeSet::new();
     for class in &classes {
         let name = emit::livewire_name(&class.fqcn);
         let php_lines = class.php_lines + view_lines(php_app, class);
@@ -76,7 +77,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
                     .find(|r| r.controller.as_deref() == Some(class.fqcn.as_str()) && r.methods.iter().any(|m| m == "GET"))
                     .map(|route| page_route(route, &unit));
                 let route = page.as_ref().map(|p| p.as_ref().map(|p| p.registration.clone()).map_err(Clone::clone));
-                let lines = unit.lines + page.as_ref().and_then(|p| p.as_ref().ok()).map_or(0, |p| p.handler.lines().count() + 1);
+                let fresh: usize = unit.templates.iter().filter(|(v, _)| counted.insert((*v).clone())).map(|(_, t)| t.lines().count()).sum();
+                let lines = unit.lines + fresh + page.as_ref().and_then(|p| p.as_ref().ok()).map_or(0, |p| p.handler.lines().count() + 1);
                 units.push((unit, page.and_then(Result::ok)));
                 Ok(Generated { rust_lines: lines, route })
             }
