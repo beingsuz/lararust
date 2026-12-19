@@ -181,9 +181,11 @@ fn markdown(text: &Value, options: Kwargs) -> Result<Value, Error> {
     settings.extension.tasklist = true;
     settings.render.r#unsafe = !strip;
     settings.render.escape = false;
-    let _ = safe_links;
-    let html = comrak::markdown_to_html(&source, &settings);
-    Ok(Value::from_safe_string(if strip { html.replace("<!-- raw HTML omitted -->", "") } else { html }))
+    let mut html = comrak::markdown_to_html(&source, &settings);
+    if strip {
+        html = html.replace("<!-- raw HTML omitted -->", "");
+    }
+    Ok(Value::from_safe_string(league_html(&html, safe_links)))
 }
 
 fn theme_vite(public: &std::path::Path, root: &str, entries: &[String], build: &str) -> Result<Value, Error> {
@@ -358,4 +360,31 @@ impl Object for Bag {
             _ => return Err(Error::from(ErrorKind::UnknownMethod)),
         })
     }
+}
+
+fn league_html(html: &str, safe_links: bool) -> String {
+    static TASKS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static TAGS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static LINKS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let tasks = TASKS.get_or_init(|| regex::Regex::new(r#"<input type="checkbox"( checked="")? disabled="" />"#).expect("pattern"));
+    let tags = TAGS.get_or_init(|| regex::Regex::new(r"(?i)<(/?)(title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)").expect("pattern"));
+    let links = LINKS.get_or_init(|| regex::Regex::new(r#"<(a href|img src)="([^"]*)""#).expect("pattern"));
+    let html = tasks.replace_all(html, r#"<input${1} disabled="" type="checkbox">"#);
+    let html = tags.replace_all(&html, "&lt;${1}${2}");
+    if !safe_links {
+        return html.into_owned();
+    }
+    links
+        .replace_all(&html, |c: &regex::Captures<'_>| {
+            let url = c[2].to_ascii_lowercase();
+            let unsafe_scheme = url.is_empty()
+                || ["javascript:", "vbscript:", "file:"].iter().any(|s| url.starts_with(s))
+                || (url.starts_with("data:") && !["data:image/png", "data:image/gif", "data:image/jpeg", "data:image/webp"].iter().any(|s| url.starts_with(s)));
+            match (&c[1], unsafe_scheme) {
+                ("a href", true) => "<a".to_owned(),
+                ("img src", true) => "<img src=\"\"".to_owned(),
+                _ => c[0].to_owned(),
+            }
+        })
+        .into_owned()
 }
