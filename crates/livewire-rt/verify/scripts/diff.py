@@ -92,7 +92,7 @@ def norm_html(s):
     s = re.sub(r'\s+', ' ', s)
     s = re.sub(r'> <', '><', s)
     s = re.sub(r' />', '/>', s)
-    s = re.sub(r'(<[^<>]*?) +>', r'\1>', s)
+    s = re.sub(r'(<[A-Za-z][^<>"]*(?:"[^"]*"[^<>"]*)*?) +>', r'\1>', s)
     return s.strip()
 
 def upload(c, index, prop, files, multiple=True):
