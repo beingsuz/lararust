@@ -1600,6 +1600,7 @@ impl<'a> Ctx<'a> {
             Expr::Str(s) => Ok(V::new(rust_string(s), Ty::StrRef)),
             Expr::Null => match want {
                 Some(ty @ Ty::Opt(_)) => Ok(V::new("None", ty.clone())),
+                Some(Ty::Other(t)) if t.starts_with("livewire::Input<") => Ok(V::new("livewire::Input::Empty", Ty::Other(t.clone()))),
                 _ => Err(Gap::Untyped("null".into())),
             },
             Expr::Interp(parts) => self.interp(parts),
@@ -2108,6 +2109,10 @@ impl<'a> Ctx<'a> {
                     ty @ Ty::Opt(_) => ("and_then", ty),
                     other => ("map", Ty::Opt(Box::new(other))),
                 };
+                if inner.code.contains(".await") || inner.code.contains('?') {
+                    let some = if method == "map" { format!("Some({})", inner.code) } else { inner.code.clone() };
+                    return Ok(V::new(format!("match {} {{\n    Some(items) => {some},\n    None => None,\n}}", receiver.wrapped()), ty));
+                }
                 Ok(V::new(format!("{}.{method}(|items| {})", receiver.wrapped(), inner.code), ty))
             }
             Ty::Other(t) if t == bind::REQUEST => {
@@ -2315,6 +2320,9 @@ impl<'a> Ctx<'a> {
                     return Err(Gap::Untyped(format!("sum of {}", value.ty)));
                 }
                 let ty = value.ty.clone();
+                if value.code.contains(".await") || value.code.contains('?') {
+                    return Ok(V::new(format!("{{\n    let mut total = {ty}::default();\n    for {item} in {list}.iter() {{\n        total += {};\n    }}\n    total\n}}", value.code), ty));
+                }
                 Ok(V::new(format!("{list}.iter().map(|{item}| {}).sum::<{ty}>()", value.code), ty))
             }
             ("sum", [Arg { value: Expr::Str(column), .. }]) => {
@@ -2815,6 +2823,9 @@ impl<'a> Ctx<'a> {
             "is_array" | "is_object" => {
                 let [arg] = args else { return Err(Gap::Unsupported(format!("{name} arity"))) };
                 let v = self.expr(&arg.value, None)?;
+                if lower == "is_object" && matches!(&v.ty, Ty::Opt(inner) if matches!(**inner, Ty::Model(_))) {
+                    return Ok(V::new(format!("{}.is_some()", v.wrapped()), Ty::Bool));
+                }
                 let object = matches!(v.ty, Ty::Model(_));
                 Ok(V::new(if lower == "is_object" && object { "true" } else { "false" }, Ty::Bool))
             }
@@ -3672,7 +3683,8 @@ impl<'a> Ctx<'a> {
         } else {
             self.unify(a, b)?
         };
-        Ok(V::op(format!("if {cond} {{ {} }} else {{ {} }}", a.code, b.code), a.ty))
+        let branch = |v: &V| if v.place && !v.ty.is_copy() { v.owned() } else { v.code.clone() };
+        Ok(V::op(format!("if {cond} {{ {} }} else {{ {} }}", branch(&a), branch(&b)), a.ty))
     }
 
     fn elvis(&mut self, c: &Expr, otherwise: &Expr, want: Option<&Ty>) -> Lowered<V> {
@@ -3790,6 +3802,10 @@ impl<'a> Ctx<'a> {
         }
         match (&v.ty, to) {
             (a, b) if a == b => Ok(v),
+            (Ty::Other(t), Ty::StrRef | Ty::Str) if t.starts_with("livewire::Input<") => Ok(V::new(format!("{}.text()", v.wrapped()), Ty::Str)),
+            (Ty::Model(_) | Ty::Opt(_), Ty::Other(t)) if t.starts_with("livewire::Input<") && matches!(v.ty.base(), Ty::Model(_)) => {
+                Ok(V::new(format!("livewire::Input::from({})", v.owned()), to.clone()))
+            }
             (Ty::StrRef, Ty::Str) => Ok(V::new(v.owned(), Ty::Str)),
             (Ty::Str, Ty::StrRef) => Ok(V { ty: Ty::StrRef, code: if v.place { v.code.clone() } else { v.code.clone() }, ..v }),
             (Ty::Json, Ty::Str | Ty::Opt(_)) if matches!(to.base(), Ty::Str) => {
@@ -3857,6 +3873,7 @@ impl<'a> Ctx<'a> {
             Ty::Model(_) | Ty::Timestamp | Ty::Zoned | Ty::Date | Ty::Ulid | Ty::Uuid | Ty::Ip | Ty::Enum(_) => "true".into(),
             Ty::List(_) | Ty::Map(_, _) | Ty::Models(_) => format!("!{}.is_empty()", v.wrapped()),
             Ty::Json => format!("({JSON_TRUTHY})(&{})", v.wrapped()),
+            Ty::Other(t) if t.starts_with("livewire::Input<") => format!("{}.is_truthy()", v.wrapped()),
             other => return Err(Gap::Untyped(format!("truthiness of {other}"))),
         })
     }

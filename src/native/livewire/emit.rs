@@ -266,6 +266,17 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
             concrete.dedup();
             let prop = class.props.iter().find(|p| p.name == *php).ok_or_else(|| Gap::Untyped(format!("untyped property ${php}")))?;
             let [ty] = concrete.as_slice() else { return Err(Gap::Untyped(format!("untyped property ${php}, assigned {} types", concrete.len()))) };
+            let bound = render_view(class).is_some_and(|view| env.views.binds(&view, php));
+            if bound && let Ty::Model(model) = ty.base() {
+                let input = Ty::Other(format!("livewire::Input<{}>", env.schema.path(model)));
+                notes.insert(format!("{name}: ${php} holds browser text or a {model} record, typed livewire::Input"));
+                let field = fields.iter_mut().find(|f| f.php == *php).ok_or_else(|| Gap::Untyped(format!("untyped property ${php}")))?;
+                field.typed = types::Typed { rust: input.to_string(), view: Some(T::Opt(Box::new(T::Model(model.clone(), 0)))), ty: input.clone(), default: None };
+                if let Some(entry) = info.fields.get_mut(php) {
+                    entry.1 = input;
+                }
+                continue;
+            }
             let collection = matches!(ty, Ty::List(_) | Ty::Map(..) | Ty::Models(_));
             let ty = if collection || ty.is_opt() || (!null && !matches!(prop.default, None | Some(Expr::Null))) { ty.clone() } else { Ty::Opt(Box::new(ty.clone())) };
             notes.insert(format!("{name}: untyped ${php} is typed {ty} from its assignments"));
@@ -318,6 +329,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     for f in &fields {
         if let Some(view_ty) = &f.typed.view {
             let arg = match &f.typed.ty {
+                Ty::Other(t) if t.starts_with("livewire::Input<") => format!("self.{}.record()", f.rust),
                 Ty::Model(_) => format!("self.{}.get().ok_or_else(|| laravel::abort(404))?", f.rust),
                 Ty::Models(_) => format!("self.{}.all()", f.rust),
                 ty if ty.is_copy() => format!("self.{}", f.rust),
@@ -511,6 +523,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     let mut record_models: BTreeSet<String> = records.iter().map(|r| r.model.clone()).collect();
     record_models.extend(fields.iter().filter_map(|f| match &f.typed.ty {
         Ty::Models(model) => Some(model.clone()),
+        Ty::Other(t) if t.starts_with("livewire::Input<") => t.trim_end_matches('>').rsplit("::").next().map(str::to_owned),
         _ => None,
     }));
     Ok(Unit { ambient: converted.ambient, records: record_models, module: snake(&rust), rust, code, templates: converted.outputs, layout, notes, lines })
@@ -649,6 +662,10 @@ fn bind_records(body: &[Stmt], records: &[Rec]) -> (Vec<Stmt>, Vec<(String, V)>,
         _ => None,
     };
     (super::super::extensions::map_stmts(body, &mut swap), binds, prelude)
+}
+
+fn render_view(class: &LwClass) -> Option<String> {
+    render_parts(&class.func("render")?.method).ok().map(|(_, view, _, _)| view)
 }
 
 fn computed(func: &Func) -> bool {

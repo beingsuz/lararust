@@ -52,6 +52,11 @@ impl<'a> Views<'a> {
         Views { lib, marked, schema, sigs, facts }
     }
 
+    pub fn binds(&self, view: &str, property: &str) -> bool {
+        let pattern = format!(r#"wire:model(\.[\w.-]+)?="{}""#, regex::escape(property));
+        self.marked.get(view).is_some_and(|source| regex::Regex::new(&pattern).is_ok_and(|r| r.is_match(source)))
+    }
+
     pub fn uses_cart_items(&self, view: &str) -> bool {
         self.marked.get(view).is_some_and(|source| source.contains("Cart::items()"))
     }

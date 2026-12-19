@@ -23,7 +23,7 @@ pub use lifecycle::{BoxFuture, Call, Mounted, Parent, Registry, mount, render_vi
 pub use pagination::{Links, Paginators};
 pub use livewire_rt_macros::{State, component};
 pub use carbon::{Carbon, CarbonType, DateValue};
-pub use record::{ELOQUENT_COLLECTION, Find, Record, Records};
+pub use record::{ELOQUENT_COLLECTION, Find, Input, Record, Records};
 pub use synth::{BackedEnum, Synth, Synthetic};
 pub use upload::{DIRECTORY as UPLOAD_DIRECTORY, TemporaryUpload, UploadMeta, UploadRules, preview_file, upload_file};
 pub use wire::{Wire, WireError};

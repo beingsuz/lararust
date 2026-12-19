@@ -322,11 +322,18 @@ fn update_or_create(ctx: &mut Ctx<'_>, recv: &Expr, keys: &[(Option<Expr>, Expr)
             let is_key = i < keys.len();
             let v = ctx.expr(value, Some(&ty))?;
             let local = format!("given_{rust}");
-            if is_key && v.ty.is_opt() && !ty.is_opt() {
+            if is_key && v.ty.is_opt() && !ty.is_opt() && *column == info.key {
                 lines.push(format!("let {local} = {};", v.owned()));
                 optional.push(format!("{model}::{rust}.eq({local})"));
                 continue;
             }
+            let v = match &v.ty {
+                Ty::Opt(inner) if !ty.is_opt() && inner.owned() == ty.owned() => V::new(
+                    format!("{}.ok_or_else(|| laravel::Error::msg(\"NOT NULL constraint failed: {}.{column}\"))?", v.wrapped(), crate::naming::snake(&model)),
+                    (**inner).clone(),
+                ),
+                _ => v,
+            };
             let v = ctx.coerce(v, &ty)?;
             lines.push(format!("let {local} = {};", v.owned()));
             if is_key {

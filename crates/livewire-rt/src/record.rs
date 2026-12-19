@@ -200,6 +200,85 @@ impl<M: Find> Wire for Record<M> {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub enum Input<M> {
+    #[default]
+    Empty,
+    Text(String),
+    Record(Record<M>),
+}
+
+impl<M: Find + Serialize> Input<M> {
+    pub fn record(&self) -> Option<&M> {
+        match self {
+            Self::Record(record) => record.get(),
+            _ => None,
+        }
+    }
+
+    pub fn text(&self) -> String {
+        match self {
+            Self::Empty => String::new(),
+            Self::Text(text) => text.clone(),
+            Self::Record(record) => record.get().and_then(|model| serde_json::to_string(model).ok()).unwrap_or_default(),
+        }
+    }
+
+    pub fn is_truthy(&self) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::Text(text) => !text.is_empty() && text != "0",
+            Self::Record(_) => true,
+        }
+    }
+}
+
+impl<M: Find> From<Option<M>> for Input<M> {
+    fn from(model: Option<M>) -> Self {
+        model.map_or(Self::Empty, |model| Self::Record(Record::new(model)))
+    }
+}
+
+impl<M: Find> From<M> for Input<M> {
+    fn from(model: M) -> Self {
+        Self::Record(Record::new(model))
+    }
+}
+
+impl<M: Find> Wire for Input<M> {
+    fn dehydrate(&self) -> Value {
+        match self {
+            Self::Empty => Value::Null,
+            Self::Text(text) => Value::String(text.clone()),
+            Self::Record(record) => record.dehydrate(),
+        }
+    }
+
+    fn hydrate(value: Value) -> Result<Self, WireError> {
+        match value {
+            Value::Null => Ok(Self::Empty),
+            Value::Array(_) => Record::hydrate(value).map(Self::Record),
+            other => Self::from_plain(other),
+        }
+    }
+
+    fn from_plain(value: Value) -> Result<Self, WireError> {
+        match value {
+            Value::Null => Ok(Self::Empty),
+            Value::String(text) => Ok(Self::Text(text)),
+            Value::Number(number) => Ok(Self::Text(number.to_string())),
+            _ => Err(WireError::Type("text")),
+        }
+    }
+
+    async fn load(&mut self) -> laravel::Result<()> {
+        match self {
+            Self::Record(record) => record.load().await,
+            _ => Ok(()),
+        }
+    }
+}
+
 #[macro_export]
 macro_rules! records {
     ($($model:ty => $class:literal),* $(,)?) => {
