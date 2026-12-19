@@ -80,6 +80,8 @@ pub struct Signature {
     pub is_async: bool,
     pub receiver: Receiver,
     pub params: Vec<(String, Ty)>,
+    pub php_params: Vec<String>,
+    pub defaults: Vec<Option<Expr>>,
     pub ret: Ty,
 }
 
@@ -648,6 +650,36 @@ impl<'a> Ctx<'a> {
         Ok(V::place(code, ty))
     }
 
+    fn call_args(&mut self, sig: &Signature, args: &[Arg]) -> Lowered<Vec<V>> {
+        let mut slots: Vec<Option<&Expr>> = vec![None; sig.params.len()];
+        for (i, arg) in args.iter().enumerate() {
+            let index = match &arg.name {
+                Some(name) => sig
+                    .php_params
+                    .iter()
+                    .position(|p| p == name)
+                    .ok_or_else(|| Gap::Unbound(format!("{}() argument {name}", sig.name)))?,
+                None => i,
+            };
+            let slot = slots
+                .get_mut(index)
+                .ok_or_else(|| Gap::Unsupported(format!("{}() with extra arguments", sig.name)))?;
+            *slot = Some(&arg.value);
+        }
+        let mut values = Vec::new();
+        for (i, slot) in slots.into_iter().enumerate() {
+            let expr = match slot {
+                Some(e) => e,
+                None => sig.defaults[i]
+                    .as_ref()
+                    .ok_or_else(|| Gap::Unsupported(format!("{}() missing an argument", sig.name)))?,
+            };
+            let ty = sig.params[i].1.clone();
+            values.push(self.expr(expr, Some(&ty))?);
+        }
+        Ok(values)
+    }
+
     fn call_signature(&mut self, sig: &Signature, args: Vec<V>) -> Lowered<V> {
         if sig.receiver == Receiver::Mut {
             return Err(Gap::Unsupported("call to a mutating method".into()));
@@ -683,13 +715,7 @@ impl<'a> Ctx<'a> {
             let Some(sig) = self.signatures.get(name).cloned() else {
                 return Err(Gap::Pending(format!("{}::{name}", self.model.name)));
             };
-            let mut values = Vec::new();
-            for (arg, (_, ty)) in args.iter().zip(&sig.params) {
-                values.push(self.expr(&arg.value, Some(ty))?);
-            }
-            if args.len() != sig.params.len() {
-                return Err(Gap::Unsupported(format!("{name}() with default arguments")));
-            }
+            let values = self.call_args(&sig, args)?;
             return self.call_signature(&sig, values);
         }
         let receiver = self.expr(recv, None)?;
@@ -871,10 +897,7 @@ impl<'a> Ctx<'a> {
         if let Some(model) = self.model_named(class) {
             if matches!(class, "self" | "static") || model.name != self.model.name || short == self.model.name {
                 if let Some(sig) = self.signatures.get(method).filter(|s| s.receiver == Receiver::None && model.name == self.model.name).cloned() {
-                    let mut values = Vec::new();
-                    for (arg, (_, ty)) in args.iter().zip(&sig.params) {
-                        values.push(self.expr(&arg.value, Some(ty))?);
-                    }
+                    let values = self.call_args(&sig, args)?;
                     return self.call_signature(&sig, values);
                 }
                 let path = self.model_path(model);

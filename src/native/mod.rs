@@ -651,13 +651,27 @@ fn lower_method(
     let body = if attr.is_some() { accessor_body(&method.body)? } else { method.body.clone() };
     let mut params = Vec::new();
     for p in &method.params {
-        if p.default.is_some() {
-            return Err(Gap::Unsupported("parameter with a default value".into()));
+        let mut ty = param_ty(p.ty.as_deref(), &info.name)?;
+        if ty == Ty::Infer {
+            ty = match &p.default {
+                Some(Expr::Str(_)) => Ty::StrRef,
+                Some(Expr::Int(_)) => Ty::Int("i64"),
+                Some(Expr::Float(_)) => Ty::Float,
+                Some(Expr::Bool(_)) => Ty::Bool,
+                _ => Ty::Infer,
+            };
+        }
+        if let (Some(Expr::Int(_)), Ty::Float | Ty::Opt(_)) | (Some(Expr::Null), Ty::Opt(_)) = (&p.default, &ty) {
+        } else if p.default.is_some() && !matches!(
+            (&p.default, &ty),
+            (Some(Expr::Str(_)), Ty::StrRef) | (Some(Expr::Int(_)), Ty::Int(_)) | (Some(Expr::Float(_)), Ty::Float) | (Some(Expr::Bool(_)), Ty::Bool)
+        ) {
+            return Err(Gap::Untyped(format!("default value of ${}", p.name)));
         }
         params.push(ParamInfo {
             php: p.name.clone(),
             rust: ident(&p.name),
-            ty: param_ty(p.ty.as_deref(), &info.name)?,
+            ty,
             refined: false,
         });
     }
@@ -733,6 +747,8 @@ fn lower_method(
         is_async,
         receiver,
         params: params.iter().map(|p| (p.rust.clone(), p.ty.clone())).collect(),
+        php_params: method.params.iter().map(|p| p.name.clone()).collect(),
+        defaults: method.params.iter().map(|p| p.default.clone()).collect(),
         ret,
     };
     Ok((sig, Emitted { code, php_lines: method.lines }, uses, notes))
