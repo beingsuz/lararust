@@ -129,6 +129,11 @@ pub struct Ctx<'a> {
     assigned: BTreeMap<String, usize>,
     written: BTreeMap<String, bool>,
     depth: usize,
+    local_writes: BTreeMap<String, Vec<(String, String, usize)>>,
+    local_reads: BTreeMap<(String, String), (V, usize)>,
+    pub mut_locals: BTreeSet<String>,
+    pub owned_params: BTreeSet<String>,
+    pub saved: BTreeSet<String>,
 }
 
 impl<'a> Ctx<'a> {
@@ -170,6 +175,11 @@ impl<'a> Ctx<'a> {
             assigned,
             written,
             depth: 0,
+            local_writes: BTreeMap::new(),
+            local_reads: BTreeMap::new(),
+            mut_locals: BTreeSet::new(),
+            owned_params: BTreeSet::new(),
+            saved: BTreeSet::new(),
         }
     }
 
@@ -297,6 +307,14 @@ impl<'a> Ctx<'a> {
             }
             out.extend(self.stmt(stmt, tail)?);
         }
+        if self.depth == 0 {
+            for name in std::mem::take(&mut self.mut_locals) {
+                let from = format!("let {name} = ");
+                if let Some(line) = out.iter_mut().find(|l| l.contains(&from)) {
+                    *line = line.replacen(&from, &format!("let mut {name} = "), 1);
+                }
+            }
+        }
         Ok(out)
     }
 
@@ -309,6 +327,10 @@ impl<'a> Ctx<'a> {
                 if matches!(&**recv, Expr::Var(v) if v == "this") && name == "save" && args.is_empty() =>
             {
                 self.save().map(|s| vec![s])
+            }
+            Stmt::Expr(Expr::Method(recv, name, args)) if name == "save" && args.is_empty() && matches!(&**recv, Expr::Var(v) if v != "this") => {
+                let Expr::Var(var) = &**recv else { unreachable!() };
+                self.save_local(var).map(|s| vec![s])
             }
             Stmt::Expr(e) => {
                 let v = self.expr(e, None)?;
@@ -494,8 +516,51 @@ impl<'a> Ctx<'a> {
                 self.writes.push((rust, local.clone()));
                 Ok(vec![format!("let {local} = {};", v.owned())])
             }
+            Expr::Prop(recv, field, _) if matches!(&**recv, Expr::Var(v) if v != "this") => {
+                let Expr::Var(var) = &**recv else { unreachable!() };
+                self.write_on_local(var, field, value)
+            }
             _ => Err(Gap::Unsupported("assignment target".into())),
         }
+    }
+
+    fn write_on_local(&mut self, var: &str, field: &str, value: &Expr) -> Lowered<Vec<String>> {
+        let owner = self.lookup(var).ok_or_else(|| Gap::Untyped(format!("${var}")))?;
+        let Ty::Model(model) = owner.ty.clone() else {
+            return Err(Gap::Unsupported(format!("writing ->{field} of {}", owner.ty)));
+        };
+        let info = self.schema.model(&model).filter(|i| i.is_model).ok_or_else(|| Gap::Unsupported("assignment target".into()))?;
+        let (rust, ty) = info.field(field).ok_or_else(|| Gap::Unbound(format!("{model}::${field}")))?;
+        let v = self.expr(value, Some(&ty))?;
+        let v = self.coerce(v, &ty)?;
+        let local = format!("{}_{}", owner.code.trim_start_matches("r#"), rust.trim_start_matches("r#"));
+        let depth = self.depth;
+        let writes = self.local_writes.entry(var.to_owned()).or_default();
+        writes.retain(|(f, _, _)| *f != rust);
+        writes.push((rust, local.clone(), depth));
+        self.local_reads.insert((var.to_owned(), field.to_owned()), (V::place(local.clone(), ty), depth));
+        Ok(vec![format!("let {local} = {};", v.owned())])
+    }
+
+    fn save_local(&mut self, var: &str) -> Lowered<String> {
+        let owner = self.lookup(var).ok_or_else(|| Gap::Untyped(format!("${var}")))?;
+        if !matches!(owner.ty, Ty::Model(_)) {
+            return Err(Gap::Unbound(format!("{}::save()", owner.ty)));
+        }
+        let writes = self.local_writes.remove(var).ok_or_else(|| Gap::Unsupported("save() without attribute writes".into()))?;
+        if writes.iter().any(|(_, _, d)| *d != self.depth) {
+            return Err(Gap::Unsupported("attribute writes and save() in different blocks".into()));
+        }
+        if self.params.iter().any(|p| p.php == var) && !self.owned_params.contains(var) {
+            return Err(Gap::Unsupported("save() on a model passed by reference".into()));
+        }
+        if !self.params.iter().any(|p| p.php == var) {
+            self.mut_locals.insert(owner.code.clone());
+        }
+        self.saved.insert(owner.code.clone());
+        self.is_async = true;
+        let fields: Vec<String> = writes.iter().map(|(f, l, _)| format!("{f}: {l}")).collect();
+        Ok(format!("laravel::model::update!({} {{ {} }}).await?;", owner.code, fields.join(", ")))
     }
 
     fn try_stmt(&mut self, body: &[Stmt], catches: &[(Vec<String>, Option<String>, Vec<Stmt>)]) -> Lowered<Vec<String>> {
@@ -646,6 +711,8 @@ impl<'a> Ctx<'a> {
         let result = self.body(stmts);
         self.scopes.pop();
         self.depth -= 1;
+        let depth = self.depth;
+        self.local_reads.retain(|_, (_, d)| *d <= depth);
         let lines = result?;
         if lines.is_empty() {
             return Ok("{}".into());
@@ -1007,6 +1074,11 @@ impl<'a> Ctx<'a> {
             return Err(Gap::Unbound(format!("{}::${name}", self.model.name)));
         }
         let _ = nullsafe;
+        if let Expr::Var(var) = recv
+            && let Some((v, _)) = self.local_reads.get(&(var.clone(), name.to_owned()))
+        {
+            return Ok(v.clone());
+        }
         let owner = self.expr(recv, None)?;
         match owner.ty.clone() {
             Ty::Enum(_) if name == "value" => return Ok(V::new(format!("{}.value()", owner.wrapped()), Ty::StrRef)),
