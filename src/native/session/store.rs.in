@@ -58,7 +58,7 @@ pub fn register(app: &mut laravel::container::Registrar) {
             return Err(laravel::Error::msg("SESSION_ENCRYPT must be false with the php session driver: PHP_SESSION_ENCRYPT selects PHP's encryption"));
         }
         let backend = match std::env::var("PHP_SESSION_DRIVER").as_deref() {
-            Ok("file") => Backend::Files(std::env::var("PHP_SESSION_FILES").map(PathBuf::from).unwrap_or_else(|_| config.app.base_path.join(&config.session.files))),
+            Ok("file") => Backend::Files(php_path(std::env::var("PHP_SESSION_FILES").unwrap_or_else(|_| "storage/framework/sessions".to_owned()))?),
             Ok("database") => Backend::Database { connection: config.session.connection.clone(), table: config.session.table.clone() },
             other => return Err(laravel::Error::msg(format!("PHP_SESSION_DRIVER {other:?} isn't shared with PHP: use file or database"))),
         };
@@ -67,6 +67,15 @@ pub fn register(app: &mut laravel::container::Registrar) {
         let bridge = Bridge::new(encrypter.key());
         Ok(PhpSessions { backend, codec: Arc::new(Codec { encrypter, encrypt, gcm, bridge }) })
     });
+}
+
+fn php_path(path: String) -> laravel::Result<PathBuf> {
+    let path = PathBuf::from(path);
+    if path.is_absolute() {
+        return Ok(path);
+    }
+    let root = std::env::var("LARAVEL_PHP_PATH").map_err(|_| laravel::Error::msg("LARAVEL_PHP_PATH must point at the PHP app this app shares sessions with"))?;
+    Ok(PathBuf::from(root).join(path))
 }
 
 #[laravel::http::middleware]

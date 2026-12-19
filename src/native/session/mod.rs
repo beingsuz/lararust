@@ -26,6 +26,7 @@ pub struct Report {
     pub cookie: String,
     pub dates: Vec<String>,
     pub notes: Vec<String>,
+    pub deploy: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -69,7 +70,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     }
     report.dates = super::auth::session_dates(php_app);
     let zone = app_time_zone(php_app, &php_env);
-    write_env(rust_app, &config, &php_env)?;
+    let php_root = php_app.canonicalize().unwrap_or_else(|_| php_app.to_path_buf());
+    write_env(rust_app, &config, &php_env, &php_root)?;
     ship(rust_app)?;
     let dates: String = report.dates.iter().map(|path| format!("({path:?}, {zone:?}), ")).collect();
     let routes: String = route_names(rust_app).iter().map(|(uri, name)| format!("({uri:?}, {name:?}), ")).collect();
@@ -79,10 +81,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     std::fs::write(rust_app.join("src/php_session.rs"), store)?;
     super::add_module(rust_app, "php_session")?;
     wire(rust_app, &mut report)?;
-    report.notes.push(format!(
-        "PHP_SESSION_FILES points at {}; set it, LARAVEL_PHP_URL and the shared database to the PHP deployment the front door forwards to",
-        config.files
-    ));
+    report.deploy = deployment(&config, &php_root);
     Ok(report)
 }
 
@@ -100,6 +99,26 @@ fn route_names(rust_app: &Path) -> Vec<(String, String)> {
     names
 }
 
+fn deployment(config: &PhpSession, php_root: &Path) -> Vec<String> {
+    let mut settings = vec![
+        "LARAVEL_PHP_URL: the PHP app the front door forwards to".to_owned(),
+        "APP_KEY and APP_PREVIOUS_KEYS: the PHP app's, since both sides encrypt the same cookies and sessions".to_owned(),
+        "DATABASE_URL: the PHP app's database".to_owned(),
+    ];
+    match config.driver.as_str() {
+        "file" if Path::new(&config.files).starts_with(php_root) => settings.push(format!(
+            "LARAVEL_PHP_PATH: the PHP app's directory on this host (sessions are read from <LARAVEL_PHP_PATH>/{}); `lararust serve` sets it",
+            Path::new(&config.files).strip_prefix(php_root).map(|p| p.display().to_string()).unwrap_or_default()
+        )),
+        "file" => settings.push("PHP_SESSION_FILES: the directory PHP writes session files to".to_owned()),
+        _ => {}
+    }
+    if config.domain.is_some() || config.secure.is_some() {
+        settings.push("SESSION_DOMAIN and SESSION_SECURE_COOKIE: the same values as PHP's".to_owned());
+    }
+    settings
+}
+
 pub fn print(report: &Report) {
     if report.shared {
         println!("Sessions: shared with PHP through its `{}` driver and `{}` cookie", report.driver, report.cookie);
@@ -111,6 +130,12 @@ pub fn print(report: &Report) {
     }
     for note in &report.notes {
         println!("  - {note}");
+    }
+    if !report.deploy.is_empty() {
+        println!("  A deployment must set:");
+        for setting in &report.deploy {
+            println!("    {setting}");
+        }
     }
 }
 
@@ -189,12 +214,15 @@ fn app_time_zone(php_app: &Path, php_env: &str) -> String {
         .unwrap_or_else(|| "UTC".into())
 }
 
-fn write_env(rust_app: &Path, config: &PhpSession, php_env: &str) -> Result<()> {
+fn write_env(rust_app: &Path, config: &PhpSession, php_env: &str, php_root: &Path) -> Result<()> {
+    let files = match Path::new(&config.files).strip_prefix(php_root) {
+        Ok(relative) => relative.display().to_string(),
+        Err(_) => config.files.clone(),
+    };
     let mut settings = vec![
         ("SESSION_DRIVER", "php".to_owned()),
         ("PHP_SESSION_DRIVER", config.driver.clone()),
         ("PHP_SESSION_ENCRYPT", config.encrypt.to_string()),
-        ("PHP_SESSION_FILES", config.files.clone()),
         ("SESSION_ENCRYPT", "false".to_owned()),
         ("SESSION_COOKIE", config.cookie.clone()),
         ("SESSION_LIFETIME", config.lifetime.clone()),
@@ -212,6 +240,10 @@ fn write_env(rust_app: &Path, config: &PhpSession, php_env: &str) -> Result<()> 
     }
     if let Some(secure) = &config.secure {
         settings.push(("SESSION_SECURE_COOKIE", secure.clone()));
+    }
+    if config.driver == "file" {
+        settings.push(("PHP_SESSION_FILES", files));
+        settings.push(("LARAVEL_PHP_PATH", php_root.display().to_string()));
     }
     for file in [".env", ".env.example"] {
         let path = rust_app.join(file);

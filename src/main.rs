@@ -680,9 +680,11 @@ fn serve(rust_app: &Path, port: u16, php_url: Option<String>) -> Result<()> {
         );
     }
     let mut _php = None;
+    let mut php_path = None;
     let php_url = match php_url {
         Some(url) => url,
         None => {
+            php_path = Some(state.php_app.clone());
             if !workspace.database().exists() {
                 db::restore(&workspace.seed(), &workspace.database())?;
             }
@@ -703,6 +705,7 @@ fn serve(rust_app: &Path, port: u16, php_url: Option<String>) -> Result<()> {
             format!("sqlite://{}?mode=rwc", workspace.database().display()),
         )
         .env("LARAVEL_PHP_URL", &php_url)
+        .envs(php_path.iter().map(|path| ("LARAVEL_PHP_PATH", path)))
         .status()?;
     if !status.success() {
         bail!("the Rust app exited with {status}");
