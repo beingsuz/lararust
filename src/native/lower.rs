@@ -2233,7 +2233,8 @@ impl<'a> Ctx<'a> {
         for (_, item) in items {
             let lit = self.expr(item, Some(v.ty.base()))?;
             if !matches!(item, Expr::Str(_) | Expr::Int(_) | Expr::Float(_) | Expr::Bool(_)) {
-                let lit = self.coerce(lit, v.ty.base())?;
+                let target = if *v.ty.base() == Ty::Str && lit.ty == Ty::StrRef { Ty::StrRef } else { v.ty.base().clone() };
+                let lit = self.coerce(lit, &target)?;
                 lits.push(lit.code);
                 continue;
             }
@@ -2926,6 +2927,8 @@ impl<'a> Ctx<'a> {
                 Ok(V::new(format!("{}.to_zoned_datetime(laravel::now().time_zone().clone())?", v.wrapped()), Ty::Zoned))
             }
             (Ty::Zoned, Ty::Date) => Ok(V::new(format!("{}.date()", v.wrapped()), Ty::Date)),
+            (Ty::Timestamp, Ty::Zoned) => Ok(V::new(format!("{}.to_zoned_datetime(laravel::now().time_zone().clone())", v.wrapped()), Ty::Zoned)),
+            (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Zoned && **b == Ty::Timestamp => Ok(V::new(format!("{}.map(|d| d.timestamp())", v.wrapped()), to.clone())),
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Zoned && **b == Ty::Date => Ok(V::new(format!("{}.map(|d| d.date())", v.wrapped()), to.clone())),
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Str && **b == Ty::StrRef => Ok(V::new(format!("{}.as_deref()", v.wrapped()), to.clone())),
             (_, Ty::Infer) => Ok(v),
