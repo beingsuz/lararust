@@ -135,7 +135,7 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
             }
             let settings = if rust_app.join("src/settings.rs").exists() { "app::settings::flush().await?;\n            " } else { "" };
             rust_calls.push(format!(
-                "{{\n            app::models::Setting::query().delete().await?;\n            {rust_setup}            laravel::cache::flush().await?;\n            {settings}serde_json::to_value({}).unwrap()\n        }}",
+                "app.scope(async || -> laravel::Result<serde_json::Value> {{\n            app::models::Setting::query().delete().await?;\n            {rust_setup}            laravel::cache::flush().await?;\n            {settings}Ok(serde_json::to_value({}).unwrap())\n        }}).await?",
                 case.rust
             ));
             php_calls.push(format!("(function () {{ \\Illuminate\\Support\\Once::flush(); {php_setup}return {}; }})()", case.php));
@@ -238,7 +238,7 @@ fn php_string(text: &str) -> String {
 
 fn run_rust(rust_app: &Path, calls: &[String]) -> Result<Vec<Value>> {
     let mut code = String::from(
-        "#[laravel::test]\nasync fn native_diff(_app: laravel::Application) -> laravel::Result<()> {\n    let outputs = vec![\n",
+        "#[laravel::test]\nasync fn native_diff(app: laravel::Application) -> laravel::Result<()> {\n    let outputs = vec![\n",
     );
     for call in calls {
         let _ = writeln!(code, "        {call},");
