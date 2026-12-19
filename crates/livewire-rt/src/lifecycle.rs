@@ -70,7 +70,13 @@ pub trait Registry: Send + Sync + 'static {
 }
 
 #[derive(Debug)]
-struct Children(Arc<std::sync::Mutex<Vec<ChildRequest>>>, String, String);
+struct Children(Arc<std::sync::Mutex<Vec<ChildRequest>>>, String, String, Arc<std::sync::Mutex<Marks>>);
+
+#[derive(Debug, Default)]
+struct Marks {
+    once: std::collections::HashSet<String>,
+    scripts: Vec<(String, String)>,
+}
 
 impl Object for Children {
     fn get_value(self: &Arc<Self>, key: &JinjaValue) -> Option<JinjaValue> {
@@ -100,8 +106,18 @@ impl Object for Children {
         method: &str,
         args: &[JinjaValue],
     ) -> Result<JinjaValue, JinjaError> {
-        if method != "mount" {
-            return Err(JinjaError::from(ErrorKind::UnknownMethod));
+        match method {
+            "once" => {
+                let (key,): (String,) = from_args(args)?;
+                return Ok(JinjaValue::from(self.3.lock().expect("render marks lock").once.insert(key)));
+            }
+            "script" => {
+                let (key, html): (String, String) = from_args(args)?;
+                self.3.lock().expect("render marks lock").scripts.push((key, html));
+                return Ok(JinjaValue::from(""));
+            }
+            "mount" => {}
+            _ => return Err(JinjaError::from(ErrorKind::UnknownMethod)),
         }
         let (name, params, key): (String, Option<JinjaValue>, Option<String>) = from_args(args)?;
         let params = match params {
@@ -248,11 +264,15 @@ fn snapshot<T: Component>(component: &T, cx: &Cx<'_>, base: &Map<String, Value>,
 async fn render<T: Component, R: Registry>(component: &mut T, cx: &mut Cx<'_>) -> laravel::Result<String> {
     cx.pending.lock().expect("child list lock").clear();
     let view = boxed(|| component.on_render(cx)).await?;
-    let children = Children(cx.pending.clone(), T::NAME.to_owned(), cx.id().to_owned());
+    let marks = Arc::new(std::sync::Mutex::new(Marks::default()));
+    let children = Children(cx.pending.clone(), T::NAME.to_owned(), cx.id().to_owned(), marks.clone());
     let view = view
         .with_value("errors", JinjaValue::from_serialize(&cx.errors))
         .with_value("livewire", JinjaValue::from_object(children));
     let mut out = view.render()?.into_string();
+    for (key, html) in std::mem::take(&mut marks.lock().expect("render marks lock").scripts) {
+        cx.script(key, html);
+    }
     let requests = std::mem::take(&mut *cx.pending.lock().expect("child list lock"));
     for (index, child) in requests.into_iter().enumerate() {
         let marker = format!("<!--livewire-child:{index}-->");
@@ -278,7 +298,7 @@ async fn render<T: Component, R: Registry>(component: &mut T, cx: &mut Cx<'_>) -
 
 pub async fn render_view<R: Registry>(http: &Http, view: laravel::view::View) -> laravel::Result<String> {
     let pending = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let children = Children(pending.clone(), String::new(), String::new());
+    let children = Children(pending.clone(), String::new(), String::new(), Default::default());
     let mut out = view.with_value("livewire", JinjaValue::from_object(children)).render()?.into_string();
     let requests = std::mem::take(&mut *pending.lock().expect("child list lock"));
     for (index, child) in requests.into_iter().enumerate() {
