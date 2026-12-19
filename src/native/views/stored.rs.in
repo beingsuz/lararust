@@ -1,0 +1,75 @@
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+use blade_jinja::{Problem, Shape};
+use laravel::view::Html;
+
+type Compiled = Result<String, Vec<Problem>>;
+
+fn cache() -> &'static Mutex<HashMap<(u64, u64), Compiled>> {
+    static CACHE: OnceLock<Mutex<HashMap<(u64, u64), Compiled>>> = OnceLock::new();
+    CACHE.get_or_init(Mutex::default)
+}
+
+fn hash(value: impl Hash) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub fn directory(base: &std::path::Path) -> PathBuf {
+    base.join("storage/framework/stored-views")
+}
+
+pub fn validate(source: &str, shape: &str) -> Result<(), Vec<Problem>> {
+    let shape = Shape::parse(shape).map_err(|message| vec![Problem { line: 0, message }])?;
+    blade_jinja::convert(source, &shape).map(|_| ())
+}
+
+pub fn compile(source: &str, shape: &str) -> Compiled {
+    let key = (hash(source), hash((shape, source)));
+    let mut cache = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(compiled) = cache.get(&key) {
+        return compiled.clone();
+    }
+    let compiled = Shape::parse(shape)
+        .map_err(|message| vec![Problem { line: 0, message }])
+        .and_then(|parsed| blade_jinja::convert(source, &parsed))
+        .and_then(|jinja| {
+            let name = format!("{:016x}{:016x}", key.0, key.1);
+            let dir = directory(&laravel::config().app.base_path);
+            let path = dir.join(format!("{name}.html"));
+            if std::fs::read_to_string(&path).ok().as_deref() != Some(jinja.as_str()) {
+                std::fs::create_dir_all(&dir)
+                    .and_then(|()| std::fs::write(&path, &jinja))
+                    .map_err(|error| vec![Problem { line: 0, message: error.to_string() }])?;
+            }
+            Ok(format!("stored::{name}"))
+        });
+    cache.insert(key, compiled.clone());
+    compiled
+}
+
+pub fn render(source: &str, fallback: &str, shape: &str, context: &serde_json::Value, markup: &[(&str, &str)]) -> String {
+    match attempt(source, shape, context, markup) {
+        Ok(html) => html,
+        Err(reason) => {
+            tracing::warn!(%reason, "stored template falls back to its default");
+            attempt(fallback, shape, context, markup).unwrap_or_else(|reason| {
+                tracing::error!(%reason, "the default stored template failed too");
+                String::new()
+            })
+        }
+    }
+}
+
+fn attempt(source: &str, shape: &str, context: &serde_json::Value, markup: &[(&str, &str)]) -> Result<String, String> {
+    let view = compile(source, shape).map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))?;
+    let mut rendered = laravel::view::view(view, context);
+    for (name, html) in markup {
+        rendered = rendered.with_html(*name, Html::raw((*html).to_owned()));
+    }
+    rendered.render().map(|html| html.into_string()).map_err(|error| error.to_string())
+}

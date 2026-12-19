@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::super::ast::{self, Expr};
-use super::{Report, SUPPORT};
+use super::{NOTIFY, Report, STORED, SUPPORT};
 use crate::naming::rust_string;
 use crate::probe::Probe;
 
@@ -21,6 +21,16 @@ pub(super) fn write(rust_app: &Path, php_app: &Path, outputs: &BTreeMap<String, 
     let dir = rust_app.join("src/views");
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("mod.rs"), SUPPORT)?;
+    std::fs::write(dir.join("stored.rs"), STORED)?;
+    std::fs::write(dir.join("notify.rs"), NOTIFY)?;
+    if !dir.join("notifications.rs").exists() {
+        std::fs::write(dir.join("notifications.rs"), "use super::notify::Template;\n")?;
+    }
+    let crate_dir = rust_app.join("crates/blade-jinja");
+    std::fs::create_dir_all(crate_dir.join("src"))?;
+    for (name, text) in BLADE_JINJA {
+        std::fs::write(crate_dir.join(name), text)?;
+    }
     let mut code = String::new();
     if contexts.contains("Option<Timestamp>") || contexts.contains(": Timestamp") {
         code.push_str("use laravel::time::Timestamp;\n\n");
@@ -66,10 +76,23 @@ fn configure_app(rust_app: &Path) -> Result<()> {
     Ok(())
 }
 
+const BLADE_JINJA: &[(&str, &str)] = &[
+    ("Cargo.toml", include_str!("../../../crates/blade-jinja/Cargo.toml")),
+    ("src/lib.rs", include_str!("../../../crates/blade-jinja/src/lib.rs")),
+    ("src/lex.rs", include_str!("../../../crates/blade-jinja/src/lex.rs")),
+    ("src/parse.rs", include_str!("../../../crates/blade-jinja/src/parse.rs")),
+    ("src/translate.rs", include_str!("../../../crates/blade-jinja/src/translate.rs")),
+];
+
 fn dependencies(rust_app: &Path) -> Result<()> {
     let path = rust_app.join("Cargo.toml");
     let mut manifest = std::fs::read_to_string(&path)?;
-    for (name, line) in [("comrak", "comrak = { version = \"1\", default-features = false }"), ("regex", "regex = \"1\""), ("form_urlencoded", "form_urlencoded = \"1\"")] {
+    for (name, line) in [
+        ("blade-jinja", "blade-jinja = { path = \"crates/blade-jinja\" }"),
+        ("hmac", "hmac = \"0.12\""),
+        ("sha1", "sha1 = \"0.10\""),
+        ("sha2", "sha2 = \"0.10\""),
+        ("hex", "hex = \"0.4\""),("comrak", "comrak = { version = \"1\", default-features = false }"), ("regex", "regex = \"1\""), ("form_urlencoded", "form_urlencoded = \"1\"")] {
         if !manifest.lines().any(|l| l.starts_with(&format!("{name} ="))) {
             manifest = manifest.replacen("[dependencies]\n", &format!("[dependencies]\n{line}\n"), 1);
         }

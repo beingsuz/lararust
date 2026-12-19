@@ -1,4 +1,7 @@
 pub mod context;
+pub mod notifications;
+pub mod notify;
+pub mod stored;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,6 +15,9 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
     let locale = std::env::var("APP_LOCALE").unwrap_or_else(|_| "en".to_owned());
     let translations = Arc::new(Translations::load(&config.app.base_path.join("lang"), &locale));
     let root = config.app.url.trim_end_matches('/').to_owned();
+    let stored = stored::directory(&config.app.base_path);
+    let _ = std::fs::create_dir_all(&stored);
+    views.namespace("stored", stored);
     views.minijinja(move |environment| {
         environment.set_keep_trailing_newline(true);
         let lang = Arc::clone(&translations);
@@ -25,6 +31,11 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
         environment.add_function("named_route", move |name: &str, args: Rest<Value>, params: Kwargs| named_route(&base, name, &args, &params));
         environment.add_function("now", || laravel::now().to_string());
         environment.add_filter("markdown", markdown);
+        environment.add_filter("php_float", |value: f64| value.to_string());
+        environment.add_filter("nl2br", |value: Value| {
+            let text = value.to_string().replace('\n', "<br />\n");
+            if value.is_safe() { Value::from_safe_string(text) } else { Value::from(text) }
+        });
         environment.add_filter("ucfirst", |text: &str| crate::support::ucfirst(text));
         environment.add_filter("preg_replace", |text: &str, pattern: &str, replacement: &str| -> Result<String, Error> {
             let regex = regex::Regex::new(pattern).map_err(|e| Error::new(ErrorKind::InvalidOperation, e.to_string()))?;

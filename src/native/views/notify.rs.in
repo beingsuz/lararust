@@ -1,0 +1,140 @@
+use hmac::Mac as _;
+use laravel::mail::{Mailable, Message};
+use laravel::view::Html;
+use sha1::Digest as _;
+
+use crate::enums::NotificationEnabledStatus;
+use crate::models::{EmailLog, Notification, NotificationPreference, NotificationTemplate, User};
+
+pub struct Template {
+    pub key: &'static str,
+    pub shape: &'static str,
+    pub subject: &'static str,
+    pub body: &'static str,
+    pub in_app_title: Option<&'static str>,
+    pub in_app_body: Option<&'static str>,
+    pub in_app_url: Option<&'static str>,
+}
+
+pub struct NotificationMail {
+    pub key: &'static str,
+    pub subject: String,
+    pub html: String,
+}
+
+impl Mailable for NotificationMail {
+    fn build(&self) -> laravel::Result<Message> {
+        Ok(Message::new().subject(self.subject.clone()).html(Html::raw(self.html.clone())))
+    }
+}
+
+fn enabled(status: NotificationEnabledStatus, preference: Option<bool>) -> bool {
+    match (status, preference) {
+        (NotificationEnabledStatus::Force, _) => true,
+        (NotificationEnabledStatus::Never, _) => false,
+        (_, Some(chosen)) => chosen,
+        (status, None) => status == NotificationEnabledStatus::ChoiceOn,
+    }
+}
+
+fn addresses(value: Option<&serde_json::Value>) -> Vec<String> {
+    match value {
+        Some(serde_json::Value::Array(items)) => items.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
+        Some(serde_json::Value::String(one)) if !one.is_empty() => vec![one.clone()],
+        _ => Vec::new(),
+    }
+}
+
+fn prerender(template: &Template, data: &mut serde_json::Value) {
+    let Ok(shape) = blade_jinja::Shape::parse(template.shape) else { return };
+    for path in shape.templates() {
+        let snapshot = data.clone();
+        let mut slot = Some(&mut *data);
+        for key in &path {
+            slot = slot.and_then(|v| v.get_mut(key.as_str()));
+        }
+        if let Some(value) = slot
+            && let Some(source) = value.as_str().map(str::to_owned)
+        {
+            *value = serde_json::Value::String(super::stored::render(&source, "", template.shape, &snapshot, &[]));
+        }
+    }
+}
+
+pub async fn send<C: serde::Serialize>(template: &Template, user: &User, context: &C) -> laravel::Result<()> {
+    let Some(row) = NotificationTemplate::query().filter(NotificationTemplate::key.eq(template.key)).first().await? else {
+        return Ok(());
+    };
+    if !row.enabled {
+        return Ok(());
+    }
+    let preference = NotificationPreference::query()
+        .filter(NotificationPreference::user_id.eq(user.id) & NotificationPreference::notification_template_id.eq(row.id))
+        .first()
+        .await?;
+    let mut data = serde_json::to_value(context).map_err(|e| laravel::Error::msg(e.to_string()))?;
+    prerender(template, &mut data);
+    let mail_disabled = crate::settings::flag("mail_disable").await?.unwrap_or(false);
+    if enabled(row.mail_enabled, preference.as_ref().map(|p| p.mail_enabled)) && !mail_disabled {
+        email(template, &row, user, &data).await?;
+    }
+    if enabled(row.in_app_enabled, preference.as_ref().map(|p| p.in_app_enabled)) {
+        in_app(template, &row, user, &data).await?;
+    }
+    Ok(())
+}
+
+async fn email(template: &Template, row: &NotificationTemplate, user: &User, data: &serde_json::Value) -> laravel::Result<()> {
+    let shape = template.shape;
+    let subject = super::stored::render(&row.subject, template.subject, shape, data, &[]);
+    let body = super::stored::render(&row.body, template.body, shape, data, &[]);
+    let header_source = crate::settings::text("mail_header").await?.unwrap_or_else(|| super::notifications::MAIL_HEADER.to_owned());
+    let footer_source = crate::settings::text("mail_footer").await?.unwrap_or_else(|| super::notifications::MAIL_FOOTER.to_owned());
+    let header = super::stored::render(&header_source, super::notifications::MAIL_HEADER, shape, data, &[]);
+    let footer = super::stored::render(&footer_source, super::notifications::MAIL_FOOTER, shape, data, &[]);
+    let html = laravel::view::view("components.mail.base", data)
+        .with_html("stored_body", Html::raw(body))
+        .with_html("stored_mail_header", Html::raw(header))
+        .with_html("stored_mail_footer", Html::raw(footer))
+        .render()?
+        .into_string();
+    laravel::model::create!(EmailLog { user_id: Some(user.id), subject: subject.clone(), to: user.email.clone(), body: html.clone() }).await?;
+    laravel::mail::to(user.email.as_str())
+        .cc(addresses(row.cc.as_ref()))
+        .bcc(addresses(row.bcc.as_ref()))
+        .queue(NotificationMail { key: template.key, subject, html })
+        .await
+}
+
+async fn in_app(template: &Template, row: &NotificationTemplate, user: &User, data: &serde_json::Value) -> laravel::Result<()> {
+    let shape = template.shape;
+    let title = super::stored::render(row.in_app_title.as_deref().unwrap_or_default(), template.in_app_title.unwrap_or_default(), shape, data, &[]);
+    let body = super::stored::render(row.in_app_body.as_deref().unwrap_or_default(), template.in_app_body.unwrap_or_default(), shape, data, &[]);
+    let url = row.in_app_url.as_deref().map(|source| super::stored::render(source, template.in_app_url.unwrap_or_default(), shape, data, &[]));
+    laravel::model::create!(Notification { user_id: user.id, title, body, url }).await?;
+    Ok(())
+}
+
+pub fn sha1(text: &str) -> String {
+    hex::encode(sha1::Sha1::digest(text.as_bytes()))
+}
+
+pub fn signed_route(name: &str, minutes: i64, params: &[(&str, String)]) -> laravel::Result<String> {
+    let config = laravel::config();
+    let root = config.app.url.trim_end_matches('/');
+    let uri = super::context::ROUTES
+        .iter()
+        .find(|(route, _)| *route == name)
+        .map(|(_, uri)| *uri)
+        .ok_or_else(|| laravel::Error::msg(format!("route [{name}] not defined")))?;
+    let mut path = uri.to_owned();
+    for (key, value) in params {
+        path = path.replace(&format!("{{{key}}}"), value);
+    }
+    let expires = laravel::now().timestamp().as_second() + minutes * 60;
+    let url = format!("{root}/{}?expires={expires}", path.trim_matches('/'));
+    let key = config.app.key.clone().unwrap_or_default();
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes()).map_err(|e| laravel::Error::msg(e.to_string()))?;
+    mac.update(url.as_bytes());
+    Ok(format!("{url}&signature={}", hex::encode(mac.finalize().into_bytes())))
+}
