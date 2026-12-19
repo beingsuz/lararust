@@ -70,6 +70,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     crate::morphs::set_written_parents(events::morph_writes(php_app));
     let (enums, enum_methods) = load_enums(php_app);
     for model in &mut probe.models {
+        model.authenticatable &= tables.get(&model.table).is_some_and(|t| t.column("remember_token").is_some());
         for cast in model.casts.values_mut() {
             if let Some(name) = cast.strip_prefix("App\\Enums\\")
                 && enums.contains_key(name)
@@ -281,6 +282,13 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         let code = merge(&generated.code, impl_block);
         let file = rust_app.join(&generated.file);
         std::fs::write(&file, code).with_context(|| format!("writing {}", file.display()))?;
+    }
+    if probe.models.iter().any(|m| m.short == "User" && !m.authenticatable) {
+        let app = rust_app.join("src/app.rs");
+        if let Some(code) = std::fs::read_to_string(&app).ok().and_then(|code| without_session_auth(&code)) {
+            std::fs::write(&app, code)?;
+            report.notes.insert("src/app.rs: dropped the model::Users<User> session guard; users has no remember_token column".into());
+        }
     }
     events::emit(&schema, &inventory, &state.signatures, rust_app, &mut report)?;
     let mut input_notes = Vec::new();
@@ -587,6 +595,21 @@ fn write_settings(schema: &Schema, rust_app: &Path) -> Result<()> {
     }
     std::fs::write(rust_app.join("src/settings.rs"), SETTINGS_RS)?;
     add_module(rust_app, "settings")
+}
+
+fn without_session_auth(code: &str) -> Option<String> {
+    let wiring = "        .with_auth(|auth, _| {\n            auth.session::<model::Users<User>>();\n        })\n";
+    if !code.contains(wiring) {
+        return None;
+    }
+    let mut code = code.replacen(wiring, "", 1);
+    if !code.contains("model::") {
+        code = code.replacen(", model}", "}", 1);
+    }
+    if code.matches("User").count() == 1 {
+        code = code.replacen("use crate::models::User;\n", "", 1);
+    }
+    Some(code)
 }
 
 fn add_module(rust_app: &Path, module: &str) -> Result<()> {
@@ -1853,6 +1876,16 @@ mod tests {
             code,
             "pub async fn find_valid(ulid: laravel::str::Ulid) -> laravel::Result<Option<Self>> {\n    Ok(Self::query()\n        .filter(Self::ulid.eq(ulid))\n        .filter(Self::expires_at.gt(laravel::now()))\n        .first().await?)\n}"
         );
+    }
+
+    #[test]
+    fn drops_the_session_guard_and_its_imports() {
+        let app = "use laravel::foundation::ApplicationBuilder;\nuse laravel::{Application, inertia, model};\n\nuse crate::models::User;\nuse crate::routes;\n\npub fn configure() -> ApplicationBuilder {\n    Application::configure()\n        .with_auth(|auth, _| {\n            auth.session::<model::Users<User>>();\n        })\n        .with_routing(routes::configure)\n}\n";
+        assert_eq!(
+            without_session_auth(app).expect("unwired"),
+            "use laravel::foundation::ApplicationBuilder;\nuse laravel::{Application, inertia};\n\nuse crate::routes;\n\npub fn configure() -> ApplicationBuilder {\n    Application::configure()\n        .with_routing(routes::configure)\n}\n"
+        );
+        assert_eq!(without_session_auth("pub fn configure() {}\n"), None);
     }
 
     #[test]

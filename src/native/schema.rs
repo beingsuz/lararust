@@ -117,12 +117,6 @@ impl Schema {
                 };
                 info.fields.insert(column.name.clone(), (field, ty));
             }
-            if model.authenticatable && table.column("remember_token").is_none() {
-                info.fields.insert(
-                    "remember_token".into(),
-                    ("remember_token".into(), Ty::Opt(Box::new(Ty::Other("laravel::auth::RememberToken".into())))),
-                );
-            }
             for relation in &model.relations {
                 let related = class_basename(&relation.related).to_owned();
                 let scaffolded = probe
