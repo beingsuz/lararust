@@ -196,6 +196,12 @@ fn seam_body(seam: &Seam, send: &Send, contexts: &[Context], schema: &Schema, in
     }
     let mut args = Vec::new();
     for root in &ctx_info.params {
+        if !send.data.iter().any(|(k, _)| super::Env::var_name(k) == *root)
+            && let Some((name, _)) = seam.params.iter().find(|(n, t)| n == root && t == "String")
+        {
+            args.push(name.clone());
+            continue;
+        }
         let (_, value) = send
             .data
             .iter()

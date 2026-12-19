@@ -209,6 +209,18 @@ pub async fn password_broker(email: &str, token: &str) -> laravel::Result<Result
     Ok(Ok(user))
 }
 
+pub async fn create_password_token(email: &str) -> laravel::Result<String> {
+    use hmac::Mac as _;
+    forget_password_token(email).await?;
+    let key = laravel::config().app.key.clone().unwrap_or_default();
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes()).map_err(|e| laravel::Error::msg(e.to_string()))?;
+    mac.update(laravel::str::random(40).as_bytes());
+    let token = hex::encode(mac.finalize().into_bytes());
+    let hashed = laravel::hash::make(&token).await?;
+    laravel::db::table("password_reset_tokens").insert(laravel::db::values! { email: email, token: hashed, created_at: laravel::now().timestamp() }).await?;
+    Ok(token)
+}
+
 pub async fn forget_password_token(email: &str) -> laravel::Result<()> {
     laravel::db::table("password_reset_tokens").filter(laravel::db::col("email").eq(email)).delete().await?;
     Ok(())

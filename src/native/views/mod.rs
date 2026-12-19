@@ -120,6 +120,7 @@ pub(crate) fn convert_root(
 
 pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let models = super::run(php_app, rust_app)?;
+    super::livewire::senders::extend(php_app, rust_app)?;
     let probe: Probe = serde_json::from_str(&std::fs::read_to_string(rust_app.join(".lararust/probe.json"))?)?;
     let schema = &models.schema;
     let sigs: &Sigs = &models.signatures;

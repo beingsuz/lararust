@@ -79,6 +79,14 @@ fn str_ref(v: &V) -> String {
     }
 }
 
+fn owned_text(v: &V) -> String {
+    match v.ty {
+        Ty::Str if v.place => format!("{}.clone()", v.code),
+        Ty::Str => v.code.clone(),
+        _ => format!("{}.to_owned()", v.wrapped()),
+    }
+}
+
 fn named<'a>(args: &'a [Arg], index: usize, name: &str) -> Option<&'a Expr> {
     args.iter().find(|a| a.name.as_deref() == Some(name)).or_else(|| args.get(index).filter(|a| a.name.is_none())).map(|a| &a.value)
 }
@@ -256,6 +264,15 @@ impl Livewire<'_> {
         match args.get(1).filter(|a| a.name.is_none()).map(|a| &a.value) {
             None => Ok(V::new(format!("crate::livewire::route({})", rust_string(name)), Ty::Str)),
             Some(Expr::Array(items)) if items.is_empty() => Ok(V::new(format!("crate::livewire::route({})", rust_string(name)), Ty::Str)),
+            Some(Expr::Array(items)) if items.iter().all(|(k, _)| matches!(k, Some(Expr::Str(_)))) => {
+                let mut pairs = Vec::new();
+                for (k, v) in items {
+                    let Some(Expr::Str(k)) = k else { unreachable!() };
+                    pairs.push(format!("({}, {}.to_string())", rust_string(k), cx.text(v)?.wrapped()));
+                }
+                let absolute = !matches!(args.get(2).map(|a| &a.value), Some(Expr::Bool(false)));
+                Ok(V::new(format!("crate::livewire::route_named({}, &[{}], {absolute})", rust_string(name), pairs.join(", ")), Ty::Str))
+            }
             Some(Expr::Array(items)) => {
                 let mut values = Vec::new();
                 for (_, v) in items {
@@ -331,6 +348,12 @@ impl Livewire<'_> {
                     ),
                     Ty::Str,
                 ))
+            }
+            ("createToken", [user]) => {
+                let user = cx.expr(&user.value, None)?;
+                let Ty::Model(_) = user.ty else { return Err(Gap::Untyped(format!("Password::createToken() for {}", user.ty))) };
+                Self::asynchronous(cx);
+                Ok(V::new(format!("crate::livewire::create_password_token(&{}.email).await?", user.wrapped()), Ty::Str))
             }
             ("tokenExists", [user, token]) => {
                 let user = cx.expr(&user.value, None)?;
@@ -427,12 +450,20 @@ impl Hook for Livewire<'_> {
             "NotificationHelper" => Some((|| {
                 let sender = crate::naming::snake(name);
                 let params = self.senders.get(&sender).ok_or_else(|| Gap::Unbound(format!("NotificationHelper::{name}()")))?;
-                if params.len() != args.len() {
+                let flat: Vec<&Expr> = args.iter().flat_map(|a| match &a.value {
+                    Expr::Array(items) if items.iter().all(|(k, _)| matches!(k, Some(Expr::Str(_)))) => items.iter().map(|(_, v)| v).collect(),
+                    other => vec![other],
+                }).collect();
+                if params.len() != flat.len() {
                     return Err(Gap::Unsupported(format!("NotificationHelper::{name}() arity")));
                 }
                 let mut values = Vec::new();
-                for (arg, ty) in args.iter().zip(params) {
-                    let v = cx.expr(&arg.value, None)?;
+                for (arg, ty) in flat.into_iter().zip(params) {
+                    if ty == "String" {
+                        values.push(owned_text(&cx.text(arg)?));
+                        continue;
+                    }
+                    let v = cx.expr(arg, None)?;
                     values.push(match (&v.ty, ty.starts_with("Option<")) {
                         (Ty::Model(_), false) => format!("&{}", v.wrapped()),
                         (Ty::Model(_), true) => format!("Some(&{})", v.wrapped()),
