@@ -1168,10 +1168,13 @@ impl<'a> Ctx<'a> {
                         let v = self.coerce(v, fty)?;
                         v.owned()
                     }
-                    None if fty.is_opt() => "None".into(),
+                    None if fty.is_opt() => continue,
                     None => return Err(Gap::Untyped(format!("{name} needs `{php}`"))),
                 };
                 fields.push(format!("{rust}: {value}"));
+            }
+            if fields.len() < info.fields.len() {
+                fields.push("..Default::default()".into());
             }
             let path = self.schema.path(&name);
             self.uses.insert(path);
