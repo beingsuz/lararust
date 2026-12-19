@@ -44,6 +44,9 @@ pub struct Report {
 struct PageRoute {
     registration: String,
     handler: String,
+    name: Option<String>,
+    authenticated: bool,
+    verified: bool,
 }
 
 pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
@@ -55,12 +58,14 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let views = view::Views::new(&found.lib, &models.schema, &models.signatures, &facts);
     let listened = listened(php_app);
     let numbers = number_settings(php_app);
-    let env = emit::Env { numbers: &numbers, schema: &models.schema, views: &views, listened: &listened };
+    let auth = auth_flows(rust_app);
+    let env = emit::Env { auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened };
     let mut report = Report::default();
     let mut units = Vec::new();
     let mut classes: Vec<LwClass> = class::load_all(php_app);
     classes.extend(class::load_extensions(php_app));
     let mut counted = BTreeSet::new();
+    let generated_auth = rust_app.join("src/auth/mod.rs").exists();
     for class in &classes {
         let name = emit::livewire_name(&class.fqcn);
         let php_lines = class.php_lines + view_lines(php_app, class);
@@ -76,7 +81,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
                     .routes
                     .iter()
                     .find(|r| r.controller.as_deref() == Some(class.fqcn.as_str()) && r.methods.iter().any(|m| m == "GET"))
-                    .map(|route| page_route(route, &unit));
+                    .map(|route| page_route(route, &unit, generated_auth));
                 let route = page.as_ref().map(|p| p.as_ref().map(|p| p.registration.clone()).map_err(Clone::clone));
                 let fresh: usize = unit.templates.iter().filter(|(v, _)| counted.insert((*v).clone())).map(|(_, t)| t.lines().count()).sum();
                 let lines = unit.lines + fresh + page.as_ref().and_then(|p| p.as_ref().ok()).map_or(0, |p| p.handler.lines().count() + 1);
@@ -90,6 +95,22 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let page = views.page().map_err(|gap| anyhow::anyhow!("layouts.app for Livewire pages: {}: {}", gap.category(), gap.detail()))?;
     write(rust_app, &probe, &units, &page)?;
     Ok(report)
+}
+
+fn auth_flows(rust_app: &Path) -> std::collections::BTreeMap<String, emit::Flow> {
+    let mut out = std::collections::BTreeMap::new();
+    let Ok(code) = std::fs::read_to_string(rust_app.join("src/auth/components.rs")) else { return out };
+    for line in code.lines().filter(|l| l.contains("-> laravel::Result<super::Outcome>")) {
+        let (is_async, rest) = match line.strip_prefix("pub async fn ") {
+            Some(rest) => (true, rest),
+            None => (false, line.strip_prefix("pub fn ").unwrap_or_default()),
+        };
+        let Some((name, rest)) = rest.split_once('(') else { continue };
+        let Some((params, _)) = rest.split_once(") ->") else { continue };
+        let params = params.split(", ").filter_map(|p| p.split_once(": ")).map(|(n, t)| (n.to_owned(), t.to_owned())).collect();
+        out.insert(name.to_owned(), emit::Flow { is_async, params });
+    }
+    out
 }
 
 fn number_settings(php_app: &Path) -> std::collections::BTreeMap<String, i64> {
@@ -138,20 +159,23 @@ fn view_lines(php_app: &Path, class: &LwClass) -> usize {
     std::fs::read_to_string(path).map(|s| s.lines().filter(|l| !l.trim().is_empty()).count()).unwrap_or(0)
 }
 
-fn page_route(route: &crate::probe::Route, unit: &Unit) -> Result<PageRoute, Gap> {
+fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool) -> Result<PageRoute, Gap> {
     if !route.binding_fields.is_empty() {
         return Err(Gap::Unsupported(format!("route model binding on /{}", route.uri)));
     }
     let mut guards = Vec::new();
-    let mut auth = false;
+    let (mut auth, mut verified) = (false, false);
     for middleware in &route.middleware {
         match middleware.rsplit('\\').next().unwrap_or(middleware) {
             "web" => {}
             "guest" => guards.push("crate::livewire::guest(&request)"),
             "auth" => auth = true,
-            "MustVerfiyEmail" => guards.push("crate::livewire::must_verify_email(&request)"),
+            "MustVerfiyEmail" => verified = true,
             other => return Err(Gap::Unbound(format!("route middleware {other} on /{}", route.uri))),
         }
+    }
+    if (auth || verified) && !generated_auth {
+        return Err(Gap::Pending(format!("signed-in pages need the generated src/auth module on /{}", route.uri)));
     }
     let function = ident(&unit.module);
     let mut args = Vec::new();
@@ -183,8 +207,15 @@ fn page_route(route: &crate::probe::Route, unit: &Unit) -> Result<PageRoute, Gap
     let marker = if route.name.as_deref() == Some("login") { "#[laravel::auth::page(login)]\n" } else { "" };
     let handler = format!("{marker}pub async fn {function}({}) -> laravel::Result<Response> {{\n{body}\n}}\n", args.join(", "));
     let path = rust_string(&format!("/{}", route.uri.trim_start_matches('/')));
-    let registration = if auth { format!("route.get({path}, handlers::{function}).middleware(Authenticate);") } else { format!("route.get({path}, handlers::{function});") };
-    Ok(PageRoute { registration, handler })
+    let mut registration = format!("route.get({path}, handlers::{function})");
+    if verified {
+        registration.push_str(".middleware(crate::auth::must_verfiy_email)");
+    }
+    if auth {
+        registration.push_str(".middleware(Authenticate::via::<crate::auth::UserSessions>())");
+    }
+    registration.push(';');
+    Ok(PageRoute { registration, handler, name: route.name.clone(), authenticated: auth, verified })
 }
 
 fn write(rust_app: &Path, probe: &Probe, units: &[(Unit, Option<PageRoute>)], page: &view::Converted) -> Result<()> {
@@ -251,13 +282,27 @@ fn write(rust_app: &Path, probe: &Probe, units: &[(Unit, Option<PageRoute>)], pa
             let _ = writeln!(code, "    ({}, {}),", rust_string(name), rust_string(&format!("/{}", route.uri.trim_start_matches('/'))));
         }
     }
-    code.push_str("];\n\npub fn routes(route: &mut Router) {\n");
+    code.push_str("];\n\n");
+    let names = |pick: fn(&PageRoute) -> bool| -> String { pages.iter().filter(|p| pick(p)).filter_map(|p| p.name.as_deref()).map(rust_string).collect::<Vec<_>>().join(", ") };
+    let mut provider = String::from("pub fn provider() -> livewire::LivewireServiceProvider<Components> {\n    livewire::LivewireServiceProvider::new()\n        .update_uri(\"/paymenter/update\")\n        .release(\"a-a-a\")\n        .progress_color(\"hsl(var(--color-primary))\")");
+    let (signed_in, verified) = (names(|p| p.authenticated), names(|p| p.verified));
+    if !signed_in.is_empty() {
+        let _ = write!(provider, "\n        .persistent_middleware(&[{signed_in}], signed_in)");
+    }
+    if !verified.is_empty() {
+        let _ = write!(provider, "\n        .persistent_middleware(&[{verified}], verified)");
+    }
+    provider.push_str("\n}\n\npub fn routes(route: &mut Router) {\n");
+    code.push_str(&provider);
     let mut handlers = String::from("use laravel::prelude::*;\n\nuse super::components;\n");
     for page in &pages {
         let _ = writeln!(code, "    {}", page.registration);
         let _ = write!(handlers, "\n{}", page.handler);
     }
     code.push_str("}\n");
+    if rust_app.join("src/auth/components.rs").exists() {
+        code.push_str("\npub fn outcome(cx: &mut livewire::Cx<'_>, outcome: crate::auth::Outcome) {\n    match outcome {\n        crate::auth::Outcome::Done => {}\n        crate::auth::Outcome::Error(field, message) => cx.add_error(field, message),\n        crate::auth::Outcome::Redirect(url, true) => cx.navigate(url),\n        crate::auth::Outcome::Redirect(url, false) => cx.redirect(url),\n    }\n}\n");
+    }
     std::fs::write(dir.join("mod.rs"), code)?;
     std::fs::write(dir.join("handlers.rs"), handlers)?;
     add_module(rust_app)?;
@@ -274,8 +319,10 @@ fn add_module(rust_app: &Path) -> Result<()> {
     }
     let app = rust_app.join("src/app.rs");
     let code = std::fs::read_to_string(&app)?;
-    if !code.contains("LivewireServiceProvider") {
-        let provider = "        .with_providers(|providers| {\n            providers.add(\n                livewire::LivewireServiceProvider::<crate::livewire::Components>::new()\n                    .update_uri(\"/paymenter/update\")\n                    .release(\"a-a-a\")\n                    .progress_color(\"hsl(var(--color-primary))\"),\n            );\n        })\n";
+    let code = regex::Regex::new(r"providers\.add\(\s*livewire::LivewireServiceProvider::<crate::livewire::Components>::new\(\)[^;]*\);").map_or(code.clone(), |r| r.replace(&code, "providers.add(crate::livewire::provider());").into_owned());
+    std::fs::write(&app, &code)?;
+    if !code.contains("crate::livewire::provider()") {
+        let provider = "        .with_providers(|providers| {\n            providers.add(crate::livewire::provider());\n        })\n";
         std::fs::write(&app, code.replacen("Application::configure()\n", &format!("Application::configure()\n{provider}"), 1))?;
     }
     Ok(())

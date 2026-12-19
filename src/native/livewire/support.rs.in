@@ -208,3 +208,12 @@ pub async fn page<T: livewire::Component>(request: Request, component: T, params
     }
     Ok(page.with_html("slot", mounted.html()).into_response())
 }
+
+pub async fn signed_in(request: Request, _route: livewire::OriginalRoute) -> laravel::Result<Option<Response>> {
+    let user: Option<crate::models::User> = request.user().await?;
+    user.map(|_| None).ok_or_else(|| laravel::abort(401))
+}
+
+pub async fn verified(request: Request, _route: livewire::OriginalRoute) -> laravel::Result<Option<Response>> {
+    must_verify_email(&request).await
+}

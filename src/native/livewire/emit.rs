@@ -60,7 +60,13 @@ struct Field {
     rules: Vec<String>,
 }
 
+pub struct Flow {
+    pub is_async: bool,
+    pub params: Vec<(String, String)>,
+}
+
 pub struct Env<'a> {
+    pub auth: &'a BTreeMap<String, Flow>,
     pub numbers: &'a BTreeMap<String, i64>,
     pub schema: &'a Schema,
     pub views: &'a Views<'a>,
@@ -192,7 +198,13 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
                 let fqcn = super::class::resolve(&class.class, name);
                 !fqcn.starts_with("App\\") && !env.listened.contains(&fqcn)
             };
-            match lower(env, &info, func, &silent, &callables, &defaults, validatable, &state) {
+            let flow_key = format!("{}_{}", snake(&class.class.name), snake(&func.method.name));
+            let flow = env.auth.get(&flow_key).filter(|_| class.fqcn.starts_with("App\\Livewire\\Auth\\"));
+            let lowered = match flow {
+                Some(flow) => delegate(env, &info, func, &flow_key, flow, &silent, &callables, &defaults, validatable, &state),
+                None => lower(env, &info, func, &silent, &callables, &defaults, validatable, &state),
+            };
+            match lowered {
                 Ok((code, callable)) => {
                     callables.insert(func.method.name.clone(), callable);
                     methods.insert(func.method.name.clone(), code);
@@ -373,6 +385,43 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     }
     let lines = code.lines().count();
     Ok(Unit { module: snake(&rust), rust, code, templates: converted.outputs, layout, notes, lines })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn delegate(
+    env: &Env<'_>,
+    info: &ModelInfo,
+    func: &Func,
+    key: &str,
+    flow: &Flow,
+    silent: &dyn Fn(&str) -> bool,
+    callables: &BTreeMap<String, Callable>,
+    defaults: &BTreeMap<String, String>,
+    validatable: bool,
+    state: &RefCell<State>,
+) -> Result<(String, Callable), Gap> {
+    let leading = func.method.body.iter().take_while(|s| {
+        matches!(s, Stmt::Expr(Expr::Method(recv, name, _)) if matches!(&**recv, Expr::Var(v) if v == "this") && matches!(name.as_str(), "captcha" | "validate"))
+    });
+    let mut shell = func.clone();
+    shell.method.params.clear();
+    shell.method.returns = None;
+    shell.method.body = leading.cloned().collect();
+    let (code, callable) = lower(env, info, &shell, silent, callables, defaults, validatable, state)?;
+    let mut args = vec!["cx.request()".to_owned()];
+    for (name, ty) in flow.params.iter().skip(1) {
+        let (rust, field) = info.fields.values().find(|(rust, _)| rust == name).ok_or_else(|| Gap::Unbound(format!("crate::auth::{key}() parameter {name}")))?;
+        args.push(match (ty.as_str(), field) {
+            ("&str", Ty::Str) => format!("&self.{rust}"),
+            ("&str", Ty::Opt(inner)) if **inner == Ty::Str => format!("self.{rust}.as_deref().unwrap_or_default()"),
+            ("bool", Ty::Bool) => format!("self.{rust}"),
+            _ => return Err(Gap::Untyped(format!("{field} passed as {ty} to crate::auth::{key}()"))),
+        });
+    }
+    let call = format!("crate::auth::{key}({}){}?", args.join(", "), if flow.is_async { ".await" } else { "" });
+    let at = code.rfind("Ok(())").ok_or_else(|| Gap::Unsupported(format!("{}() delegated to crate::auth::{key}()", func.method.name)))?;
+    let code = format!("{}let outcome = {call};\n    crate::livewire::outcome(cx, outcome);\n    {}", &code[..at], &code[at..]).replacen("_cx: &mut Cx<'_>", "cx: &mut Cx<'_>", 1);
+    Ok((code, callable))
 }
 
 fn computed(func: &Func) -> bool {

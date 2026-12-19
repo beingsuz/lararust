@@ -33,6 +33,7 @@ pub fn attribute(field: &str, ty: &Ty, rules: &[String], fields: &[String]) -> R
             ("boolean" | "bool", None) if matches!(base, Ty::Bool) => continue,
             ("integer" | "int", None) if matches!(base, Ty::Int(_)) => continue,
             ("numeric", None) if number => continue,
+            ("numeric", None) if text => r#"regex(r"\A[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?\z").message("The :attribute field must be a number.")"#.to_owned(),
             ("email", None) if text => "email".to_owned(),
             ("url", None) if text => "url".to_owned(),
             ("accepted", None) => "accepted".to_owned(),
