@@ -71,7 +71,7 @@ pub const FUNCTIONS: &[Binding] = &[
     bind!("ltrim", [Text], "{0}.trim_start()", StrRef),
     bind!("rtrim", [Text], "{0}.trim_end()", StrRef),
     bind!("abs", [Num], "{0}.abs()", First),
-    bind!("now", [], "laravel::now()", Zoned),
+    bind!("now", [], "crate::clock::now()", Zoned),
     bind!("str_starts_with", [Text, Text], "{0}.starts_with({1})", Bool),
     bind!("str_ends_with", [Text, Text], "{0}.ends_with({1})", Bool),
     bind!("str_contains", [Text, Text], "{0}.contains({1})", Bool),
@@ -80,7 +80,7 @@ pub const FUNCTIONS: &[Binding] = &[
 ];
 
 pub const STATICS: &[Binding] = &[
-    bind!("Carbon::now", [], "laravel::now()", Zoned),
+    bind!("Carbon::now", [], "crate::clock::now()", Zoned),
     bind!("Str::slug", [Text], "{0}.slug()", Str, STR),
     bind!("Str::upper", [Text], "{0}.to_uppercase()", Str),
     bind!("Str::lower", [Text], "{0}.to_lowercase()", Str),

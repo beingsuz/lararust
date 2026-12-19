@@ -2,6 +2,7 @@ mod ast;
 mod auth;
 mod bind;
 mod classes;
+mod clock;
 pub mod diff;
 mod events;
 pub mod ext_check;
@@ -88,6 +89,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     schema.classes = app_classes(php_app);
     schema.settings = setting_definitions(php_app);
     write_settings(&schema, rust_app)?;
+    clock::write(php_app, rust_app, rust_app.join("src/settings.rs").exists())?;
     let tables_code = config_tables(php_app, &mut schema);
     write_support(rust_app, &tables_code)?;
     let mut report = Report::default();
@@ -1896,7 +1898,7 @@ mod tests {
         .expect("lowered");
         assert_eq!(
             code,
-            "pub async fn find_valid(ulid: laravel::str::Ulid) -> laravel::Result<Option<Self>> {\n    Ok(Self::query()\n        .filter(Self::ulid.eq(ulid))\n        .filter(Self::expires_at.gt(laravel::now()))\n        .first().await?)\n}"
+            "pub async fn find_valid(ulid: laravel::str::Ulid) -> laravel::Result<Option<Self>> {\n    Ok(Self::query()\n        .filter(Self::ulid.eq(ulid))\n        .filter(Self::expires_at.gt(crate::clock::now()))\n        .first().await?)\n}"
         );
     }
 

@@ -2068,7 +2068,7 @@ impl<'a> Ctx<'a> {
                 Ty::Timestamp => {
                     self.fallible = true;
                     let method = if name == "startOfDay" { "start_of_day" } else { "end_of_day" };
-                    Ok(V::new(format!("{}.to_zoned_datetime(laravel::now().time_zone().clone()).{method}()?", receiver.wrapped()), Ty::Zoned))
+                    Ok(V::new(format!("{}.to_zoned_datetime(crate::clock::time_zone()).{method}()?", receiver.wrapped()), Ty::Zoned))
                 }
                 ref other => Err(Gap::Unbound(format!("{other}::{name}()"))),
             };
@@ -3425,10 +3425,10 @@ impl<'a> Ctx<'a> {
             }
             (Ty::Date, Ty::Zoned) => {
                 self.fallible = true;
-                Ok(V::new(format!("{}.to_zoned_datetime(laravel::now().time_zone().clone())?", v.wrapped()), Ty::Zoned))
+                Ok(V::new(format!("{}.to_zoned_datetime(crate::clock::time_zone())?", v.wrapped()), Ty::Zoned))
             }
             (Ty::Zoned, Ty::Date) => Ok(V::new(format!("{}.date()", v.wrapped()), Ty::Date)),
-            (Ty::Timestamp, Ty::Zoned) => Ok(V::new(format!("{}.to_zoned_datetime(laravel::now().time_zone().clone())", v.wrapped()), Ty::Zoned)),
+            (Ty::Timestamp, Ty::Zoned) => Ok(V::new(format!("{}.to_zoned_datetime(crate::clock::time_zone())", v.wrapped()), Ty::Zoned)),
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Zoned && **b == Ty::Timestamp => Ok(V::new(format!("{}.map(|d| d.timestamp())", v.wrapped()), to.clone())),
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Zoned && **b == Ty::Date => Ok(V::new(format!("{}.map(|d| d.date())", v.wrapped()), to.clone())),
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Str && **b == Ty::StrRef => Ok(V::new(format!("{}.as_deref()", v.wrapped()), to.clone())),
