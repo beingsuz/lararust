@@ -53,8 +53,12 @@ pub(super) fn hydrate_mounted(data: &mut Map<String, Value>) -> Result<Vec<Mount
 
 pub(super) async fn authorize<R: Resource>(cx: &Cx<'_>, ability: Ability) -> laravel::Result<<R::Admin as Admin>::User> {
     let user = <R::Admin as Admin>::user(cx.request()).await?.ok_or_else(|| laravel::abort(401))?;
-    if !<R::Admin as Admin>::can_access(&user).await? || !R::can_access(&user).await? || (ability != Ability::ViewAny && !R::can(&user, ability).await?) {
+    if !<R::Admin as Admin>::can_access(&user).await? || !R::can_access(&user).await? {
         return Err(laravel::abort(403));
+    }
+    if ability != Ability::ViewAny && !R::can(&user, ability).await? {
+        let page = cx.is_mounting() && matches!(ability, Ability::Create | Ability::Update);
+        return Err(laravel::abort(if page { 404 } else { 403 }));
     }
     Ok(user)
 }

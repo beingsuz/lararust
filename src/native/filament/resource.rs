@@ -323,7 +323,10 @@ fn table(resource: &mut Resource, expr: &Expr) -> Result<(), Gap> {
             }
             "defaultSort" => match args.first().map(|a| &a.value) {
                 Some(Expr::Closure(c)) => resource.default_sort = Some(sort_closure(c)?),
-                Some(Expr::Str(s)) => resource.default_sort = Some(s.clone()),
+                Some(Expr::Str(s)) => resource.default_sort = Some(match args.get(1) {
+                    None => s.clone(),
+                    Some(direction) => format!("{s}:{}", string(Some(direction))?.to_lowercase()),
+                }),
                 _ => return Err(Gap::Untyped("a computed default sort".into())),
             },
             "reorderable" => resource.notes.push("drag-and-drop reordering (reorderable) is not available natively".into()),

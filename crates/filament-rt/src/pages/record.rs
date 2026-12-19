@@ -263,6 +263,8 @@ impl<R: Resource> FormPage<R> {
                     return Err(laravel::abort(419));
                 }
                 if !self.can_delete || !R::delete_visible(&self.record().await?).await? {
+                    self.defaults_cleared = true;
+                    self.sync_modals(cx);
                     return Ok(Some(Value::Null));
                 }
                 let mut context = Map::new();
@@ -359,7 +361,7 @@ macro_rules! form_page {
                     let record = R::find(&key).await?.ok_or_else(|| laravel::abort(404))?;
                     let user = <R::Admin as Admin>::user(cx.request()).await?.ok_or_else(|| laravel::abort(401))?;
                     if !R::can_edit(&user, &record).await? {
-                        return Err(laravel::abort(403));
+                        return Err(laravel::abort(404));
                     }
                     self.0.key = Some(R::key(&record));
                     self.0.data = R::fill(&record);
