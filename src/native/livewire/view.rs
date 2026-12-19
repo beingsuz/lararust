@@ -111,12 +111,13 @@ impl Views<'_> {
     pub fn page(&self) -> Result<Converted, Gap> {
         let name = "livewire_page";
         let mut sources = self.lib.sources.clone();
-        sources.insert(name.to_owned(), "@include('layouts.app', ['slot' => $slot, 'title' => $title, 'sidebar' => $sidebar, 'description' => null, 'image' => null])".to_owned());
+        sources.insert(name.to_owned(), "@include('layouts.app', ['slot' => $slot, 'title' => $title, 'sidebar' => $sidebar, 'description' => null, 'image' => $image])".to_owned());
         let lib = Library { files: self.lib.files.clone(), sources, jinja: self.lib.jinja.clone(), classes: self.lib.classes.clone() };
         let roots = BTreeMap::from([
             ("slot".to_owned(), T::Html),
             ("title".to_owned(), T::Opt(Box::new(T::Str))),
             ("sidebar".to_owned(), T::Bool),
+            ("image".to_owned(), T::Opt(Box::new(T::Str))),
         ]);
         let closure = super::super::views::convert_root(&lib, self.schema, self.sigs, &[name.to_owned()], &roots, &BTreeSet::new(), BTreeMap::new(), false, self.facts)?;
         let emitted = context::emit(name, &closure.tree, self.schema)?;
@@ -130,6 +131,7 @@ impl Views<'_> {
                 "slot" => "String::new()".to_owned(),
                 "title" => "layout.title.clone()".to_owned(),
                 "sidebar" => "layout.sidebar".to_owned(),
+                "image" => "layout.image.clone()".to_owned(),
                 other => return Err(Gap::Untyped(format!("layout root ${other}"))),
             });
         }

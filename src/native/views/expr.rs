@@ -554,8 +554,9 @@ impl Env<'_> {
             let ty = if a.ty.base() == b.ty.base() { b.ty.clone() } else { T::Mixed };
             return Ok(Out::op(format!("{} if {test} else {}", a.wrapped(), b.wrapped()), ty));
         }
-        let a = self.expr(l)?;
-        let b = self.expr(r)?;
+        let logical = matches!(op, "&&" | "and" | "||" | "or");
+        let a = if logical { self.condition(l)? } else { self.expr(l)? };
+        let b = if logical { self.condition(r)? } else { self.expr(r)? };
         let (jinja, ty) = match op {
             "." => ("~", T::Str),
             "&&" | "and" => ("and", T::Bool),

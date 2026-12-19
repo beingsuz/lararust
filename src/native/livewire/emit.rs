@@ -24,13 +24,14 @@ pub struct Unit {
     pub notes: BTreeSet<String>,
     pub lines: usize,
     pub synths: BTreeSet<String>,
+    pub record_fields: Vec<(String, String, String)>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Layout {
     pub title: Option<String>,
     pub sidebar: bool,
-    pub computed_title: bool,
+    pub computed: Vec<(String, Expr)>,
 }
 
 const SKIPPED: &[&str] = &["notify", "bootHasNotifications", "bootDisabled", "paginationView", "exception", "turnstile", "hcaptcha", "recaptchaV2", "recaptchaV3"];
@@ -141,6 +142,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     let mut fields = Vec::new();
     let mut to_infer = Vec::new();
     let mut synthetic = BTreeSet::new();
+    let mut inferred_records: Vec<String> = Vec::new();
     for prop in &class.props {
         let marker = format!("Prop(Var(\"this\"), \"{}\"", prop.name);
         let assigned = class.funcs.iter().any(|f| {
@@ -225,7 +227,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     for f in fields.iter().filter(|f| !matches!(f.typed.ty, Ty::Model(_))) {
         info.fields.insert(f.php.clone(), (f.rust.clone(), f.typed.ty.clone()));
     }
-    let records: Vec<Rec> = fields.iter().filter_map(|f| match &f.typed.ty {
+    let mut records: Vec<Rec> = fields.iter().filter_map(|f| match &f.typed.ty {
         Ty::Model(model) => Some(Rec { php: f.php.clone(), rust: f.rust.clone(), model: model.clone() }),
         _ => None,
     }).collect();
@@ -285,22 +287,44 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
                 continue;
             }
             let collection = matches!(ty, Ty::List(_) | Ty::Map(..) | Ty::Models(_));
-            let ty = if collection || ty.is_opt() || (!null && !matches!(prop.default, None | Some(Expr::Null))) { ty.clone() } else { Ty::Opt(Box::new(ty.clone())) };
+            let record = !null && matches!(ty, Ty::Model(m) if env.schema.model(m).is_some_and(|i| i.is_model));
+            let ty = if collection || record || ty.is_opt() || (!null && !matches!(prop.default, None | Some(Expr::Null))) { ty.clone() } else { Ty::Opt(Box::new(ty.clone())) };
             notes.insert(format!("{name}: untyped ${php} is typed {ty} from its assignments"));
             let field = fields.iter_mut().find(|f| f.php == *php).ok_or_else(|| Gap::Untyped(format!("untyped property ${php}")))?;
             let rust = match ty.base() {
                 Ty::Model(model) if env.synths.contains_key(model) => {
                     synthetic.insert(model.clone());
-                    info.synthetic.insert(php.clone());
+                    info.wrapped.insert(php.clone(), "livewire::Synthetic::new".into());
                     let wrapped = format!("livewire::Synthetic<{}>", env.schema.path(model));
                     if ty.is_opt() { format!("Option<{wrapped}>") } else { wrapped }
                 }
+                Ty::Model(model) if !ty.is_opt() && env.schema.model(model).is_some_and(|m| m.is_model) => {
+                    info.wrapped.insert(php.clone(), "livewire::Record::new".into());
+                    inferred_records.push(php.clone());
+                    format!("livewire::Record<{}>", env.schema.path(model))
+                }
+                Ty::Models(model) => {
+                    info.wrapped.insert(php.clone(), "livewire::Records::from".into());
+                    format!("livewire::Records<{}>", env.schema.path(model))
+                }
                 _ => ty.to_string(),
             };
-            field.typed = types::Typed { rust, view: T::from_ty(&ty), ty: ty.clone(), default: None };
+            let view = match &ty {
+                Ty::Models(model) => Some(T::List(Box::new(T::Model(model.clone(), 0)))),
+                Ty::Model(model) => Some(T::Model(model.clone(), 0)),
+                other => T::from_ty(other),
+            };
+            field.typed = types::Typed { rust, view, ty: ty.clone(), default: None };
             if let Some(entry) = info.fields.get_mut(php) {
                 entry.1 = ty;
             }
+        }
+    }
+    for php in &inferred_records {
+        if let Some(field) = fields.iter().find(|f| f.php == *php)
+            && let Ty::Model(model) = &field.typed.ty
+        {
+            records.push(Rec { php: field.php.clone(), rust: field.rust.clone(), model: model.clone() });
         }
     }
     let mut remaining = pending.clone();
@@ -375,7 +399,11 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     }
     let mut paginated = BTreeSet::new();
     let mut extra_values = Vec::new();
-    let lowered = lower_render(env, &info, &prefix_stmts, &data, &callables, &defaults, validatable, &state, pagination, &records)?;
+    let mut render_data = data.clone();
+    render_data.extend(layout.computed.iter().map(|(k, e)| (format!("__layout_{k}"), e.clone())));
+    let lowered = lower_render(env, &info, &prefix_stmts, &render_data, &callables, &defaults, validatable, &state, pagination, &records)?;
+    let (layout_values, view_values): (Vec<_>, Vec<_>) = lowered.values.clone().into_iter().partition(|(k, _, _)| k.starts_with("__layout_"));
+    let lowered = LoweredRender { values: view_values, ..lowered };
     let render_uses_user = lowered.ambient;
     let dynamic_items = if ruleset.dynamic() { dynamic_rules(env, &info, &ruleset, &fields, &names, &callables, &defaults, &state, &records)? } else { Vec::new() };
     let mut render_lines = lowered.lines;
@@ -411,10 +439,13 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
                 });
                 let Some(Stmt::Expr(e)) = mapped.into_iter().next() else { return Err(Gap::Unsupported("view expression".into())) };
                 let lowered = lower_render(env, &info, &[], &[("value".into(), e)], &callables, &defaults, validatable, &state, false, &records)?;
-                if lowered.lines.iter().any(|l| !matches!(l.as_str(), "let request = cx.request();" | "let session = cx.request().session().ok();")) {
+                let ambient = |l: &str| matches!(l, "let request = cx.request();" | "let session = cx.request().session().ok();");
+                let reads: Vec<&String> = lowered.lines.iter().filter(|l| !ambient(l)).collect();
+                if reads.iter().any(|l| !(l.starts_with("let ") && l.contains(" = self.") && l.ends_with(".get().ok_or_else(|| laravel::abort(404))?;"))) {
                     return Err(Gap::Unsupported("a view expression that needs statements".into()));
                 }
                 let (_, code, ty) = lowered.values.into_iter().next().ok_or_else(|| Gap::Unsupported("view expression".into()))?;
+                let code = if reads.is_empty() { code } else { format!("{{ {} {code} }}", reads.iter().map(|l| l.as_str()).collect::<Vec<_>>().join(" ")) };
                 Ok(owned_lowering(code, ty, false))
             }
             Some((var, model)) => {
@@ -450,6 +481,16 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     for line in render_lines.iter().filter(|l| !unused.iter().any(|u| l.starts_with(&format!("let {u} = ")))) {
         render_code.push_str(line);
         render_code.push('\n');
+    }
+    for (key, code, ty) in &layout_values {
+        let key = key.trim_start_matches("__layout_");
+        let value = match ty {
+            Ty::Str | Ty::Opt(_) if code.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.') => format!("{code}.clone()"),
+            Ty::Str | Ty::Opt(_) => code.clone(),
+            Ty::StrRef => format!("{code}.to_owned()"),
+            other => return Err(Gap::Untyped(format!("layout {key} of type {other}"))),
+        };
+        let _ = writeln!(render_code, "cx.layout({}, {value});", rust_string(key));
     }
     let _ = writeln!(render_code, "let context = {};", converted.call);
     let mut view_expr = format!("laravel::view::view({}, context)", rust_string(&converted.view));
@@ -582,7 +623,9 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         Ty::Other(t) if t.starts_with("livewire::Input<") => t.trim_end_matches('>').rsplit("::").next().map(str::to_owned),
         _ => None,
     }));
-    Ok(Unit { ambient: converted.ambient, records: record_models, module: snake(&rust), rust, code, templates: converted.outputs, layout, notes, lines, synths: synthetic })
+    let mount_params: BTreeSet<String> = class.func("mount").map(|f| f.method.params.iter().map(|p| p.name.clone()).collect()).unwrap_or_default();
+    let record_fields = records.iter().filter(|r| !mount_params.contains(&r.php)).map(|r| (r.php.clone(), r.rust.clone(), r.model.clone())).collect();
+    Ok(Unit { ambient: converted.ambient, records: record_models, module: snake(&rust), rust, code, templates: converted.outputs, layout, notes, lines, synths: synthetic, record_fields })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -696,6 +739,16 @@ pub struct Rec {
 }
 
 fn bind_records(body: &[Stmt], records: &[Rec]) -> (Vec<Stmt>, Vec<(String, V)>, Vec<String>) {
+    let held: Vec<Stmt> = super::super::extensions::map_stmts(body, &mut |e| match e {
+        Expr::Assign(target, value) => match &**target {
+            Expr::Prop(this, name, n) if matches!(&**this, Expr::Var(v) if v == "this") && records.iter().any(|r| r.php == *name) => {
+                Some(Expr::Assign(Box::new(Expr::Prop(Box::new(Expr::Var(HELD.into())), name.clone(), *n)), value.clone()))
+            }
+            _ => None,
+        },
+        _ => None,
+    });
+    let body = held.as_slice();
     let text = format!("{body:?}");
     let mut binds = Vec::new();
     let mut prelude = Vec::new();
@@ -717,8 +770,15 @@ fn bind_records(body: &[Stmt], records: &[Rec]) -> (Vec<Stmt>, Vec<(String, V)>,
         Expr::Prop(this, name, _) if matches!(&**this, Expr::Var(v) if v == "this") => names.get(name).map(|local| Expr::Var(local.clone())),
         _ => None,
     };
-    (super::super::extensions::map_stmts(body, &mut swap), binds, prelude)
+    let swapped = super::super::extensions::map_stmts(body, &mut swap);
+    let restored = super::super::extensions::map_stmts(&swapped, &mut |e| match e {
+        Expr::Prop(held, name, n) if matches!(&**held, Expr::Var(v) if v == HELD) => Some(Expr::Prop(Box::new(Expr::Var("this".into())), name.clone(), *n)),
+        _ => None,
+    });
+    (restored, binds, prelude)
 }
+
+const HELD: &str = "__held_record";
 
 fn owned_lowering(code: String, ty: Ty, session: bool) -> super::super::views::expr::Lowering {
     let (code, ty) = match ty {
@@ -798,7 +858,7 @@ fn render_parts(method: &Method) -> Result<RenderParts, Gap> {
                             let Expr::Str(key) = &a[0].value else { return Err(Gap::Untyped("a computed layout title".into())) };
                             layout.title = Some(format!("crate::livewire::trans({}, &[])", rust_string(key)));
                         }
-                        (Some(Expr::Str(k)), _) if k == "title" => layout.computed_title = true,
+                        (Some(Expr::Str(k)), value) if matches!(k.as_str(), "title" | "image" | "description") => layout.computed.push((k.clone(), value.clone())),
                         _ => return Err(Gap::Untyped("layoutData() computed from component state".into())),
                     }
                 }
@@ -869,8 +929,11 @@ fn lower_render(
         pagination,
         state: RefCell::new(State::default()),
     };
-    let (prefix, binds, mut prelude) = bind_records(prefix, records);
-    let data: Vec<(String, Expr)> = data.iter().map(|(k, e)| (k.clone(), bind_records(&[Stmt::Expr(e.clone())], records).0.remove(0))).map(|(k, s)| match s { Stmt::Expr(e) => (k, e), _ => unreachable!() }).collect();
+    let combined: Vec<Stmt> = prefix.iter().cloned().chain(data.iter().map(|(_, e)| Stmt::Expr(e.clone()))).collect();
+    let (mut combined, binds, mut prelude) = bind_records(&combined, records);
+    let rebound: Vec<Stmt> = combined.split_off(prefix.len());
+    let prefix = combined;
+    let data: Vec<(String, Expr)> = data.iter().zip(rebound).map(|((k, _), s)| match s { Stmt::Expr(e) => (k.clone(), e), _ => unreachable!() }).collect();
     let body: Vec<Stmt> = prefix.iter().cloned().chain(data.iter().map(|(_, e)| Stmt::Expr(e.clone()))).collect();
     let mut ctx = Ctx::new(env.schema, info, env.signatures, false, Vec::new(), None, &body);
     ctx.hook = Some(&hook);
@@ -880,7 +943,8 @@ fn lower_render(
         let lines = ctx.body(&prefix)?;
         let mut values = Vec::new();
         for (key, expr) in &data {
-            let v = ctx.expr(expr, None)?;
+            let want = key.starts_with("__layout_").then(|| Ty::Opt(Box::new(Ty::Str)));
+            let v = ctx.expr(expr, want.as_ref())?;
             values.push((key.clone(), v.code, v.ty));
         }
         Ok((lines, values))

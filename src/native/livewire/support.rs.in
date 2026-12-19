@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct Layout {
     pub title: Option<String>,
     pub sidebar: bool,
+    pub image: Option<String>,
 }
 
 #[derive(Debug)]
@@ -217,12 +218,14 @@ pub async fn must_verify_email(request: &Request) -> laravel::Result<Option<Resp
 }
 
 pub async fn page<T: livewire::Component>(request: Request, component: T, params: serde_json::Map<String, serde_json::Value>, layout: Layout) -> laravel::Result<Response> {
-    let page = super::page::layout(&request, &layout).await?;
     let http = livewire::Http::new(request);
     let mounted = livewire::mount::<T, super::Components>(&http, component, params, None).await?;
     if let Some(url) = mounted.redirect.clone() {
         return Ok(Redirect::to(url).into_response());
     }
+    let text = |key: &str| mounted.layout.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+    let layout = Layout { title: text("title").or(layout.title), image: text("image").or(layout.image), ..layout };
+    let page = super::page::layout(&http, &layout).await?;
     let html = livewire::render_view::<super::Components>(&http, page.with_html("slot", mounted.html())).await?;
     Ok(laravel::view::Html::raw(html).into_response())
 }

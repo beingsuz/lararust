@@ -181,7 +181,8 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
                     inits.push(field.clone());
                     continue;
                 };
-                let ty = format!("{name}{}", struct_name(&singular(key)));
+                let item = singular(key);
+                let ty = if tree.roots.contains_key(&item) { format!("{name}{}Item", struct_name(&item)) } else { format!("{name}{}", struct_name(&item)) };
                 out.model(&ty, model, id)?;
                 needs_user |= out.needs_user(id);
                 needs_session |= out.needs_session(id);

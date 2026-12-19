@@ -32,7 +32,7 @@ pub struct ModelInfo {
     pub defaults: BTreeMap<String, super::ast::Expr>,
     pub param_hints: BTreeMap<String, Ty>,
     pub scope: Option<crate::scopes::Scope>,
-    pub synthetic: BTreeSet<String>,
+    pub wrapped: BTreeMap<String, String>,
 }
 
 impl ModelInfo {

@@ -148,6 +148,10 @@ pub fn json_column_text(value: &serde_json::Value) -> laravel::Result<Option<Str
     }
 }
 
+pub fn storage_url(path: &str) -> String {
+    format!(\"/storage/{}\", path.trim_start_matches('/').trim_start_matches(\"public/\"))
+}
+
 pub fn request_has(request: &laravel::http::Request, key: &str) -> bool {
     form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes()).any(|(k, _)| k == key)
 }

@@ -88,6 +88,13 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             route_keys.insert(model, code);
         }
     }
+    for route in &probe.routes {
+        if let Some(name) = &route.name {
+            for (param, column) in &route.binding_fields {
+                route_keys.insert(format!("route:{name}:{param}"), column.clone());
+            }
+        }
+    }
     let senders = super::views::notify::seams(rust_app).into_iter().map(|s| (s.name, s.params.into_iter().map(|(_, t)| t).collect())).collect();
     let synths = synths::load(php_app, &models.schema);
     let page_middleware: std::collections::BTreeMap<String, Result<String, Gap>> = super::classes::route_aliases(php_app)
@@ -118,7 +125,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
                     .routes
                     .iter()
                     .find(|r| r.controller.as_deref() == Some(class.fqcn.as_str()) && r.methods.iter().any(|m| m == "GET"))
-                    .map(|route| page_route(route, &unit, generated_auth, &page_middleware));
+                    .map(|route| page_route(route, &unit, generated_auth, &page_middleware, &models.schema));
                 let route = page.as_ref().map(|p| p.as_ref().map(|p| p.registration.clone()).map_err(Clone::clone));
                 let fresh: usize = unit.templates.iter().filter(|(v, _)| counted.insert((*v).clone())).map(|(_, t)| t.lines().count()).sum();
                 let lines = unit.lines + fresh + page.as_ref().and_then(|p| p.as_ref().ok()).map_or(0, |p| p.handler.lines().count() + 1);
@@ -281,13 +288,7 @@ fn page_guard(php_app: &Path, schema: &super::schema::Schema, signatures: &std::
     Ok(prelude.into_iter().chain(lines).collect::<Vec<_>>().join("\n"))
 }
 
-fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool, page_middleware: &std::collections::BTreeMap<String, Result<String, Gap>>) -> Result<PageRoute, Gap> {
-    if unit.layout.computed_title {
-        return Err(Gap::Untyped(format!("a layout title computed from component state on /{}", route.uri)));
-    }
-    if !route.binding_fields.is_empty() {
-        return Err(Gap::Unsupported(format!("route model binding on /{}", route.uri)));
-    }
+fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool, page_middleware: &std::collections::BTreeMap<String, Result<String, Gap>>, schema: &super::schema::Schema) -> Result<PageRoute, Gap> {
     let mut guards = Vec::new();
     let mut steps: Vec<String> = Vec::new();
     let (mut auth, mut verified) = (false, false);
@@ -322,20 +323,36 @@ fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool, pa
     for guard in &guards {
         let _ = writeln!(body, "    if let Some(response) = {guard}.await? {{\n        return Ok(response);\n    }}");
     }
+    let mut bound = Vec::new();
+    for (param, column) in &route.binding_fields {
+        let Some((_, field, model)) = unit.record_fields.iter().find(|(php, _, _)| php == param) else { continue };
+        let info = schema.model(model).ok_or_else(|| Gap::Unbound(model.clone()))?;
+        let (column_field, _) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
+        let path = schema.path(model);
+        let _ = writeln!(body, "    let {} = {path}::first_where({path}::{column_field}.eq({})).await?.ok_or_else(|| laravel::abort(404))?;", ident(param), ident(param));
+        bound.push((param.clone(), field.clone()));
+    }
     for code in &steps {
         let _ = writeln!(body, "{code}");
     }
-    let map = if route.parameters.is_empty() {
+    let plain: Vec<&String> = route.parameters.iter().filter(|p| !bound.iter().any(|(b, _)| b == *p)).collect();
+    let map = if plain.is_empty() {
         "serde_json::Map::new()".to_owned()
     } else {
-        let entries: Vec<String> = route.parameters.iter().map(|p| format!("({}.to_owned(), serde_json::Value::String({}))", rust_string(p), ident(p))).collect();
+        let entries: Vec<String> = plain.iter().map(|p| format!("({}.to_owned(), serde_json::Value::String({}))", rust_string(p), ident(p))).collect();
         format!("serde_json::Map::from_iter([{}])", entries.join(", "))
+    };
+    let component = if bound.is_empty() {
+        format!("components::{}::{}::default()", unit.module, unit.rust)
+    } else {
+        let fields: Vec<String> = bound.iter().map(|(param, field)| format!("{field}: livewire::Record::new({})", ident(param))).collect();
+        format!("components::{}::{} {{ {}, ..Default::default() }}", unit.module, unit.rust, fields.join(", "))
     };
     let title = unit.layout.title.clone().map_or_else(|| "None".to_owned(), |t| format!("Some({t})"));
     let _ = write!(
         body,
-        "    let layout = crate::livewire::Layout {{ title: {title}, sidebar: {} }};\n    crate::livewire::page(request, components::{}::{}::default(), {map}, layout).await",
-        unit.layout.sidebar, unit.module, unit.rust
+        "    let layout = crate::livewire::Layout {{ title: {title}, sidebar: {}, image: None }};\n    crate::livewire::page(request, {component}, {map}, layout).await",
+        unit.layout.sidebar
     );
     let marker = if route.name.as_deref() == Some("login") { "#[laravel::auth::page(login)]\n" } else { "" };
     let handler = format!("{marker}pub async fn {function}({}) -> laravel::Result<Response> {{\n{body}\n}}\n", args.join(", "));

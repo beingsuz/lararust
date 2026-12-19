@@ -24,7 +24,7 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
         environment.add_function("locale", crate::support::locale);
         let base = root.clone();
         environment.add_function("url_to", move |path: &str| url_to(&base, path));
-        environment.add_function("storage_url", |path: &str| format!("/storage/{}", path.trim_start_matches('/').trim_start_matches("public/")));
+        environment.add_function("storage_url", crate::support::storage_url);
         let base = root.clone();
         environment.add_function("named_route", move |name: &str, args: Rest<Value>, params: Kwargs| named_route(&base, name, &args, &params));
         environment.add_function("now", || laravel::now().to_string());

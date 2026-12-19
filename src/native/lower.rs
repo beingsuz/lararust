@@ -814,9 +814,9 @@ impl<'a> Ctx<'a> {
                     if !self.constructing {
                         self.mut_self = true;
                     }
-                    let value = match (self.model.synthetic.contains(field.as_str()), ty.is_opt()) {
-                        (true, true) => format!("{}.map(livewire::Synthetic::new)", v.owned()),
-                        (true, false) => format!("livewire::Synthetic::new({})", v.owned()),
+                    let value = match (self.model.wrapped.get(field.as_str()), ty.is_opt()) {
+                        (Some(wrapper), true) => format!("{}.map({wrapper})", v.owned()),
+                        (Some(wrapper), false) => format!("{wrapper}({})", v.owned()),
                         _ => v.owned(),
                     };
                     return Ok(vec![format!("{}.{rust} = {value};", self.this_name())]);
@@ -3710,6 +3710,11 @@ impl<'a> Ctx<'a> {
             return self.expr(otherwise, want);
         }
         let a = self.expr(then, want)?;
+        if matches!(otherwise, Expr::Null) && !a.ty.is_opt() && a.ty != Ty::Infer {
+            let wanted = Ty::Opt(Box::new(a.ty.owned()));
+            let a = self.coerce(a, &wanted)?;
+            return Ok(V::op(format!("if {cond} {{ {} }} else {{ None }}", a.code), wanted));
+        }
         let b = self.expr(otherwise, Some(&a.ty.clone()))?;
         let (a, b) = if want == Some(&Ty::Str) && a.ty != b.ty {
             let (sa, sb) = (self.display(&a)?, self.display(&b)?);

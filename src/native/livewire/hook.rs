@@ -421,7 +421,14 @@ impl Livewire<'_> {
                                         }
                                         _ => target.wrapped(),
                                     };
-                                    match self.route_keys.get(&model) {
+                                    let bound = match self.route_keys.get(&format!("route:{name}:{key}")) {
+                                        Some(column) => {
+                                            let info = cx.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
+                                            Some(super::super::views::context::route_key(info, &Expr::Prop(Box::new(Expr::Var("this".into())), column.clone(), false))?)
+                                        }
+                                        None => None,
+                                    };
+                                    match bound.as_ref().or_else(|| self.route_keys.get(&model)) {
                                         Some(code) => format!("{{ let m = &{source}; {code} }}"),
                                         None => {
                                             let info = cx.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
@@ -651,6 +658,10 @@ impl Hook for Livewire<'_> {
                 Ok(V::new(format!("crate::auth::{}({}).await?", action.rust, values.join(", ")), Ty::Unit))
             })()),
             "Password" => Some(self.password(cx, name, args)),
+            "Storage" if name == "url" && args.len() == 1 => Some((|| {
+                let path = cx.text(&args[0].value)?;
+                Ok(V::new(format!("crate::support::storage_url({})", str_ref(&path)), Ty::Str))
+            })()),
             "File" if matches!(name, "mimeType" | "size") => Some(self.file(cx, name, args)),
             "NotificationHelper" => Some((|| {
                 let sender = crate::naming::snake(name);

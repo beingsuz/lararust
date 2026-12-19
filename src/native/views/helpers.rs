@@ -154,7 +154,10 @@ impl Env<'_> {
                     Some(Expr::Array(items)) if items.iter().all(|(k, _)| matches!(k, None | Some(Expr::Str(_)))) => {
                         let mut named = Vec::new();
                         for (k, v) in items {
-                            let value = self.route_param(v)?;
+                            let value = match k {
+                                Some(Expr::Str(k)) => self.route_param(v, Some(&format!("route:{route}:{k}")))?,
+                                _ => self.route_param(v, None)?,
+                            };
                             match k {
                                 Some(Expr::Str(k)) => named.push(format!("{k}={value}")),
                                 _ => call.push(value),
@@ -162,7 +165,7 @@ impl Env<'_> {
                         }
                         call.extend(named);
                     }
-                    Some(other) => call.push(self.route_param(other)?),
+                    Some(other) => call.push(self.route_param(other, None)?),
                 }
                 Ok(Out::new(format!("named_route({})", call.join(", ")), T::Str))
             }
@@ -324,8 +327,16 @@ impl Env<'_> {
         }
     }
 
-    fn route_param(&mut self, e: &Expr) -> Result<String, Gap> {
+    fn route_param(&mut self, e: &Expr, binding: Option<&str>) -> Result<String, Gap> {
         let v = self.expr(e)?;
+        if let T::Model(_, node) = v.ty.base()
+            && let Some(Expr::Prop(_, column, _)) = binding.and_then(|b| self.facts.route_keys.get(b))
+        {
+            let key = format!("route_key_{}", crate::naming::snake(column));
+            let source = Source::RouteKey(Expr::Prop(Box::new(Expr::Var("this".into())), column.clone(), false));
+            self.tree.add(Some(*node), &key, source, T::Str);
+            return Ok(format!("{}.{key}", v.wrapped()));
+        }
         if let T::Model(model, node) = v.ty.base()
             && let Some(key) = self.facts.route_keys.get(model)
         {
