@@ -646,8 +646,25 @@ impl<'a> Ctx<'a> {
         if rel.related != self.model.name {
             self.uses.insert(format!("super::{}", rel.related));
         }
-        let code = if ty.is_opt() { format!("(*{owner}.{})", rel.field) } else { format!("{owner}.{}", rel.field) };
-        Ok(V::place(code, ty))
+        let field = &rel.field;
+        if owner != "self" && !self.hoisted.iter().any(|(l, _)| l == owner) {
+            return Err(Gap::Unsupported("loading a relation of a local value".into()));
+        }
+        let local = if owner == "self" { field.clone() } else { format!("{owner}_{field}") };
+        if !self.hoisted.iter().any(|(l, _)| *l == local) {
+            let (loaded, query) = match rel.kind.as_str() {
+                "HasMany" | "BelongsToMany" => ("loaded.to_vec()", "get"),
+                "BelongsTo" if !rel.nullable => ("loaded.clone()", "first_or_fail"),
+                _ => ("loaded.clone()", "first"),
+            };
+            let query = if rel.kind == "BelongsToMany" { format!("{owner}.{field}().get()") } else { format!("{owner}.{field}().{query}()") };
+            self.hoisted.push((
+                local.clone(),
+                format!("match {owner}.{field}.try_loaded() {{\n    Some(loaded) => {loaded},\n    None => {query}.await?,\n}}"),
+            ));
+        }
+        self.is_async = true;
+        Ok(V::place(local, ty))
     }
 
     fn call_args(&mut self, sig: &Signature, args: &[Arg]) -> Lowered<Vec<V>> {
@@ -1009,9 +1026,15 @@ impl<'a> Ctx<'a> {
                 let s = self.text(&subject.value)?;
                 let Some(len) = len else { return Ok(s) };
                 let n = self.arg(&len.value, bind::Arg::Int)?;
-                self.uses.insert("laravel::str::Str as _".into());
-                let code = format!("{}.take({})", s.wrapped(), n.code);
-                Ok(if s.place || s.ty == Ty::StrRef && s.atom { V::new(code, Ty::StrRef) } else { V::new(format!("{code}.to_owned()"), Ty::Str) })
+                let len = if n.code.parse::<usize>().is_ok() { n.code.clone() } else { format!("{} as usize", n.wrapped()) };
+                let subject = s.wrapped();
+                if s.place {
+                    return Ok(V::op(format!("&{subject}[..{subject}.floor_char_boundary({len})]"), Ty::StrRef));
+                }
+                Ok(V::new(
+                    format!("{{\n    let subject = {subject};\n    subject[..subject.floor_char_boundary({len})].to_owned()\n}}"),
+                    Ty::Str,
+                ))
             }
             "str_replace" => {
                 let [search, replace, subject] = args else { return Err(Gap::Unsupported("str_replace arity".into())) };
