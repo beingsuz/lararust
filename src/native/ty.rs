@@ -42,7 +42,7 @@ impl Ty {
             "u64" => Ty::Int("u64"),
             "i32" => Ty::Int("i32"),
             "f64" => Ty::Float,
-            "String" => Ty::Str,
+            "String" | "laravel::crypt::Encrypted<String>" => Ty::Str,
             "laravel::numeric::Decimal" => Ty::Decimal,
             "Timestamp" => Ty::Timestamp,
             "laravel::time::civil::Date" => Ty::Date,

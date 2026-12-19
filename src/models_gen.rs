@@ -17,15 +17,19 @@ pub fn column_type(column: &ColumnDef, cast: Option<&str>) -> String {
         if cast.starts_with("crate::enums::") {
             return cast.to_owned();
         }
+        if matches!(cast, "encrypted:array" | "encrypted:json" | "encrypted:object" | "encrypted:collection") {
+            return "laravel::crypt::Encrypted<serde_json::Value>".into();
+        }
         let cast = cast.split(':').next().unwrap_or(cast);
         match cast {
             "bool" | "boolean" => return "bool".into(),
             "int" | "integer" => return "i64".into(),
             "float" | "double" | "real" => return "f64".into(),
             "decimal" => return "laravel::numeric::Decimal".into(),
-            "array" | "json" | "object" | "collection" | "encrypted:array" => {
+            "array" | "json" | "object" | "collection" => {
                 return "serde_json::Value".into();
             }
+            "encrypted" => return "laravel::crypt::Encrypted<String>".into(),
             "datetime" | "immutable_datetime" | "timestamp" => return "Timestamp".into(),
             "date" | "immutable_date" if matches!(column.kind.as_str(), "dateTime" | "dateTimeTz" | "timestamp" | "timestampTz") => {
                 return "Timestamp".into();
@@ -141,7 +145,7 @@ pub fn generate(model: &Model, probe: &Probe, tables: &BTreeMap<String, TableDef
                 if column.has_default {
                     lines.push("    #[default]".to_owned());
                 }
-                if model.hidden.contains(&column.name) {
+                if model.hidden.contains(&column.name) || ty.contains("laravel::crypt::Encrypted<") {
                     lines.push("    #[serde(skip)]".to_owned());
                 }
                 let field = ident(&column.name);

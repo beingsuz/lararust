@@ -122,11 +122,11 @@ pub enum Outcome {
 }
 
 @@ totp
-fn verify_totp(secret: Option<&str>, code: &str) -> bool {
-    let Some(secret) = secret.and_then(|secret| laravel::crypt::decrypt_string(secret).ok()) else {
+fn verify_totp(secret: Option<impl AsRef<str>>, code: &str) -> bool {
+    let Some(secret) = secret else {
         return false;
     };
-    let Ok(secret) = totp_rs::Secret::try_from_base32(secret.trim_end_matches('=')) else {
+    let Ok(secret) = totp_rs::Secret::try_from_base32(secret.as_ref().trim_end_matches('=')) else {
         return false;
     };
     let totp = totp_rs::Builder::new()
