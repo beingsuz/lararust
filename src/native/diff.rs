@@ -133,8 +133,9 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
                     php_string(&Value::Object(fixture.attrs.clone()).to_string())
                 );
             }
+            let settings = if rust_app.join("src/settings.rs").exists() { "app::settings::flush().await?;\n            " } else { "" };
             rust_calls.push(format!(
-                "{{\n            app::models::Setting::query().delete().await?;\n            {rust_setup}            laravel::cache::flush().await?;\n            serde_json::to_value({}).unwrap()\n        }}",
+                "{{\n            app::models::Setting::query().delete().await?;\n            {rust_setup}            laravel::cache::flush().await?;\n            {settings}serde_json::to_value({}).unwrap()\n        }}",
                 case.rust
             ));
             php_calls.push(format!("(function () {{ \\Illuminate\\Support\\Once::flush(); {php_setup}return {}; }})()", case.php));

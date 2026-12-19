@@ -418,13 +418,17 @@ fn setting_definitions(php_app: &Path) -> BTreeMap<String, String> {
     out
 }
 
-const SETTINGS_RS: &str = "use crate::models::Setting;
-use laravel::time::ToSpan as _;
+const SETTINGS_RS: &str = "use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::models::Setting;
 
 type Values = std::collections::BTreeMap<String, Option<String>>;
 
-async fn values() -> laravel::Result<Values> {
-    laravel::cache::remember(\"settings\", 30.days(), async || {
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+async fn values() -> laravel::Result<Arc<Values>> {
+    laravel::once_for(GENERATION.load(Ordering::Acquire), async |_| {
         let mut values = Values::new();
         for setting in Setting::query().filter(Setting::settingable_type.is_null()).get().await? {
             let value = match setting.value {
@@ -433,7 +437,7 @@ async fn values() -> laravel::Result<Values> {
             };
             values.insert(setting.key, value);
         }
-        Ok(values)
+        Ok(Arc::new(values))
     })
     .await
 }
@@ -443,7 +447,12 @@ async fn value(key: &str) -> laravel::Result<Option<String>> {
 }
 
 pub async fn flush() -> laravel::Result<()> {
-    laravel::cache::forget(\"settings\").await?;
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+    if std::env::var(\"PHP_CACHE_STORE\").is_ok_and(|store| store == \"database\") {
+        let table = std::env::var(\"PHP_CACHE_TABLE\").unwrap_or_else(|_| \"cache\".to_owned());
+        let key = format!(\"{}settings\", std::env::var(\"PHP_CACHE_PREFIX\").unwrap_or_default());
+        laravel::db::table(table.as_str()).filter(laravel::db::col(\"key\").eq(key)).delete().await?;
+    }
     Ok(())
 }
 
