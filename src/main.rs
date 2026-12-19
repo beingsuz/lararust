@@ -19,6 +19,7 @@ mod morphs;
 mod naming;
 mod native;
 mod php;
+mod php_time;
 mod phpx;
 mod phpx_diff;
 mod port;
