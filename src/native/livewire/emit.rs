@@ -75,7 +75,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         return Err(Gap::Unsupported(format!("{} does not extend a Livewire component", class.fqcn)));
     }
     if class.extends("ComponentWithProperties") {
-        return Err(Gap::Unsupported("ComponentWithProperties keeps custom properties in an Eloquent Collection, whose wire type the Livewire runtime does not have yet".into()));
+        return Err(Gap::Unsupported("ComponentWithProperties keeps custom properties in an Eloquent Collection; the generator does not bind it to livewire::Records yet".into()));
     }
     let mut pagination = false;
     for t in &class.traits {
@@ -87,7 +87,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         }
     }
     if let Some(func) = class.funcs.iter().find(|f| f.attrs.iter().any(|a| a.name == "Computed")) {
-        return Err(Gap::Unsupported(format!("#[Computed] {}(), which needs the runtime's computed-property cache", func.method.name)));
+        return Err(Gap::Unsupported(format!("#[Computed] {}(); the generator does not emit #[computed] methods yet", func.method.name)));
     }
     let mut fields = Vec::new();
     for prop in &class.props {
@@ -505,6 +505,9 @@ fn param_ty(declared: Option<&str>, name: &str) -> Result<Ty, Gap> {
         Some("float") => Ty::Float,
         Some("?string") => Ty::Opt(Box::new(Ty::Str)),
         Some("?int") => Ty::Opt(Box::new(Ty::Int("i64"))),
+        Some(other) if other.starts_with(|c: char| c == '\\' || c.is_ascii_uppercase()) => {
+            return Err(Gap::Unsupported(format!("method-injected ${name} of class {other}, whose class is not lowered")));
+        }
         Some(other) => return Err(Gap::Unbound(format!("parameter ${name} of type {other}"))),
         None => return Err(Gap::Untyped(format!("untyped parameter ${name}"))),
     })

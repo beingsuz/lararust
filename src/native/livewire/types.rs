@@ -11,19 +11,19 @@ pub enum Wire {
 }
 
 pub const CLASSES: &[(&str, Wire)] = &[
-    ("Illuminate\\Database\\Eloquent\\Collection", Wire::Pending("an Eloquent Collection property, whose wire type the Livewire runtime does not have yet")),
-    ("Illuminate\\Support\\Collection", Wire::Pending("a Collection property, whose wire type the Livewire runtime does not have yet")),
-    ("Carbon\\Carbon", Wire::Pending("a Carbon property, whose wire type the Livewire runtime does not have yet")),
-    ("Illuminate\\Support\\Carbon", Wire::Pending("a Carbon property, whose wire type the Livewire runtime does not have yet")),
-    ("App\\Classes\\Price", Wire::Pending("a Price property, whose synthesizer the Livewire runtime does not have yet")),
-    ("Livewire\\Features\\SupportFileUploads\\TemporaryUploadedFile", Wire::Pending("a file upload property, which the Livewire runtime does not support yet")),
+    ("Illuminate\\Database\\Eloquent\\Collection", Wire::Pending("an Eloquent Collection property; the generator does not bind it to livewire::Records yet")),
+    ("Illuminate\\Support\\Collection", Wire::Pending("a support Collection property, which has no wire type")),
+    ("Carbon\\Carbon", Wire::Pending("a Carbon property; the generator does not bind it to the runtime date wire types yet")),
+    ("Illuminate\\Support\\Carbon", Wire::Pending("a Carbon property; the generator does not bind it to the runtime date wire types yet")),
+    ("App\\Classes\\Price", Wire::Pending("a Price property; the generator does not emit the livewire::synth::Synth impl yet")),
+    ("Livewire\\Features\\SupportFileUploads\\TemporaryUploadedFile", Wire::Pending("a file upload property; the generator does not bind it to TemporaryUpload yet")),
 ];
 
 pub const TRAITS: &[(&str, Wire)] = &[
     ("Livewire\\WithPagination", Wire::Ready("pagination")),
     ("Livewire\\Features\\SupportPagination\\WithPagination", Wire::Ready("pagination")),
-    ("Livewire\\WithFileUploads", Wire::Pending("WithFileUploads, which the Livewire runtime does not support yet")),
-    ("Livewire\\Features\\SupportFileUploads\\WithFileUploads", Wire::Pending("WithFileUploads, which the Livewire runtime does not support yet")),
+    ("Livewire\\WithFileUploads", Wire::Pending("WithFileUploads; the generator does not bind uploads to TemporaryUpload yet")),
+    ("Livewire\\Features\\SupportFileUploads\\WithFileUploads", Wire::Pending("WithFileUploads; the generator does not bind uploads to TemporaryUpload yet")),
     ("App\\Traits\\Captchable", Wire::Ready("captcha")),
     ("App\\Livewire\\Traits\\Disabled", Wire::Ready("disabled")),
     ("App\\Livewire\\Traits\\HasNotifications", Wire::Ready("notifications")),
