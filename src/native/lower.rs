@@ -2910,6 +2910,15 @@ impl<'a> Ctx<'a> {
                     other => Err(Gap::Untyped(format!("is_null on {other}"))),
                 }
             }
+            "array_values" => {
+                let [arg] = args else { return Err(Gap::Unsupported("array_values arity".into())) };
+                let v = self.expr(&arg.value, None)?;
+                match &v.ty {
+                    Ty::List(_) => Ok(v),
+                    Ty::Map(_, item) => Ok(V::new(format!("{}.values().cloned().collect::<Vec<_>>()", v.wrapped()), Ty::List(item.clone()))),
+                    other => Err(Gap::Untyped(format!("array_values of {other}"))),
+                }
+            }
             "count" => {
                 let [arg] = args else { return Err(Gap::Unsupported("count arity".into())) };
                 let v = self.expr(&arg.value, None)?;
@@ -3849,6 +3858,14 @@ impl<'a> Ctx<'a> {
     }
 
     fn cast(&mut self, ty: &str, inner: &Expr) -> Lowered<V> {
+        if ty == "array" {
+            let v = self.expr(inner, None)?;
+            return match &v.ty {
+                Ty::List(_) | Ty::Map(..) => Ok(v),
+                Ty::Opt(item) if matches!(**item, Ty::List(_) | Ty::Map(..)) => Ok(V::new(format!("{}.unwrap_or_default()", v.wrapped()), (**item).clone())),
+                other => Err(Gap::Untyped(format!("(array) cast of {other}"))),
+            };
+        }
         let want = match ty {
             "string" => Ty::Str,
             "int" | "integer" => Ty::Int("i64"),
@@ -3971,6 +3988,10 @@ impl<'a> Ctx<'a> {
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Zoned && **b == Ty::Timestamp => Ok(V::new(format!("{}.map(|d| d.timestamp())", v.wrapped()), to.clone())),
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Zoned && **b == Ty::Date => Ok(V::new(format!("{}.map(|d| d.date())", v.wrapped()), to.clone())),
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Str && **b == Ty::StrRef => Ok(V::new(format!("{}.as_deref()", v.wrapped()), to.clone())),
+            (Ty::Opt(a), Ty::Opt(b)) if matches!((&**a, &**b), (Ty::Int(x), Ty::Int(y)) if x != y) => {
+                let Ty::Int(k) = &**b else { unreachable!() };
+                Ok(V::new(format!("{}.map(|v| v as {k})", v.wrapped()), to.clone()))
+            }
             (_, Ty::Infer) => Ok(v),
             (Ty::Opt(a), Ty::Model(b)) if self.hook.is_some() && matches!(&**a, Ty::Model(x) if x == b) && !v.place => {
                 self.fallible = true;

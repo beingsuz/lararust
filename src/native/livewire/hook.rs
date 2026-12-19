@@ -119,6 +119,7 @@ impl Livewire<'_> {
         let mut calls = Vec::new();
         for part in parts {
             match part {
+                Part::Fixed(rule) if rule == "nullable" => {}
                 Part::Fixed(rule) => match rule.split_once(':') {
                     Some((bound @ ("min" | "max"), n)) if numeric => calls.push(format!("laravel::validation::Rule::{bound}_value(livewire::rule_number(Some({}))?)", rust_string(n))),
                     _ => {
@@ -391,6 +392,9 @@ impl Livewire<'_> {
                                 None => {
                                     let numeric = parts.iter().any(|p| p == "numeric" || p == "integer") || matches!(ty.base(), Ty::Int(_) | Ty::Float | Ty::Decimal);
                                     let list = self.rule_tree(cx, field, &ty, &tree, numeric, &names)?;
+                                    if parts.iter().any(|p| p == "nullable") {
+                                        computed.push(format!(".nullable({})", rust_string(field)));
+                                    }
                                     computed.push(format!(".field({}, {list})", rust_string(field)));
                                     data.push(format!("({}.to_owned(), serde_json::json!(self.{rust}))", rust_string(field)));
                                 }
