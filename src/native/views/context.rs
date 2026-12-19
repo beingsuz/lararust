@@ -53,7 +53,7 @@ impl T {
 #[derive(Debug, Clone)]
 pub enum Source {
     Root,
-    Fixed(String),
+    Fixed,
     Field(String, Ty),
     Decimal(String, i64, bool),
     Relation(Rel),
@@ -74,6 +74,7 @@ pub struct Tree {
     pub nodes: Vec<Node>,
     pub roots: BTreeMap<String, usize>,
     pub used: std::collections::BTreeSet<String>,
+    pub templates: std::collections::BTreeSet<usize>,
 }
 
 impl Tree {
@@ -115,6 +116,9 @@ pub fn retarget(ty: &T, id: usize) -> T {
 pub struct Emitted {
     pub code: String,
     pub structs: usize,
+    pub name: String,
+    pub params: Vec<String>,
+    pub needs_user: bool,
 }
 
 pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
@@ -122,16 +126,16 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
     let mut out = Emitter { tree, schema, code: String::new(), structs: 0 };
     let mut fields = Vec::new();
     let mut params = Vec::new();
+    let mut keys = Vec::new();
     let mut inits = Vec::new();
     let mut needs_user = false;
     for (key, &id) in &tree.roots {
         let node = &tree.nodes[id];
-        if !tree.used.contains(key) && !matches!(node.source, Source::Settings) {
+        if matches!(node.source, Source::Fixed) || (!tree.used.contains(key) && !matches!(node.source, Source::Settings)) {
             continue;
         }
         let field = ident(&crate::naming::snake(key));
         let (ty, param, init) = match (&node.source, node.ty.base()) {
-            (Source::Fixed(value), _) => ("String".to_owned(), None, format!("{}.to_owned()", rust_string(value))),
             (Source::Settings, _) => {
                 let ty = format!("{name}Settings");
                 out.settings(&ty, id)?;
@@ -156,6 +160,7 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
                     let rust = rust_ty(&node.ty).ok_or_else(|| Gap::Untyped(format!("${key}")))?;
                     fields.push(format!("    pub {field}: {rust},"));
                     params.push(format!("{field}: {rust}"));
+                    keys.push(key.clone());
                     inits.push(field.clone());
                     continue;
                 };
@@ -173,6 +178,7 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
                 let rust = rust_ty(&node.ty).ok_or_else(|| Gap::Untyped(format!("${key}")))?;
                 fields.push(format!("    pub {field}: {rust},"));
                 params.push(format!("{field}: {rust}"));
+                keys.push(key.clone());
                 inits.push(field.clone());
                 continue;
             }
@@ -180,6 +186,7 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
         fields.push(format!("    pub {field}: {ty},"));
         if let Some(param) = param {
             params.push(param);
+            keys.push(key.clone());
         }
         inits.push(format!("{field}: {init}"));
     }
@@ -195,7 +202,55 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
         inits.join(", ")
     );
     code.push_str(&out.code);
-    Ok(Emitted { code, structs: out.structs + 1 })
+    Ok(Emitted { code, structs: out.structs + 1, name, params: keys, needs_user })
+}
+
+pub fn shape(tree: &Tree) -> String {
+    let mut fields = Vec::new();
+    for (key, &id) in &tree.roots {
+        let node = &tree.nodes[id];
+        if matches!(node.source, Source::Fixed) || (!tree.used.contains(key) && !matches!(node.source, Source::Settings)) {
+            continue;
+        }
+        fields.push(format!("{}{}", crate::naming::snake(key), node_shape(tree, id)));
+    }
+    fields.join(";")
+}
+
+fn children_shape(tree: &Tree, id: usize) -> String {
+    tree.nodes[id].children.iter().map(|(k, &c)| format!("{}{}", crate::naming::snake(k), node_shape(tree, c))).collect::<Vec<_>>().join(";")
+}
+
+fn node_shape(tree: &Tree, id: usize) -> String {
+    let node = &tree.nodes[id];
+    let optional = |s: String, ty: &T| if matches!(ty, T::Opt(_)) { format!("{s}?") } else { s };
+    if matches!(node.source, Source::Settings) {
+        return format!("{{{}}}", children_shape(tree, id));
+    }
+    if tree.templates.contains(&id) {
+        return optional(":tpl".into(), &node.ty);
+    }
+    let base = match node.ty.base() {
+        T::Model(..) => format!("{{{}}}", children_shape(tree, id)),
+        T::List(inner) => match inner.base() {
+            T::Model(..) => format!("[{}]", children_shape(tree, id)),
+            other => format!("[{}]", leaf_shape(other)),
+        },
+        other => leaf_shape(other),
+    };
+    optional(base, &node.ty)
+}
+
+fn leaf_shape(ty: &T) -> String {
+    match ty {
+        T::Int => ":int",
+        T::Float => ":float",
+        T::Bool => ":bool",
+        T::Time | T::Date => ":time",
+        T::Html => ":html",
+        _ => "",
+    }
+    .into()
 }
 
 struct Emitter<'a> {

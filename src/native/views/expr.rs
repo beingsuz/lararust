@@ -124,7 +124,10 @@ impl Env<'_> {
             Expr::Unary(op, inner) => {
                 let v = self.expr(inner)?;
                 match op.as_str() {
-                    "!" => Ok(Out::op(format!("not {}", v.wrapped()), T::Bool)),
+                    "!" => {
+                        let v = self.condition(inner)?;
+                        Ok(Out::op(format!("not {}", v.wrapped()), T::Bool))
+                    }
                     "-" => Ok(Out::op(format!("-{}", v.wrapped()), v.ty)),
                     other => Err(Gap::Unsupported(format!("unary {other}"))),
                 }
@@ -178,7 +181,10 @@ impl Env<'_> {
 
     pub fn condition(&mut self, e: &Expr) -> R {
         let v = self.expr(e)?;
-        Ok(v)
+        Ok(match v.ty.base() {
+            T::Str => Out::op(format!("{} and {} != \"0\"", v.wrapped(), v.wrapped()), T::Bool),
+            _ => v,
+        })
     }
 
     fn var(&mut self, name: &str) -> R {

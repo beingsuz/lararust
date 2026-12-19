@@ -300,6 +300,24 @@ impl Env<'_> {
                 let v = self.expr(&args.first().ok_or_else(|| Gap::Unsupported("Str::upper()".into()))?.value)?;
                 Ok(Out::op(format!("{}|{name}", v.wrapped()), T::Str))
             }
+            ("BladeCompiler", "render") => {
+                let Some(Arg { value: Expr::Prop(recv, field, _), .. }) = args.first() else {
+                    return Err(Gap::Unsupported("BladeCompiler::render() of a value that is not a model field".into()));
+                };
+                let base = self.expr(recv)?;
+                let T::Model(model, node) = base.ty.base().clone() else {
+                    return Err(Gap::Untyped(format!("->{field} rendered as a template")));
+                };
+                let v = self.expr(&args[0].value)?;
+                if v.ty.base() != &T::Str {
+                    return Err(Gap::Untyped(format!("{model}::{field} rendered as a template is not a string")));
+                }
+                let key = crate::naming::snake(field);
+                if let Some(&child) = self.tree.nodes[node].children.get(&key) {
+                    self.tree.templates.insert(child);
+                }
+                Ok(Out::new(v.code, T::Html))
+            }
             _ => Err(Gap::Unbound(format!("{short}::{name}()"))),
         }
     }

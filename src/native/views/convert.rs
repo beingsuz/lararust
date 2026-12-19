@@ -128,7 +128,7 @@ impl Converter<'_, '_> {
         let v = self.env.expr(&e)?;
         Ok(match (v.ty.base(), raw) {
             (T::Bool, _) => format!("{{{{ \"1\" if {} else \"\" }}}}", v.wrapped()),
-            (T::Float, _) => return Err(Gap::Unsupported(format!("echo of a float `{php}`"))),
+            (T::Float, _) => format!("{{{{ {}|php_float }}}}", v.wrapped()),
             (T::Html | T::Attrs, _) | (_, false) => format!("{{{{ {} }}}}", v.code),
             (_, true) => format!("{{{{ {}|safe }}}}", v.wrapped()),
         })
@@ -136,24 +136,25 @@ impl Converter<'_, '_> {
 
     fn dynamic_render(&mut self, args: &[Arg]) -> Result<String, Gap> {
         let source = args.first().map(|a| &a.value).ok_or_else(|| Gap::Unsupported("BladeCompiler::render()".into()))?;
-        let view = match source {
+        match source {
             Expr::Call(f, cargs) if f == "config" => match cargs.first().map(|a| &a.value) {
-                Some(Expr::Str(key)) if key.starts_with("settings.") => key.clone(),
-                _ => return Err(Gap::Unsupported("BladeCompiler::render() of a config value".into())),
+                Some(Expr::Str(key)) if key.starts_with("settings.") => {
+                    if !self.lib.sources.contains_key(key) {
+                        return Err(Gap::Unbound(format!("stored template {key}")));
+                    }
+                    self.view(key)?;
+                    Ok(format!("{{{{ stored_{} }}}}", crate::naming::snake(key.trim_start_matches("settings."))))
+                }
+                _ => Err(Gap::Unsupported("BladeCompiler::render() of a config value".into())),
             },
             other => {
                 let v = self.env.expr(other)?;
                 if v.ty != T::ViewName {
                     return Err(Gap::Unsupported("BladeCompiler::render() of a string that is not a stored template".into()));
                 }
-                return Ok(format!("{{% include {} %}}", v.code));
+                Ok(format!("{{{{ stored_{} }}}}", v.code))
             }
-        };
-        if !self.lib.sources.contains_key(&view) {
-            return Err(Gap::Unbound(format!("stored template {view}")));
         }
-        self.view(&view)?;
-        Ok(format!("{{% include {} %}}", string(&view)))
     }
 
     fn php_block(&mut self, code: &str) -> Result<String, Gap> {
