@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::ast::{self, Arg, Body, Class, Expr, Stmt};
 use super::lower::{Ctx, Gap};
@@ -13,7 +13,6 @@ pub struct AppClass {
     pub key: String,
     pub fqcn: String,
     pub dir: String,
-    pub file: PathBuf,
     pub class: Class,
 }
 
@@ -37,7 +36,7 @@ pub fn load(php_app: &Path, taken: &BTreeSet<String>) -> Vec<AppClass> {
                 let singular = segment.strip_suffix("sses").map(|s| format!("{s}ss")).unwrap_or_else(|| segment.trim_end_matches('s').to_owned());
                 key = format!("{}{}", class.name, singular);
             }
-            out.push(AppClass { key, fqcn, dir: (*dir).to_owned(), file: path.to_path_buf(), class });
+            out.push(AppClass { key, fqcn, dir: (*dir).to_owned(), class });
         }
     }
     out

@@ -84,6 +84,7 @@ pub struct Signature {
     pub defaults: Vec<Option<Expr>>,
     pub owned: Vec<bool>,
     pub ambient: bool,
+    pub fallible: bool,
     pub ret: Ty,
 }
 
@@ -118,6 +119,7 @@ pub struct Ctx<'a> {
     pub constructing: bool,
     pub probing: bool,
     pub ambient: bool,
+    pub fallible: bool,
     scopes: Vec<BTreeMap<String, V>>,
     narrowed: BTreeMap<String, V>,
     writes: Vec<(String, String)>,
@@ -156,6 +158,7 @@ impl<'a> Ctx<'a> {
             constructing: false,
             probing: false,
             ambient: false,
+            fallible: false,
             scopes: vec![BTreeMap::new()],
             narrowed: BTreeMap::new(),
             writes: Vec::new(),
@@ -267,8 +270,22 @@ impl<'a> Ctx<'a> {
                 }
                 self.if_stmt(arms, otherwise.as_deref())
             }
-            Stmt::Try(..) => Err(Gap::Unsupported("try statement".into())),
-            Stmt::Foreach(..) => Err(Gap::Unsupported("foreach statement".into())),
+            Stmt::Try(body, catches) => self.try_stmt(body, catches),
+            Stmt::Foreach(subject, key, value, body) => {
+                if key.is_some() {
+                    return Err(Gap::Unsupported("foreach with keys".into()));
+                }
+                let list = self.expr(subject, None)?;
+                let Ty::Models(model) = list.ty.clone() else {
+                    return Err(Gap::Untyped(format!("foreach over {}", list.ty)));
+                };
+                let item = ident(value);
+                self.scopes.push(BTreeMap::new());
+                self.declare(value, V::place(item.clone(), Ty::Model(model)));
+                let block = self.block(body);
+                self.scopes.pop();
+                Ok(vec![format!("for {item} in {}.iter() {}", list.wrapped(), block?)])
+            }
             Stmt::Unsupported(kind) => Err(Gap::Unsupported(kind.clone())),
         }
     }
@@ -302,7 +319,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn wrap_return(&self, code: String, tail: bool) -> String {
-        let code = if self.is_async { format!("Ok({code})") } else { code };
+        let code = if self.is_async || self.fallible { format!("Ok({code})") } else { code };
         if tail { code } else { format!("return {code};") }
     }
 
@@ -355,6 +372,46 @@ impl<'a> Ctx<'a> {
             }
             _ => Err(Gap::Unsupported("assignment target".into())),
         }
+    }
+
+    fn try_stmt(&mut self, body: &[Stmt], catches: &[(Vec<String>, Option<String>, Vec<Stmt>)]) -> Lowered<Vec<String>> {
+        let [(types, var, handler)] = catches else {
+            return Err(Gap::Unsupported("try with several catch clauses".into()));
+        };
+        let broad = types.iter().all(|t| matches!(t.rsplit('\\').next().unwrap_or(t), "Exception" | "Throwable" | "Error"));
+        if !broad {
+            return Err(Gap::Unsupported(format!("catching only {}", types.join("|"))));
+        }
+        if body.iter().any(|s| matches!(s, Stmt::Return(_)) || matches!(s, Stmt::Expr(Expr::Assign(t, _)) if matches!(&**t, Expr::Var(v) if self.lookup(v).is_none()))) {
+            return Err(Gap::Unsupported("try body that returns or declares locals".into()));
+        }
+        let (async_before, fallible_before) = (self.is_async, self.fallible);
+        self.is_async = false;
+        self.fallible = false;
+        self.depth += 1;
+        let lines = self.body(body);
+        self.depth -= 1;
+        let inner_async = self.is_async;
+        self.is_async = async_before || inner_async;
+        self.fallible = fallible_before;
+        let lines = lines?;
+        let inner: Vec<String> = lines.iter().map(|l| indent(l, 1)).collect();
+        let attempt = if inner_async {
+            format!("let attempt: laravel::Result<()> = async {{\n{}\n    Ok(())\n}}\n.await;", inner.join("\n"))
+        } else {
+            format!("let attempt: laravel::Result<()> = (|| {{\n{}\n    Ok(())\n}})();", inner.join("\n"))
+        };
+        self.scopes.push(BTreeMap::new());
+        let binding = match var {
+            Some(v) => {
+                self.declare(v, V::place(ident(v), Ty::Other("laravel::Error".into())));
+                ident(v)
+            }
+            None => "_".into(),
+        };
+        let handler = self.block(handler);
+        self.scopes.pop();
+        Ok(vec![attempt, format!("if let Err({binding}) = attempt {}", handler?)])
     }
 
     fn assign_op(&mut self, op: &str, target: &Expr, value: &Expr) -> Lowered<Vec<String>> {
@@ -677,7 +734,23 @@ impl<'a> Ctx<'a> {
             Expr::Name(name) => Err(Gap::Unbound(format!("constant {name}"))),
             Expr::Array(_) => Err(Gap::Untyped("array literal".into())),
             Expr::Assign(..) | Expr::AssignOp(..) => Err(Gap::Unsupported("assignment inside an expression".into())),
-            Expr::Throw(_) => Err(Gap::Unsupported("throw expression".into())),
+            Expr::Throw(inner) => {
+                let message = match &**inner {
+                    Expr::New(_, args) => match args.first() {
+                        Some(arg) => {
+                            let m = self.text(&arg.value)?;
+                            m.code
+                        }
+                        None => rust_string(""),
+                    },
+                    _ => return Err(Gap::Unsupported("throwing a value that is not new Exception(..)".into())),
+                };
+                if let Expr::New(class, _) = &**inner {
+                    self.notes.insert(format!("{}: throw new {class} becomes laravel::Error::msg", self.model.name));
+                }
+                self.fallible = true;
+                Ok(V { code: format!("return Err(laravel::Error::msg({message}))"), ty: want.cloned().unwrap_or(Ty::Unit), atom: false, place: false })
+            }
             Expr::Match(subject, arms, default) => self.match_expr(subject, arms, default.as_deref(), want),
             Expr::Unsupported(kind) => Err(Gap::Unsupported(kind.clone())),
         }
@@ -990,6 +1063,9 @@ impl<'a> Ctx<'a> {
         if sig.is_async {
             self.is_async = true;
             code.push_str(".await?");
+        } else if sig.fallible {
+            self.fallible = true;
+            code.push('?');
         }
         Ok(V::new(code, sig.ret.clone()))
     }
@@ -1059,6 +1135,44 @@ impl<'a> Ctx<'a> {
         match (name, args) {
             ("count", []) => Ok(V::new(format!("{list}.len()"), Ty::Int("usize"))),
             ("first", []) => Ok(V::new(format!("{list}.first().cloned()"), Ty::Opt(Box::new(Ty::Model(model.to_owned()))))),
+            ("filter" | "map" | "contains" | "every", [Arg { value: Expr::Closure(closure), .. }]) => {
+                let [param] = closure.params.as_slice() else {
+                    return Err(Gap::Unsupported(format!("{name} closure parameters")));
+                };
+                let body = match &closure.body {
+                    Body::Expr(e) => (**e).clone(),
+                    Body::Block(stmts) => match stmts.as_slice() {
+                        [Stmt::Return(Some(e))] => e.clone(),
+                        _ => return Err(Gap::Unsupported(format!("{name} closure with statements"))),
+                    },
+                };
+                let item = ident(&param.name);
+                self.scopes.push(BTreeMap::new());
+                self.declare(&param.name, V::place(item.clone(), Ty::Model(model.to_owned())));
+                let value = self.expr(&body, None);
+                self.scopes.pop();
+                let value = value?;
+                match name {
+                    "map" => {
+                        let ty = match &value.ty {
+                            Ty::Model(m) => Ty::Models(m.clone()),
+                            other => Ty::Other(format!("Vec<{}>", other.owned())),
+                        };
+                        Ok(V::new(format!("{list}.iter().map(|{item}| {}).collect::<Vec<_>>()", value.owned()), ty))
+                    }
+                    _ => {
+                        let test = self.truthy(&value)?;
+                        match name {
+                            "filter" => Ok(V::new(
+                                format!("{list}.iter().filter(|{item}| {test}).cloned().collect::<Vec<_>>()"),
+                                Ty::Models(model.to_owned()),
+                            )),
+                            "contains" => Ok(V::new(format!("{list}.iter().any(|{item}| {test})"), Ty::Bool)),
+                            _ => Ok(V::new(format!("{list}.iter().all(|{item}| {test})"), Ty::Bool)),
+                        }
+                    }
+                }
+            }
             ("where", [Arg { value: Expr::Str(column), .. }, value]) => {
                 let info = self.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
                 let (field, fty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
@@ -1887,6 +2001,16 @@ impl<'a> Ctx<'a> {
                 Ok((cast(a), cast(b)))
             }
             (Ty::Int(_), Ty::Float) => Ok((V::op(format!("{} as f64", a.wrapped()), Ty::Float), b)),
+            (Ty::Opt(x), _) if x.is_number() => {
+                let source = if a.place && !a.ty.is_copy() { format!("{}.clone()", a.code) } else { a.wrapped() };
+                let a = V::new(format!("{source}.unwrap_or_default()"), (**x).clone());
+                self.unify_numbers(a, b)
+            }
+            (_, Ty::Opt(y)) if y.is_number() => {
+                let source = if b.place && !b.ty.is_copy() { format!("{}.clone()", b.code) } else { b.wrapped() };
+                let b = V::new(format!("{source}.unwrap_or_default()"), (**y).clone());
+                self.unify_numbers(a, b)
+            }
             (Ty::Decimal, Ty::Int(_)) => {
                 let b = V::new(format!("laravel::numeric::Decimal::from({})", b.code), Ty::Decimal);
                 Ok((a, b))
@@ -1943,9 +2067,8 @@ impl<'a> Ctx<'a> {
     }
 
     fn match_expr(&mut self, subject: &Expr, arms: &[(Vec<Expr>, Expr)], default: Option<&Expr>, want: Option<&Ty>) -> Lowered<V> {
-        let Some(default) = default else {
-            return Err(Gap::Unsupported("match without a default arm".into()));
-        };
+        let unhandled = Expr::Throw(Box::new(Expr::New("UnhandledMatchError".into(), vec![Arg { name: None, value: Expr::Str("Unhandled match case".into()) }])));
+        let default = default.unwrap_or(&unhandled);
         let s = self.expr(subject, None)?;
         let (scrutinee, wrap) = match &s.ty {
             Ty::Str => (format!("{}.as_str()", s.wrapped()), false),
@@ -2296,6 +2419,16 @@ fn count_assignments(stmts: &[Stmt], out: &mut BTreeMap<String, usize>) {
                 }
                 if let Some(body) = otherwise {
                     count_assignments(body, out);
+                }
+            }
+            Stmt::Foreach(_, _, _, body) => {
+                count_assignments(body, out);
+                count_assignments(body, out);
+            }
+            Stmt::Try(body, catches) => {
+                count_assignments(body, out);
+                for (_, _, b) in catches {
+                    count_assignments(b, out);
                 }
             }
             _ => {}

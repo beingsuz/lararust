@@ -1148,6 +1148,7 @@ fn lower_method(
     first.constructing = constructing;
     first.body(&body)?;
     let is_async = first.is_async;
+    let fallible = first.fallible || is_async;
     let params = first.params.clone();
     if let Some(p) = params.iter().find(|p| p.ty == Ty::Infer) {
         return Err(Gap::Untyped(format!("parameter ${}", p.php)));
@@ -1158,6 +1159,7 @@ fn lower_method(
     };
     let mut ctx = Ctx::new(schema, info, signatures, method.is_static, params.clone(), Some(ret.clone()), &body);
     ctx.is_async = is_async;
+    ctx.fallible = fallible;
     ctx.constructing = constructing;
     let mut lines = ctx.body(&body)?;
     for (i, (local, code)) in ctx.hoisted.iter().enumerate() {
@@ -1167,12 +1169,12 @@ fn lower_method(
         let mutable = if lines.iter().any(|l| l.contains("this.")) { "mut " } else { "" };
         lines.insert(0, format!("let {mutable}this = Self {{ {} }};", field_defaults(schema, info)?));
         if !matches!(body.last(), Some(Stmt::Return(_))) {
-            lines.push(if is_async { "Ok(this)".into() } else { "this".into() });
+            lines.push(if fallible { "Ok(this)".into() } else { "this".into() });
         }
     } else if ret != Ty::Unit && !matches!(body.last(), Some(Stmt::Return(_))) && !ends_in_returns(&body) {
         return Err(Gap::Unsupported("implicit null return".into()));
     }
-    if ret == Ty::Unit && is_async {
+    if ret == Ty::Unit && fallible && !matches!(body.last(), Some(Stmt::Expr(Expr::Throw(_)))) {
         lines.push("Ok(())".into());
     }
     let receiver = if method.is_static || constructing {
@@ -1201,13 +1203,15 @@ fn lower_method(
         let mutable = if assigned.contains(&p.php) && written { "mut " } else { "" };
         let ty = if mutable.is_empty() { param_signature_ty(&p.ty, &info.name) } else { signature_ty(&p.ty, &info.name) };
         owned.push(!mutable.is_empty());
-        args.push(format!("{mutable}{}: {ty}", p.rust));
+        let used = regex::Regex::new(&format!(r"(^|[^.\w]){}\b", regex::escape(&p.rust))).is_ok_and(|r| r.is_match(&body_code));
+        let name = if used { p.rust.clone() } else { format!("_{}", p.rust.trim_start_matches("r#")) };
+        args.push(format!("{mutable}{name}: {ty}"));
     }
     if ctx.ambient {
         args.push("auth_user: Option<&crate::models::User>".into());
     }
     let ret_code = signature_ty(&ret, &info.name);
-    let ret_code = if is_async { format!("laravel::Result<{ret_code}>") } else { ret_code };
+    let ret_code = if fallible { format!("laravel::Result<{ret_code}>") } else { ret_code };
     let vis = if method.visibility == "public" { "pub " } else { "" };
     let asyncness = if is_async { "async " } else { "" };
     let arrow = if ret_code == "()" { String::new() } else { format!(" -> {ret_code}") };
@@ -1239,6 +1243,7 @@ fn lower_method(
         defaults: method.params.iter().map(|p| p.default.clone()).collect(),
         owned,
         ambient: ctx.ambient,
+        fallible,
         ret,
     };
     if sig.ambient {
@@ -1321,7 +1326,7 @@ fn param_signature_ty(ty: &Ty, model: &str) -> String {
 
 fn ends_in_returns(body: &[Stmt]) -> bool {
     match body.last() {
-        Some(Stmt::Return(_)) => true,
+        Some(Stmt::Return(_) | Stmt::Expr(Expr::Throw(_))) => true,
         Some(Stmt::If(arms, Some(otherwise))) => arms.iter().all(|(_, b)| ends_in_returns(b)) && ends_in_returns(otherwise),
         _ => false,
     }
