@@ -14,7 +14,7 @@ export LARARUST_PHP="$php" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}"
 mkdir -p "$work"
 
 usage() {
-    echo "usage: verify.sh [all|build|reset|serve|protocol|flows|stop]"
+    echo "usage: verify.sh [all|build|reset|serve|protocol|flows|shop|stack|stop]"
     echo "  LW_WORK=$work, ports LW_PHP_PORT=$php_port LW_RUST_PORT=$rust_port LW_BACKEND_PORT=$backend_port"
     echo "  LW_PAYMENTER=$paymenter LW_SCAFFOLD=$scaffold LW_KEEP=1 leaves the servers running"
 }
@@ -89,7 +89,8 @@ serve() {
         (cd "$work/$dir/public" && APP_DEBUG=false PHP_CLI_SERVER_WORKERS=4 DB_DATABASE="$work/$db.sqlite" nohup "$php" -d upload_max_filesize=16M -d post_max_size=16M \
             -S "127.0.0.1:$port" ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php > "$work/$dir.log" 2>&1 &)
     done
-    (cd "$work/rust" && RUST_MIN_STACK="${RUST_MIN_STACK:-8388608}" nohup "$work/target/debug/$binary" serve --host 127.0.0.1 --port "$rust_port" > "$work/rust.log" 2>&1 &)
+    profile="${1:-debug}"
+    (cd "$work/rust" && env ${LW_RUST_STACK:+RUST_MIN_STACK=$LW_RUST_STACK} nohup "$work/target/$profile/$binary" serve --host 127.0.0.1 --port "$rust_port" > "$work/rust.log" 2>&1 &)
     for _ in $(seq 60); do
         sleep 1
         up=0
@@ -110,14 +111,48 @@ protocol() {
 }
 
 flow() {
-    stop; reset; serve
-    sh "$here/compare-native.sh" "$1" "http://127.0.0.1:$php_port" "http://127.0.0.1:$rust_port" "$work/php.sqlite" "$work/rust.sqlite" "$2" > "$work/$1.txt" 2>&1 || true
+    stop; reset
+    if [ -n "$3" ]; then
+        sqlite3 "$work/php.sqlite" < "$3"; sqlite3 "$work/rust.sqlite" < "$3"
+    fi
+    serve
+    LW_PHP_APP="$work/php" sh "$here/compare-native.sh" "$1" "http://127.0.0.1:$php_port" "http://127.0.0.1:$rust_port" "$work/php.sqlite" "$work/rust.sqlite" "$2" > "$work/$1.txt" 2>&1 || true
 }
 
 flows() {
     flow flow.js "select first_name, last_name, email, email_verified_at is null, password like '\$2y\$%' from users where id = 2; select count(*) from password_reset_tokens; select count(*), sum(expires_at is null) from user_sessions where user_id = 2;"
     flow flow-native.js "select id, read_at is not null from notifications where user_id = 2 order by id; select count(*) from user_sessions where user_id = 2;"
     flow flow-expired.js ""
+}
+
+shop() {
+    stop; reset; serve
+    LW_PHP_APP="$work/php" LW_PHP="http://127.0.0.1:$php_port" LW_RUST="http://127.0.0.1:$rust_port" LW_PHP_DB="$work/php.sqlite" LW_RUST_DB="$work/rust.sqlite" \
+        LW_PHP_STORAGE="$work/php/storage/app" LW_RUST_STORAGE="$work/rust/storage/app/private" \
+        python3 -u "$here/diff.py" "$repo/tests/native/checkout-cases.json" > "$work/checkout.txt" 2>&1 || true
+    orders="select id, user_id, currency_code from orders where id > 4 order by id; select id, status, order_id, product_id, user_id, quantity, price, plan_id, coupon_id, expires_at is not null from services where id > 8 order by id; select id, user_id, status, number, date(due_at) from invoices where id > 23 order by id; select invoice_id, price, quantity, description, reference_type, reference_id from invoice_items where invoice_id > 23 order by id; select id, stock from products order by id; select count(*) from carts; select count(*) from cart_items;"
+    for f in shop.js locale.js products.js; do
+        flow "$f" "$orders" "$verify/db/shop.sql"
+    done
+}
+
+stack() {
+    (cd "$work/rust" && CARGO_TARGET_DIR="$work/target" cargo build --release 2>&1 | grep -E "^(warning|error)" -A7 | tee "$work/build-release.txt")
+    : > "$work/stack.txt"
+    python3 -c "import json, sys; cases = json.load(open(sys.argv[1])); json.dump({k: cases[k] for k in ('paid_checkout', 'coupon_checkout', 'config_options_checkout')}, open(sys.argv[2], 'w'))" "$repo/tests/native/checkout-cases.json" "$work/stack-cases.json"
+    for run in debug:1966080 release:1048576; do
+        profile=${run%%:*}; size=${run#*:}
+        stop; reset
+        LW_RUST_STACK=$size serve "$profile"
+        LW_PHP_APP="$work/php" LW_PHP="http://127.0.0.1:$php_port" LW_RUST="http://127.0.0.1:$rust_port" LW_PHP_DB="$work/php.sqlite" LW_RUST_DB="$work/rust.sqlite" \
+            python3 "$here/diff.py" "$work/stack-cases.json" > "$work/stack-checkout-$profile.txt" 2>&1 || true
+        if python3 "$here/pages.py" "http://127.0.0.1:$rust_port" /dashboard /cart /products/shop /products/shop/paid-box /services /invoices /account > "$work/stack-$profile.txt" 2>&1 \
+            && grep -q "^TOTAL" "$work/stack-checkout-$profile.txt" && ! grep -q "overflowed its stack" "$work/rust.log"; then
+            echo "$profile with a $size byte stack: ok" >> "$work/stack.txt"
+        else
+            echo "$profile with a $size byte stack: FAILED ($(tr '\n' ' ' < "$work/stack-$profile.txt"))" >> "$work/stack.txt"
+        fi
+    done
 }
 
 summary() {
@@ -128,6 +163,19 @@ summary() {
         grep "^TOTAL" "$work/protocol.txt" | sed 's/^/  /'
     else
         echo "  FAILED"; tail -5 "$work/protocol.txt" | sed 's/^/  /'
+    fi
+    if [ -s "$work/checkout.txt" ]; then
+        echo "checkout differential ($work/checkout.txt):"
+        grep -E "^== |^TOTAL" "$work/checkout.txt" | sed 's/^/  /'
+    fi
+    for f in shop.js locale.js products.js; do
+        [ -s "$work/$f.txt" ] || continue
+        echo "browser $f ($work/$f.txt):"
+        grep -E "^steps |^database rows" "$work/$f.txt" | sed 's/^/  /'
+    done
+    if [ -s "$work/stack.txt" ]; then
+        echo "stack ($work/stack.txt):"
+        sed 's/^/  /' "$work/stack.txt"
     fi
     for f in flow.js flow-native.js flow-expired.js; do
         echo "browser $f ($work/$f.txt):"
@@ -140,12 +188,14 @@ summary() {
 }
 
 case "${1:-all}" in
-    all) build; protocol; flows; [ -n "$LW_KEEP" ] || stop; summary ;;
+    all) build; protocol; flows; shop; stack; [ -n "$LW_KEEP" ] || stop; summary ;;
     build) build ;;
     reset) reset ;;
     serve) stop; reset; serve ;;
     protocol) protocol; [ -n "$LW_KEEP" ] || stop; summary ;;
     flows) flows; [ -n "$LW_KEEP" ] || stop; summary ;;
+    shop) shop; [ -n "$LW_KEEP" ] || stop; summary ;;
+    stack) stack; [ -n "$LW_KEEP" ] || stop; summary ;;
     stop) stop ;;
     *) usage; exit 1 ;;
 esac
