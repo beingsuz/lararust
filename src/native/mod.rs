@@ -299,6 +299,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         }
     }
     events::emit(&schema, &inventory, &state.signatures, rust_app, &mut report)?;
+    livewire::senders::extend(php_app, rust_app)?;
     auth::emit(&schema, php_app, rust_app, &mut report)?;
     let mut input_notes = Vec::new();
     std::fs::write(
