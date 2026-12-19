@@ -1,4 +1,5 @@
 mod bind;
+mod hooks;
 mod jobs;
 mod listeners;
 mod passes;
@@ -17,6 +18,7 @@ use super::ty::Ty;
 use crate::naming::{ident, snake};
 
 pub use bind::intercept;
+pub use hooks::hooks;
 pub use passes::rewrite;
 
 const MODEL_EVENTS: &[(&str, &str)] = &[("created", "Created"), ("updated", "Updated"), ("deleted", "Deleted")];

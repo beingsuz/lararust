@@ -265,7 +265,13 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         add_module(rust_app, "classes")?;
     }
     extensions::emit(&schema, &exts, &ext_units, &bases, helper_plan, &mut state, rust_app, &mut report)?;
-    for (model, info, class, pending, hooks) in plans {
+    let mut model_hooks = events::hooks(&schema, &inventory, &state.signatures, &mut report);
+    for (model, info, class, pending, mut hooks) in plans {
+        if let Some(extra) = model_hooks.remove(&info.name) {
+            hooks.creating.extend(extra.creating);
+            hooks.updating.extend(extra.updating);
+            hooks.uses.extend(extra.uses);
+        }
         let impl_block = emit_unit(info, class, &pending, hooks, &mut state, rust_app, &mut report);
         let generated = models_gen::generate(model, &probe, &tables);
         let code = merge(&generated.code, impl_block);
@@ -751,6 +757,7 @@ fn innermost_relation(e: &Expr) -> bool {
 #[derive(Default)]
 struct Hooks {
     creating: Vec<String>,
+    updating: Vec<String>,
     listeners: Vec<String>,
     uses: BTreeSet<String>,
 }
@@ -1018,21 +1025,29 @@ fn emit_unit(
     }
     uses.extend(out.uses);
     let mut extra = Vec::new();
-    if !out.creating.is_empty() {
-        let mut code = format!(
-            "impl laravel::model::Hooks for {} {{\n    async fn creating(draft: &mut laravel::model::Draft<Self>) -> laravel::Result<()> {{\n",
-            info.name
-        );
-        for line in &out.creating {
-            code.push_str(&indent(line, 2));
-            code.push('\n');
+    let hooked = !out.creating.is_empty() || !out.updating.is_empty();
+    if hooked {
+        let mut code = format!("impl laravel::model::Hooks for {} {{\n", info.name);
+        for (lines, head) in [
+            (&out.creating, "async fn creating(draft: &mut laravel::model::Draft<Self>)"),
+            (&out.updating, "async fn updating(&mut self, changes: &laravel::model::Changes<Self>)"),
+        ] {
+            if lines.is_empty() {
+                continue;
+            }
+            let _ = writeln!(code, "    {head} -> laravel::Result<()> {{");
+            for line in lines {
+                code.push_str(&indent(line, 2));
+                code.push('\n');
+            }
+            code.push_str("        Ok(())\n    }\n");
         }
-        code.push_str("        Ok(())\n    }\n}");
+        code.push('}');
         extra.push(code);
     }
     extra.extend(out.listeners);
     let extra = extra.iter().map(|e| rustfmt_item(e, rust_app)).collect();
-    Generated { items, uses, extra, hooks: !out.creating.is_empty() }
+    Generated { items, uses, extra, hooks: hooked }
 }
 
 struct Generated {

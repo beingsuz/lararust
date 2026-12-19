@@ -185,6 +185,9 @@ pub(super) fn listeners(
         let shared = bodies.as_deref().and_then(shared_tail);
         let mut shared_code = None;
         for (index, fqcn) in listener.triggers.iter().enumerate() {
+            if matches!(inv.bindings.get(fqcn), Some(Binding::Hook(..))) {
+                continue;
+            }
             let short = inv.events.get(fqcn).map(|e| e.key.clone()).unwrap_or_else(|| fqcn.rsplit('\\').next().unwrap_or(fqcn).to_owned());
             let name = format!("{base}_on_{}", snake(&short));
             let mut item = Item {
@@ -261,7 +264,7 @@ pub(super) fn observers(schema: &Schema, inv: &Inventory, signatures: &BTreeMap<
     for observer in &inv.observers {
         let class = &observer.class;
         let info = unit_info(schema, class, "app/Observers");
-        for method in class.methods.iter().filter(|m| OBSERVER_METHODS.contains(&m.name.as_str())) {
+        for method in class.methods.iter().filter(|m| OBSERVER_METHODS.contains(&m.name.as_str()) && !super::hooks::handles(&m.name)) {
             let mut item = Item {
                 unit: class.name.clone(),
                 method: method.name.clone(),
