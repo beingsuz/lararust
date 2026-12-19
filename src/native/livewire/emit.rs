@@ -252,22 +252,45 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
             let fqcn = super::class::resolve(&class.class, name);
             !fqcn.starts_with("App\\") && !env.listened.contains(&fqcn)
         };
-        let mut known: BTreeMap<String, Callable> = BTreeMap::new();
-        let mut left = pending.clone();
-        loop {
-            let before = left.len();
-            left.retain(|func| match lower(env, &info, func, &silent, &known, &defaults, validatable, &probe, &records) {
-                Ok((_, callable)) => {
-                    known.insert(func.method.name.clone(), callable);
-                    false
+        let mut probe_info = info.clone();
+        let mut inferred = Vec::new();
+        for _ in 0..2 {
+            let mut known: BTreeMap<String, Callable> = BTreeMap::new();
+            let mut left = pending.clone();
+            loop {
+                let before = left.len();
+                left.retain(|func| match lower(env, &probe_info, func, &silent, &known, &defaults, validatable, &probe, &records) {
+                    Ok((_, callable)) => {
+                        known.insert(func.method.name.clone(), callable);
+                        false
+                    }
+                    Err(_) => true,
+                });
+                if left.is_empty() || left.len() == before {
+                    break;
                 }
-                Err(_) => true,
-            });
-            if left.is_empty() || left.len() == before {
+            }
+            let round = std::mem::take(&mut probe.borrow_mut().inferred);
+            let typed_before: BTreeSet<&String> = round.iter().map(|(f, _)| f).collect();
+            inferred.retain(|(f, _)| !typed_before.contains(f));
+            inferred.extend(round);
+            let mut learned = false;
+            for php in &to_infer {
+                let mut types: Vec<&Ty> = inferred.iter().filter(|(f, t)| f == php && *t != Ty::Infer && !matches!(t, Ty::Opt(inner) if **inner == Ty::Infer)).map(|(_, t)| t).collect();
+                types.dedup();
+                if let [ty] = types.as_slice()
+                    && matches!(ty, Ty::List(_) | Ty::Models(_))
+                    && probe_info.fields.get(php).is_none_or(|(_, t)| t != *ty)
+                {
+                    let rust = probe_info.fields.get(php).map_or_else(|| ident(&snake(php)), |(r, _)| r.clone());
+                    probe_info.fields.insert(php.clone(), (rust, (*ty).clone()));
+                    learned = true;
+                }
+            }
+            if !learned {
                 break;
             }
         }
-        let inferred = std::mem::take(&mut probe.borrow_mut().inferred);
         for php in &to_infer {
             let seen: Vec<Ty> = inferred.iter().filter(|(f, _)| f == php).map(|(_, t)| t.clone()).collect();
             let null = seen.iter().any(|t| matches!(t, Ty::Opt(inner) if **inner == Ty::Infer));
@@ -307,10 +330,19 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
                     info.wrapped.insert(php.clone(), "livewire::Records::from".into());
                     format!("livewire::Records<{}>", env.schema.path(model))
                 }
+                Ty::List(inner) if matches!(&**inner, Ty::Model(m) if env.schema.model(m).is_some_and(|i| i.is_model)) => {
+                    let Ty::Model(model) = &**inner else { unreachable!() };
+                    info.wrapped.insert(php.clone(), "livewire::RecordList::from".into());
+                    format!("livewire::RecordList<{}>", env.schema.path(model))
+                }
                 _ => ty.to_string(),
             };
             let view = match &ty {
                 Ty::Models(model) => Some(T::List(Box::new(T::Model(model.clone(), 0)))),
+                Ty::List(inner) if matches!(&**inner, Ty::Model(_)) => {
+                    let Ty::Model(model) = &**inner else { unreachable!() };
+                    Some(T::List(Box::new(T::Model(model.clone(), 0))))
+                }
                 Ty::Model(model) => Some(T::Model(model.clone(), 0)),
                 other => T::from_ty(other),
             };
@@ -372,6 +404,9 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
                 Ty::Other(t) if t.starts_with("livewire::Input<") => format!("self.{}.record()", f.rust),
                 Ty::Model(_) => format!("self.{}.get().ok_or_else(|| laravel::abort(404))?", f.rust),
                 Ty::Models(_) => format!("self.{}.all()", f.rust),
+                Ty::List(inner) if matches!(&**inner, Ty::Model(_)) => format!("&self.{}", f.rust),
+                Ty::Int(kind) if *kind != "i64" => format!("self.{} as i64", f.rust),
+                Ty::Opt(inner) if matches!(&**inner, Ty::Int(kind) if *kind != "i64") => format!("self.{}.map(|v| v as i64)", f.rust),
                 ty if ty.is_copy() => format!("self.{}", f.rust),
                 _ => format!("self.{}.clone()", f.rust),
             };
@@ -420,6 +455,10 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
                 (T::List(Box::new(T::Model(model, 0))), format!("{local}.items()"))
             }
             Ty::Models(model) => (T::List(Box::new(T::Model(model.clone(), 0))), format!("&{local}")),
+            Ty::List(inner) if matches!(&**inner, Ty::Model(_)) => {
+                let Ty::Model(model) = &**inner else { unreachable!() };
+                (T::List(Box::new(T::Model(model.clone(), 0))), format!("&{local}"))
+            }
             Ty::Model(model) => (T::Model(model.clone(), 0), format!("&{local}")),
             other => {
                 let t = T::from_ty(other).ok_or_else(|| Gap::Untyped(format!("view data {key} of type {other}")))?;
@@ -518,13 +557,16 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         items.push(format!("async fn boot(&mut self, cx: &mut Cx<'_>) -> laravel::Result<()> {{\n{}\n}}", indent(&boot.join("\n"), 1)));
     }
     if !realtime.is_empty() {
-        if methods.contains_key("updated") {
-            return Err(Gap::Unsupported("updated() together with #[Validate] properties".into()));
-        }
+        let own = methods.remove("updated").map(|code| {
+            items.push(rename_fn(&code, "updated", "after_update"));
+            "\n    self.after_update(cx, path, value).await?;"
+        });
         let fields: Vec<String> = realtime.iter().map(|f| rust_string(f)).collect();
+        let value = if own.is_some() { "value" } else { "_value" };
         items.push(format!(
-            "async fn updated(&mut self, cx: &mut Cx<'_>, path: &str, _value: &serde_json::Value) -> laravel::Result<()> {{\n    if matches!(path, {}) {{\n        cx.validate_only(&*self, path).await?;\n    }}\n    Ok(())\n}}",
-            fields.join(" | ")
+            "async fn updated(&mut self, cx: &mut Cx<'_>, path: &str, {value}: &serde_json::Value) -> laravel::Result<()> {{\n    if matches!(path, {}) {{\n        cx.validate_only(&*self, path).await?;\n    }}{}\n    Ok(())\n}}",
+            fields.join(" | "),
+            own.unwrap_or_default()
         ));
     }
     for (_, code) in methods {
@@ -555,7 +597,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     if !custom_default {
         derives.insert(0, "Default");
     }
-    let separate = validatable && (ruleset.dynamic() || !env.uploads.is_empty() || fields.iter().any(|f| matches!(f.typed.ty, Ty::Model(_)) || (!f.rules.is_empty() && f.rust.trim_start_matches("r#") != f.php)));
+    let separate = validatable && (ruleset.dynamic() || !env.uploads.is_empty() || fields.iter().any(|f| matches!(f.typed.ty, Ty::Model(_)) || f.typed.rust.starts_with("livewire::RecordList<") || (!f.rules.is_empty() && f.rust.trim_start_matches("r#") != f.php)));
     if validatable && !separate {
         derives.push("laravel::validation::Validate");
     }
@@ -620,6 +662,10 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     let mut record_models: BTreeSet<String> = records.iter().map(|r| r.model.clone()).collect();
     record_models.extend(fields.iter().filter_map(|f| match &f.typed.ty {
         Ty::Models(model) => Some(model.clone()),
+        Ty::List(inner) if f.typed.rust.starts_with("livewire::RecordList<") => match &**inner {
+            Ty::Model(model) => Some(model.clone()),
+            _ => None,
+        },
         Ty::Other(t) if t.starts_with("livewire::Input<") => t.trim_end_matches('>').rsplit("::").next().map(str::to_owned),
         _ => None,
     }));
@@ -1020,7 +1066,8 @@ fn lower(
         (prefix, field)
     });
     let is_hook = HOOKS.contains(&php);
-    if matches!(php, "updating" | "updated" | "hydrate" | "dehydrate" | "rendering" | "rendered" | "booted") {
+    let generic = matches!(php, "updating" | "updated") && matches!(method.params.as_slice(), [p] if p.ty.as_deref().is_none_or(|t| t == "string") && p.default.is_none());
+    if !generic && matches!(php, "updating" | "updated" | "hydrate" | "dehydrate" | "rendering" | "rendered" | "booted") {
         return Err(Gap::Unsupported(format!("the {php}() hook")));
     }
     let mut injected = BTreeMap::new();
@@ -1040,6 +1087,7 @@ fn lower(
                 Some(t) => param_ty(Some(t), &p.name)?,
                 None => info.fields.get(&property_hook.as_ref().map(|(_, f)| f.clone()).unwrap_or_default()).map(|(_, t)| t.clone()).ok_or_else(|| Gap::Untyped(format!("${}", p.name)))?.owned(),
             },
+            _ if generic => Ty::StrRef,
             _ => param_ty(p.ty.as_deref(), &p.name)?,
         };
         if p.default.is_some() {
@@ -1155,13 +1203,26 @@ fn lower(
     for p in &params {
         args.push(format!("{}: {}", p.rust, p.ty));
     }
+    if generic {
+        args.push("_value: &serde_json::Value".into());
+    }
     if property_hook.is_some() && params.len() > 1 {
         return Err(Gap::Unsupported("property hook with a key parameter".into()));
     }
     let ret_code = if ret == Ty::Unit { "()".to_owned() } else { ret.to_string() };
     let body: Vec<String> = prelude.into_iter().chain(lines).collect();
+    let body = drop_unused_narrowing(&body.join("\n"));
+    let body = vec![body];
     let code = format!("{vis}async fn {rust_name}({}) -> laravel::Result<{ret_code}> {{\n{}\n}}", args.join(", "), indent(&body.join("\n"), 1));
     let body_text = body.join("\n");
     let code = if body_text.contains("cx.") || body_text.contains("(cx") || body_text.contains(", cx") { code } else { code.replacen("cx: &mut Cx<'_>", "_cx: &mut Cx<'_>", 1) };
     Ok((code, Callable { rust: rust_name, params: params.iter().map(|p| p.ty.clone()).collect(), ret }))
+}
+
+fn drop_unused_narrowing(body: &str) -> String {
+    let unused = |line: &str| {
+        let name = line.trim_start().strip_prefix("let validated_").and_then(|rest| rest.split_once(" = ")).map(|(n, _)| format!("validated_{n}"));
+        name.is_some_and(|n| body.matches(n.as_str()).count() == 1)
+    };
+    body.lines().filter(|line| !unused(line)).collect::<Vec<_>>().join("\n")
 }

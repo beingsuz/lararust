@@ -88,14 +88,15 @@ impl<'a> Views<'a> {
                 continue;
             }
             if let Source::Lowered(code, _) = &node.source {
-                args.push(code.clone());
+                let records = matches!(&node.ty, super::super::views::context::T::List(inner) if matches!(**inner, super::super::views::context::T::Model(..)));
+                args.push(if records { format!("&{code}") } else { code.clone() });
                 continue;
             }
             needs_user |= uses_user(&closure.tree, id);
             let root = roots.iter().find(|r| crate::naming::snake(&r.php) == *key).ok_or_else(|| Gap::Untyped(format!("${key}")))?;
             args.push(root.arg.clone());
         }
-        if needs_user || emitted.needs_user {
+        if (needs_user || emitted.needs_user) && !emitted.params.iter().any(|k| k == "auth_user") {
             args.push("auth_user".into());
         }
         if emitted.needs_session {

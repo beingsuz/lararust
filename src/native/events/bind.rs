@@ -430,7 +430,7 @@ fn where_has(ctx: &mut Ctx<'_>, q: &V, model: &str, rel: &str, c: &super::ast::C
     for (column, val) in wheres.iter().rev() {
         let (field, ty) = related.field(column).ok_or_else(|| Gap::Unbound(format!("{}::${column}", related.name)))?;
         let v = ctx.expr(val, Some(&ty))?;
-        let v = ctx.coerce(v, &ty)?;
+        let v = ctx.insert_value(v, &ty, &related.name, column)?;
         tests.push(format!("{}::{field}.eq({})", related.name, owned(&v)));
     }
     ctx.uses.insert(ctx.schema.path(&related.name));

@@ -153,6 +153,16 @@ pub fn json_column_text(value: &serde_json::Value) -> laravel::Result<Option<Str
     }
 }
 
+pub fn compare_decimal_text(left: &laravel::numeric::Decimal, right: Option<&str>) -> std::cmp::Ordering {
+    match right.map(str::trim) {
+        None => (!left.is_zero()).cmp(&false),
+        Some(text) => match text.parse::<laravel::numeric::Decimal>() {
+            Ok(number) => left.cmp(&number),
+            Err(_) => left.to_string().as_str().cmp(text),
+        },
+    }
+}
+
 pub fn storage_url(path: &str) -> String {
     format!(\"/storage/{}\", path.trim_start_matches('/').trim_start_matches(\"public/\"))
 }

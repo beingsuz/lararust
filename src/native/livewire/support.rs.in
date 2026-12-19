@@ -11,16 +11,7 @@ pub struct Layout {
     pub image: Option<String>,
 }
 
-#[derive(Debug)]
-pub struct DisplayException(pub String);
-
-impl std::fmt::Display for DisplayException {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for DisplayException {}
+pub use crate::support::DisplayException;
 
 #[derive(Serialize, Deserialize)]
 struct Notification {

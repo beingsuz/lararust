@@ -237,10 +237,18 @@ impl Env<'_> {
             Ok(l) => l,
             Err(gap) => return Some(Err(gap)),
         };
-        let ty = T::from_ty(&lowered.ty)?;
+        let records = match (&lowered.ty, parent) {
+            (super::super::ty::Ty::Models(model), None) => Some(T::List(Box::new(T::Model(model.clone(), 0)))),
+            _ => None,
+        };
+        let ty = match records {
+            Some(list) => list,
+            None => T::from_ty(&lowered.ty)?,
+        };
         self.mapped += 1;
         let key = format!("computed_{}", self.mapped);
-        self.tree.add(parent, &key, Source::Lowered(lowered.code, lowered.session), ty.clone());
+        let id = self.tree.add(parent, &key, Source::Lowered(lowered.code, lowered.session), ty.clone());
+        let ty = retarget(&ty, id);
         if parent.is_none() {
             self.tree.used.insert(key.clone());
         }

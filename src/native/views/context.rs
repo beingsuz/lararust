@@ -209,7 +209,7 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
         }
         inits.push(format!("{field}: {init}"));
     }
-    if needs_user {
+    if needs_user && !keys.iter().any(|k| k == "auth_user") {
         params.push("auth_user: Option<&crate::models::User>".into());
     }
     if needs_session {
