@@ -43,6 +43,41 @@ const EDITS: &[(&str, &str, &str)] = &[
         "mod php_json;\nmod temporal;\npub use self::temporal::{set_storage_time_zone, storage_time_zone};\n",
     ),
     (
+        "src/db/driver/mysql.rs",
+        "            wrapper.execute_simple(\"SET time_zone = '+00:00'\").await?;\n",
+        "            if let Some(zone) = std::env::var(\"DB_SESSION_TIME_ZONE\").ok().filter(|zone| !zone.is_empty()) {\n                wrapper.execute_simple(&format!(\"SET time_zone = '{}'\", zone.replace('\\'', \"\"))).await?;\n            }\n",
+    ),
+    (
+        "src/db/driver/mysql.rs",
+        "                let dt = Offset::UTC.to_datetime(truncated);\n",
+        "                let dt = crate::db::storage_time_zone().to_datetime(truncated);\n",
+    ),
+    (
+        "src/db/driver/mysql.rs",
+        "        Ok(Offset::UTC.to_timestamp(dt)?)\n",
+        "        Ok(crate::db::storage_time_zone().to_timestamp(dt)?)\n",
+    ),
+    (
+        "src/db/driver/postgres.rs",
+        "                let micros = timestamp_to_pg_micros(*ts, self.time_precision)?;\n",
+        "                let micros = if *ty == Type::TIMESTAMP {\n                    datetime_to_pg_micros(crate::db::storage_time_zone().to_datetime(*ts), self.time_precision)?\n                } else {\n                    timestamp_to_pg_micros(*ts, self.time_precision)?\n                };\n",
+    ),
+    (
+        "src/db/driver/postgres.rs",
+        "            return Err(type_mismatch(\"Timestamp\", ty));\n        }\n        let micros = read_i64(bytes)?;\n        pg_micros_to_timestamp(micros)\n",
+        "            return Err(type_mismatch(\"Timestamp\", ty));\n        }\n        let micros = read_i64(bytes)?;\n        if *ty == Type::TIMESTAMP {\n            return Ok(crate::db::storage_time_zone().to_timestamp(pg_micros_to_datetime(micros)?)?);\n        }\n        pg_micros_to_timestamp(micros)\n",
+    ),
+    (
+        "src/db/driver/mysql.rs",
+        "            MyValue::Bytes(bytes) if matches!(col, ColumnType::MYSQL_TYPE_FLOAT | ColumnType::MYSQL_TYPE_DOUBLE) => {\n",
+        "            MyValue::Int(n) => Ok(*n as f64),\n            MyValue::UInt(n) => Ok(*n as f64),\n            MyValue::Bytes(bytes) if matches!(col, ColumnType::MYSQL_TYPE_FLOAT | ColumnType::MYSQL_TYPE_DOUBLE | ColumnType::MYSQL_TYPE_DECIMAL | ColumnType::MYSQL_TYPE_NEWDECIMAL) => {\n",
+    ),
+    (
+        "src/db/driver/postgres.rs",
+        "            _ => Err(type_mismatch(\"f64\", ty)),\n",
+        "            Type::NUMERIC => Ok(self.decode_decimal(index)?.to_string().parse()?),\n            Type::INT2 | Type::INT4 | Type::INT8 => Ok(self.decode_i64(index)? as f64),\n            _ => Err(type_mismatch(\"f64\", ty)),\n",
+    ),
+    (
         "src/db/value.rs",
         "            Self::Value(value) => value.to_string(),\n",
         "            Self::Value(value) => super::php_json::encode(value),\n",
