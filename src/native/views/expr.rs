@@ -376,7 +376,14 @@ impl Env<'_> {
             "/" => ("/", T::Float),
             other => return Err(Gap::Unsupported(format!("operator {other}"))),
         };
-        Ok(Out::op(format!("{} {jinja} {}", a.wrapped(), b.wrapped()), ty))
+        let numeric = |o: &Out| matches!(o.ty.base(), T::Int | T::Float);
+        let literal = |o: &Out| o.ty == T::Str && o.code.starts_with('"') && o.code.trim_matches('"').parse::<f64>().is_ok();
+        let (left, right) = match (jinja, numeric(&a), numeric(&b)) {
+            ("==" | "!=", true, false) if literal(&b) && op != "===" && op != "!==" => (a.wrapped(), b.code.trim_matches('"').to_owned()),
+            ("==" | "!=", false, true) if literal(&a) && op != "===" && op != "!==" => (a.code.trim_matches('"').to_owned(), b.wrapped()),
+            _ => (a.wrapped(), b.wrapped()),
+        };
+        Ok(Out::op(format!("{left} {jinja} {right}"), ty))
     }
 }
 
