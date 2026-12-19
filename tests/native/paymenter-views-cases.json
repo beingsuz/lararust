@@ -873,5 +873,64 @@
     }
    ]
   }
+ },
+ {
+  "name": "component button.danger and button.secondary",
+  "blade": "<x-button.danger type=\"button\" class=\"w-auto\">Delete {{ $what }}</x-button.danger><x-button.secondary wire:click=\"back\">Back</x-button.secondary>",
+  "data": {
+   "what": "<server>"
+  }
+ },
+ {
+  "name": "component confirmation and notification",
+  "blade": "<x-confirmation /><x-notification />",
+  "data": {}
+ },
+ {
+  "name": "component dropdown with named slots",
+  "blade": "<x-dropdown width=\"w-60\" :showArrow=\"false\"><x-slot:trigger>Menu</x-slot:trigger><x-slot:content><a href=\"/a\">A &amp; B</a></x-slot:content></x-dropdown>",
+  "data": {}
+ },
+ {
+  "name": "component form.textarea",
+  "blade": "<x-form.textarea name=\"bio\" label=\"About you\" placeholder=\"Say hi\" required rows=\"4\" />",
+  "data": {}
+ },
+ {
+  "name": "component form.toggle",
+  "blade": "<x-form.toggle id=\"news\" label=\"Newsletter\" wire:model=\"news\" :disabled=\"$off\" />",
+  "data": {
+   "off": true
+  }
+ },
+ {
+  "name": "component modal",
+  "blade": "<x-modal title=\"Pay invoice\" :open=\"true\" width=\"max-w-xl\">Body {{ $n }}</x-modal>",
+  "data": {
+   "n": 3
+  }
+ },
+ {
+  "name": "component navigation.footer and theme-toggle",
+  "blade": "<x-navigation.footer /><x-theme-toggle />",
+  "settings": {
+   "theme": "default"
+  },
+  "data": {}
+ },
+ {
+  "name": "component navigation.link",
+  "blade": "<x-navigation.link href=\"http://localhost/services\" class=\"p-3\">Services</x-navigation.link><x-navigation.link href=\"http://localhost\" :spa=\"false\">Home</x-navigation.link>",
+  "data": {}
+ },
+ {
+  "name": "component card icons",
+  "blade": "<x-icons.american-express class=\"h-6\" /> <x-icons.amex class=\"h-6\" /> <x-icons.bancontact class=\"h-6\" /> <x-icons.bank-debit class=\"h-6\" /> <x-icons.discover class=\"h-6\" /> <x-icons.ideal class=\"h-6\" /> <x-icons.mastercard class=\"h-6\" /> <x-icons.paypal class=\"h-6\" /> <x-icons.sepa class=\"h-6\" /> <x-icons.sofort class=\"h-6\" /> <x-icons.visa class=\"h-6\" />",
+  "data": {}
+ },
+ {
+  "name": "component impersonating without a session",
+  "blade": "<x-impersonating />",
+  "data": {}
  }
 ]

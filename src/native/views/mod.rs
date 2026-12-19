@@ -232,6 +232,17 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             report.files.push(Outcome { view: view.clone(), kind: kind.clone(), result: Ok(lines) });
             continue;
         }
+        if kind.starts_with("stored") {
+            let root = view.rsplit_once('.').map(|(r, _)| r.to_owned()).unwrap_or_default();
+            let rendered = view.starts_with("settings.") || report.roots.iter().any(|r| r.view == root && r.result.is_ok());
+            let result = if rendered {
+                Ok(lib.source(view).map_or(0, |s| s.lines().count()))
+            } else {
+                Err(Gap::Pending("its notification was not converted".into()))
+            };
+            report.files.push(Outcome { view: view.clone(), kind: format!("{kind}, rendered at run time"), result });
+            continue;
+        }
         let result = if kind == "anonymous component" || kind == "mail" {
             standalone(lib, schema, sigs, view, &facts).map(|(text, tree)| {
                 if let Some(&id) = tree.roots.get("ambient") {
