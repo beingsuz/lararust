@@ -35,9 +35,7 @@ fn shown(v: &V) -> Result<String, Gap> {
 }
 
 pub fn translate(ctx: &mut Ctx<'_>, args: &[Arg]) -> Option<Result<V, Gap>> {
-    let Some(Arg { value: Expr::Str(key), .. }) = args.first() else {
-        return Some(Err(Gap::Unsupported("__() with a computed key".into())));
-    };
+    let Some(Arg { value: Expr::Str(key), .. }) = args.first() else { return None };
     Some((|| {
         let mut pairs = Vec::new();
         match args.get(1).map(|a| &a.value) {
