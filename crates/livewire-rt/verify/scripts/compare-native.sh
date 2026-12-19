@@ -3,8 +3,8 @@ flow="$1"; php="$2"; rust="$3"; php_db="$4"; rust_db="$5"; query="$6"
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
-NODE_PATH=/usr/lib/node_modules node "$here/$flow" "$php" > "$out/php.json"
-NODE_PATH=/usr/lib/node_modules node "$here/$flow" "$rust" > "$out/rust.json"
+NODE_PATH=/usr/lib/node_modules node "$here/$flow" "$php" "$php_db" > "$out/php.json"
+NODE_PATH=/usr/lib/node_modules node "$here/$flow" "$rust" "$rust_db" > "$out/rust.json"
 python3 - "$out" <<'PY'
 import json, sys
 php = json.load(open(sys.argv[1] + '/php.json')); rust = json.load(open(sys.argv[1] + '/rust.json'))

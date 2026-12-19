@@ -41,6 +41,7 @@ php_copy() {
     cp -r "$verify/php/themes/default/views/probe" "$1/themes/default/views/"
     cat "$verify/php/routes.php" >> "$1/routes/web.php"
     sed -i "s#^DB_DATABASE=.*#DB_DATABASE=$2#; s#^CACHE_STORE=.*#CACHE_STORE=file#; s#^SESSION_DRIVER=.*#SESSION_DRIVER=file#" "$1/.env"
+    grep -q "^MAIL_MAILER=" "$1/.env" || echo "MAIL_MAILER=log" >> "$1/.env"
     mkdir -p "$1/storage/framework/sessions" "$1/storage/framework/cache/data" "$1/storage/app"
 }
 
@@ -159,6 +160,7 @@ client() {
         for f in $(sqlite3 "$work/${side%%:*}.sqlite" "select path from ticket_message_attachments order by id"); do sha1sum < "$work/${side#*:}/$f"; done > "$work/client-${side%%:*}.sha"
     done
     if cmp -s "$work/client-php.sha" "$work/client-rust.sha"; then echo "stored files: SAME" >> "$work/client.js.txt"; else echo "stored files: DIFF" >> "$work/client.js.txt"; fi
+    flow account.js "select id, email, email_verified_at is not null, tfa_secret is not null from users where id >= 2 order by id; select user_id, subject, \"to\" from email_logs where subject not like 'New login%' order by id;" "$verify/db/account.sql"
 }
 
 stack() {
@@ -203,7 +205,7 @@ summary() {
         echo "stack ($work/stack.txt):"
         sed 's/^/  /' "$work/stack.txt"
     fi
-    for f in flow.js flow-native.js flow-expired.js client.js; do
+    for f in flow.js flow-native.js flow-expired.js client.js account.js; do
         echo "browser $f ($work/$f.txt):"
         if grep -q "^steps " "$work/$f.txt"; then
             grep -E "^steps |^database rows|^stored files" "$work/$f.txt" | sed 's/^/  /'
