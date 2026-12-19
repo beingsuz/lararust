@@ -774,6 +774,7 @@ pub fn prepare_all(schema: &mut Schema, exts: &mut [Ext]) -> Vec<Class> {
             m.body = decode_calls(&m.body, &helpers);
             shapes::infer(&ext.name, m, &mut defs);
             m.body = map_stmts(&m.body, &mut guard_reads);
+            m.body = try_assigns(&m.body);
         }
         for def in &defs {
             let mut info = ModelInfo { name: def.name.clone(), dir: JSON_DIR.into(), plain: true, ..Default::default() };
@@ -828,6 +829,17 @@ pub fn intercept(ctx: &mut super::lower::Ctx<'_>, e: &Expr, want: Option<&Ty>) -
         && ctx.schema.model(name).is_some_and(|i| i.plain)
     {
         return Some(struct_literal(ctx, items, name));
+    }
+    if let (Expr::Array(items), Some(ty @ (Ty::List(_) | Ty::Map(..)))) = (e, want)
+        && items.is_empty()
+    {
+        let code = if matches!(ty, Ty::List(_)) { "Vec::new()" } else { "indexmap::IndexMap::new()" };
+        return Some(Ok(value(code.into(), ty.clone())));
+    }
+    if let Expr::Call(name, args) = e
+        && name == TRY
+    {
+        return Some(attempt(ctx, args, want));
     }
     if ctx.model.dir.starts_with("extensions/")
         && let Some(done) = relations::intercept(ctx, e)
@@ -1629,15 +1641,13 @@ fn ends_in_exit(stmts: &[Stmt]) -> bool {
 
 fn hoist_try_return(stmts: Vec<Stmt>) -> Vec<Stmt> {
     let mut out = Vec::new();
-    let last = stmts.len().saturating_sub(1);
-    for (i, stmt) in stmts.into_iter().enumerate() {
+    for stmt in stmts {
         match stmt {
-            Stmt::Try(mut body, catches)
-                if i == last && matches!(body.last(), Some(Stmt::Return(_))) && catches.iter().all(|(_, _, b)| ends_in_exit(b)) =>
-            {
+            Stmt::Try(mut body, catches) if matches!(body.last(), Some(Stmt::Return(_))) && catches.iter().all(|(_, _, b)| ends_in_exit(b)) => {
                 let ret = body.pop();
                 out.push(Stmt::Try(body, catches));
                 out.extend(ret);
+                break;
             }
             other => out.push(other),
         }
@@ -1690,5 +1700,69 @@ fn record_audit(ctx: &mut super::lower::Ctx<'_>, args: &[Arg]) -> Result<super::
     Ok(value(
         format!("crate::extensions::record_audit({}, {}.{key}, {}, {old}, {new}).await?", rust_string(&fqcn), wrap(&v), rust_string(event)),
         Ty::Unit,
+    ))
+}
+
+pub const TRY: &str = "__try";
+
+fn caught_value(var: &str, catches: &[(Vec<String>, Option<String>, Vec<Stmt>)]) -> Option<Expr> {
+    let [(types, binding, handler)] = catches else { return None };
+    if !types.iter().all(|t| matches!(t.rsplit('\\').next().unwrap_or(t), "Exception" | "Throwable")) {
+        return None;
+    }
+    if let Some(b) = binding
+        && count_var(handler, b) > 0
+    {
+        return None;
+    }
+    match handler.as_slice() {
+        [Stmt::Expr(throw @ Expr::Throw(_))] => Some(throw.clone()),
+        [Stmt::Expr(Expr::Assign(target, value))] if matches!(&**target, Expr::Var(v) if v == var) => Some((**value).clone()),
+        [Stmt::Try(body, inner)] => try_value(var, body, inner),
+        _ => None,
+    }
+}
+
+fn try_value(var: &str, body: &[Stmt], catches: &[(Vec<String>, Option<String>, Vec<Stmt>)]) -> Option<Expr> {
+    let [Stmt::Expr(Expr::Assign(target, value))] = body else { return None };
+    if !matches!(&**target, Expr::Var(v) if v == var) {
+        return None;
+    }
+    let fallback = caught_value(var, catches)?;
+    Some(Expr::Call(TRY.into(), vec![Arg { name: None, value: (**value).clone() }, Arg { name: None, value: fallback }]))
+}
+
+fn try_assigns(stmts: &[Stmt]) -> Vec<Stmt> {
+    stmts
+        .iter()
+        .map(|s| match s {
+            Stmt::Try(body, catches) => {
+                if let [Stmt::Expr(Expr::Assign(target, _))] = body.as_slice()
+                    && let Expr::Var(var) = &**target
+                    && let Some(value) = try_value(var, body, catches)
+                {
+                    return Stmt::Expr(Expr::Assign(target.clone(), Box::new(value)));
+                }
+                s.clone()
+            }
+            Stmt::If(arms, o) => Stmt::If(arms.iter().map(|(c, b)| (c.clone(), try_assigns(b))).collect(), o.as_ref().map(|o| try_assigns(o))),
+            other => other.clone(),
+        })
+        .collect()
+}
+
+fn attempt(ctx: &mut super::lower::Ctx<'_>, args: &[Arg], want: Option<&Ty>) -> Result<super::lower::V, Gap> {
+    let [first, fallback] = args else { return Err(Gap::Unsupported("try value".into())) };
+    let (async_before, fallible_before) = (ctx.is_async, ctx.fallible);
+    let v = ctx.expr(&first.value, want)?;
+    ctx.is_async = async_before || ctx.is_async;
+    ctx.fallible = fallible_before;
+    let ty = v.ty.clone();
+    let other = ctx.expr(&fallback.value, Some(&ty))?;
+    let other = if other.code.starts_with("return ") { other } else { ctx.coerce(other, &ty)? };
+    let other_code = if other.code.starts_with("return ") { format!("{{ {} }}", other.code) } else { owned(&other) };
+    Ok(value(
+        format!("match async {{ Ok::<_, laravel::Error>({}) }}.await {{\n    Ok(value) => value,\n    Err(_) => {other_code},\n}}", owned(&v)),
+        ty.owned(),
     ))
 }
