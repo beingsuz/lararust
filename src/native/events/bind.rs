@@ -183,6 +183,7 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
             };
             let info = ctx.schema.model(&model).filter(|i| i.is_model)?;
             let Some((field, ty)) = info.field(column) else { return Some(Err(Gap::Unbound(format!("{model}::${column}")))) };
+            let nullable = ty.is_opt();
             let inner_ty = match ty {
                 Ty::Opt(inner) => *inner,
                 other => other,
@@ -192,8 +193,13 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
                 let v = ctx.coerce(v, &inner_ty)?;
                 ctx.is_async = true;
                 ctx.fallible = true;
-                let op = if name == "increment" { "+=" } else { "-=" };
-                Ok(value(format!("{{\n    let mut target = {target};\n    laravel::model::update!(target {{ {field} {op} {} }}).await?;\n}}", owned(&v)), Ty::Unit))
+                let op = if name == "increment" { "+" } else { "-" };
+                let write = if nullable {
+                    format!("{field}: Some(target.{field}.clone().unwrap_or_default() {op} {})", owned(&v))
+                } else {
+                    format!("{field} {op}= {}", owned(&v))
+                };
+                Ok(value(format!("{{\n    let mut target = {target};\n    laravel::model::update!(target {{ {write} }}).await?;\n}}"), Ty::Unit))
             })())
         }
         Expr::Method(recv, name, args) if matches!(name.as_str(), "whereIn" | "whereNotIn") && matches!(args.as_slice(), [Arg { value: Expr::Str(_), .. }, _]) => {
@@ -271,7 +277,9 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
             if rel.kind == "MorphTo" {
                 return None;
             }
-            Some(Ok(value(format!("{base}.{}()", rel.field), Ty::Query(rel.related))))
+            let call = format!("{base}.{}()", rel.field);
+            let call = if matches!(rel.kind.as_str(), "HasMany" | "HasOne" | "MorphMany" | "MorphOne" | "BelongsTo") { call } else { format!("laravel::db::Builder::clone(&{call})") };
+            Some(Ok(value(call, Ty::Query(rel.related))))
         }
         Expr::Call(f, args) if f == MORPH_AS => {
             let [Arg { value: Expr::Prop(owner, rel, _), .. }, Arg { value: Expr::Str(class), .. }] = args.as_slice() else { return None };
