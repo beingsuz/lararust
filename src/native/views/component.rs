@@ -134,6 +134,7 @@ impl Converter<'_, '_> {
             scope.insert(var.clone(), T::Html);
             passed.insert(var);
         }
+        let outer_sets = self.env.sets.replace(Vec::new());
         let mut given: Vec<&Attr> = attrs.iter().collect();
         if component.props.is_empty() && !component.icon {
             for attr in attrs {
@@ -211,6 +212,7 @@ impl Converter<'_, '_> {
                 scope.insert(var, T::Opt(Box::new(T::Mixed)));
             }
         }
+        sets.insert_str(0, &std::mem::replace(&mut self.env.sets, outer_sets).unwrap_or_default().concat());
         let saved = std::mem::replace(&mut self.env.scopes, vec![scope]);
         let saved_roots = self.hide_roots();
         let result = self.view(&component.view);

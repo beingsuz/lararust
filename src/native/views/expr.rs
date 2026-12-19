@@ -37,6 +37,8 @@ pub struct Env<'a> {
     pub helpers: &'a mut BTreeSet<String>,
     pub mixed_vars: bool,
     pub facts: &'a Facts,
+    pub sets: Option<Vec<String>>,
+    pub mapped: usize,
 }
 
 #[derive(Debug, Default)]
@@ -153,6 +155,16 @@ impl Env<'_> {
                         Ok(Out::op(format!("{} or {}", a.wrapped(), o.wrapped()), a.ty))
                     }
                 }
+            }
+            Expr::Index(base, Some(key)) if matches!(&**base, Expr::Method(_, name, args) if name == "firstWhere" && args.len() == 2) => {
+                let Expr::Method(list, _, args) = &**base else { unreachable!() };
+                let found = self.first_where(list, args)?;
+                let k = self.expr(key)?;
+                let ty = match found.ty.base() {
+                    T::Map(inner) => T::Opt(inner.clone()),
+                    _ => T::Mixed,
+                };
+                Ok(Out::new(format!("({}|map(attribute={})|first)", found.code, k.code), ty))
             }
             Expr::Index(base, Some(key)) => {
                 let b = self.expr(base)?;
@@ -416,6 +428,12 @@ impl Env<'_> {
                 };
                 Ok(Out::new(format!("({}|{test}|list)", base.wrapped()), T::List(inner)))
             }
+            (T::List(_), "values" | "toArray" | "all") if args.is_empty() => Ok(base),
+            (T::List(_), "firstWhere") if args.len() == 2 => {
+                let found = self.first_where(recv, args)?;
+                Ok(Out::op(format!("{}|first", found.code), T::Opt(Box::new(found.ty.base().clone()))))
+            }
+            (T::List(inner), "map") => self.mapped(&base, &inner, args),
             (T::List(_), "count") => Ok(Out::op(format!("{}|length", base.wrapped()), T::Int)),
             (T::List(_), "isEmpty") => Ok(Out::op(format!("{}|length == 0", base.wrapped()), T::Bool)),
             (T::List(_), "isNotEmpty") => Ok(Out::op(format!("{}|length > 0", base.wrapped()), T::Bool)),
@@ -434,6 +452,32 @@ impl Env<'_> {
             (T::Mixed, _) => Err(Gap::Untyped(format!("->{name}() on an untyped value"))),
             (other, _) => Err(Gap::Unsupported(format!("->{name}() on {other:?}"))),
         }
+    }
+
+    fn first_where(&mut self, list: &Expr, args: &[Arg]) -> R {
+        let base = self.expr(list)?;
+        let T::List(inner) = base.ty.base().clone() else { return Err(Gap::Untyped("->firstWhere() on a value that is not a list".into())) };
+        let key = self.literal_arg(args, 0, "firstWhere() key")?;
+        let value = self.expr(&args[1].value)?;
+        Ok(Out::new(format!("{}|selectattr({}, \"eq\", {})", base.wrapped(), string(&key), value.wrapped()), *inner))
+    }
+
+    fn mapped(&mut self, base: &Out, inner: &T, args: &[Arg]) -> R {
+        let [Arg { value: Expr::Closure(closure), .. }] = args else { return Err(Gap::Unsupported("->map() without a closure in a view".into())) };
+        let ([param], ast::Body::Expr(body)) = (closure.params.as_slice(), &closure.body) else { return Err(Gap::Unsupported("->map() closure shape in a view".into())) };
+        if self.sets.is_none() {
+            return Err(Gap::Unsupported("->map() outside an echo or a component attribute".into()));
+        }
+        let var = Self::var_name(&param.name);
+        self.scopes.push(BTreeMap::from([(var.clone(), inner.clone())]));
+        let value = self.expr(body);
+        self.scopes.pop();
+        let value = value?;
+        self.mapped += 1;
+        let ns = format!("mapped_{}", self.mapped);
+        let set = format!("{{% set {ns} = namespace(items=[]) %}}{{% for {var} in {} %}}{{% set {ns}.items = {ns}.items + [{}] %}}{{% endfor %}}", base.wrapped(), value.code);
+        self.sets.get_or_insert_with(Vec::new).push(set);
+        Ok(Out::new(format!("{ns}.items"), T::List(Box::new(value.ty))))
     }
 
     pub fn defined(&mut self, e: &Expr) -> Result<String, Gap> {

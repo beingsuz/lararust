@@ -125,8 +125,11 @@ impl Converter<'_, '_> {
         {
             return self.dynamic_render(args);
         }
-        let v = self.env.expr(&e)?;
-        Ok(match (v.ty.base(), raw) {
+        let outer = self.env.sets.replace(Vec::new());
+        let v = self.env.expr(&e);
+        let sets = std::mem::replace(&mut self.env.sets, outer).unwrap_or_default().concat();
+        let v = v?;
+        Ok(sets + &match (v.ty.base(), raw) {
             (T::Bool, _) => format!("{{{{ \"1\" if {} else \"\" }}}}", v.wrapped()),
             (T::Float, _) => format!("{{{{ {}|php_float }}}}", v.wrapped()),
             (T::Attrs, _) => format!("{{{{ {}|attributes_html }}}}", v.wrapped()),

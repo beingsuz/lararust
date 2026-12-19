@@ -171,9 +171,17 @@ impl Env<'_> {
                 let read = match key.as_str() {
                     "app.name" => Out::new("app_name", T::Str),
                     "app.url" => Out::new("app_url", T::Str),
+                    "app.locale" => {
+                        self.helpers.insert("locale".into());
+                        Out::new("locale()", T::Str)
+                    }
                     _ => match (key.strip_prefix("settings."), self.facts.config.get(&key)) {
                         (Some(setting), _) => self.setting(setting)?,
-                        (None, Some(literal)) => Out::new(literal.clone(), if literal.starts_with('[') { T::List(Box::new(T::Str)) } else { T::Str }),
+                        (None, Some(literal)) => Out::new(literal.clone(), match literal.chars().next() {
+                            Some('[') => T::List(Box::new(T::Str)),
+                            Some('{') => T::Map(Box::new(T::Str)),
+                            _ => T::Str,
+                        }),
                         (None, None) => return Err(Gap::Unbound(format!("config('{key}')"))),
                     },
                 };
@@ -216,6 +224,17 @@ impl Env<'_> {
             "count" => {
                 let v = arg(self, 0)?;
                 Ok(Out::op(format!("{}|length", v.wrapped()), T::Int))
+            }
+            "collect" if args.len() == 1 => {
+                let v = arg(self, 0)?;
+                match v.ty.base() {
+                    T::List(_) => Ok(v),
+                    other => Err(Gap::Untyped(format!("collect() of {other:?}"))),
+                }
+            }
+            "json_encode" if args.len() == 1 => {
+                let v = arg(self, 0)?;
+                Ok(Out::op(format!("{}|json_encode", v.wrapped()), T::Str))
             }
             "in_array" => {
                 let needle = arg(self, 0)?;

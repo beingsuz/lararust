@@ -45,6 +45,7 @@ impl T {
             Ty::Date => T::Date,
             Ty::Opt(inner) => T::Opt(Box::new(T::from_ty(inner)?)),
             Ty::List(inner) => T::List(Box::new(T::from_ty(inner)?)),
+            Ty::Map(key, value) if key.is_str() => T::Map(Box::new(T::from_ty(value)?)),
             Ty::Json => T::Mixed,
             _ => return None,
         })

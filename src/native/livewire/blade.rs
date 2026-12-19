@@ -18,6 +18,11 @@ pub fn directive(conv: &mut Converter, c: &mut Cursor, name: &str, args: Option<
         "this" => Ok("window.Livewire.find('{{ livewire.id }}')".into()),
         "entangle" => match parse(args.unwrap_or_default())? {
             Expr::Str(property) => Ok(format!("window.Livewire.find('{{{{ livewire.id }}}}').entangle('{}')", property.replace('\'', "\\'"))),
+            Expr::Method(attrs, wire, wargs) if wire == "wire" && matches!(&*attrs, Expr::Var(v) if v == "attributes") => {
+                let [Arg { value: Expr::Str(name), .. }] = wargs.as_slice() else { return Err(Gap::Unsupported("@entangle of a computed wire directive".into())) };
+                let directive = format!("attrs.wire({})", string(name));
+                Ok(format!("window.Livewire.find('{{{{ livewire.id }}}}').entangle('{{{{ {directive}.value }}}}'){{{{ \".live\" if \"live\" in {directive}.modifiers else \"\" }}}}"))
+            }
             _ => Err(Gap::Unsupported("@entangle of a computed property name".into())),
         },
         "island" => {

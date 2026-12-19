@@ -85,6 +85,10 @@ fn literal(e: &super::ast::Expr) -> Option<String> {
         Expr::Array(items) if items.iter().all(|(k, _)| k.is_none()) => {
             format!("[{}]", items.iter().map(|(_, v)| literal(v)).collect::<Option<Vec<_>>>()?.join(", "))
         }
+        Expr::Array(items) if !items.is_empty() && items.iter().all(|(k, v)| matches!(k, Some(Expr::Str(_))) && matches!(v, Expr::Str(_))) => {
+            let pairs: Vec<String> = items.iter().filter_map(|(k, v)| Some(format!("{}: {}", literal(k.as_ref()?)?, literal(v)?))).collect();
+            format!("{{{}}}", pairs.join(", "))
+        }
         _ => return None,
     })
 }
@@ -109,7 +113,7 @@ pub(crate) fn convert_root(
         let _ = id;
     }
     let mut helpers = BTreeSet::new();
-    let env = Env { schema, sigs, tree: &mut tree, scopes: vec![scope], helpers: &mut helpers, mixed_vars: mixed, facts };
+    let env = Env { schema, sigs, tree: &mut tree, scopes: vec![scope], helpers: &mut helpers, mixed_vars: mixed, facts, sets: None, mapped: 0 };
     let mut converter = Converter { lib, env, outputs: BTreeMap::new(), stack: Vec::new(), blocks: Vec::new() };
     for view in views {
         converter.view(view)?;
