@@ -3,7 +3,7 @@ use super::super::events::{map_expr, map_stmts};
 
 pub fn rewrite(mut class: Class) -> Class {
     for method in &mut class.methods {
-        method.body = split_arrays(&map_stmts(&method.body, &mut fold));
+        method.body = hoist_conditions(&split_arrays(&map_stmts(&method.body, &mut fold)));
     }
     class
 }
@@ -102,4 +102,25 @@ fn split_arrays(body: &[Stmt]) -> Vec<Stmt> {
         return out;
     }
     body.to_vec()
+}
+
+fn hoist_conditions(body: &[Stmt]) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    for stmt in body {
+        match stmt {
+            Stmt::If(arms, otherwise) => {
+                let mut arms: Vec<(Expr, Vec<Stmt>)> = arms.iter().map(|(c, b)| (c.clone(), hoist_conditions(b))).collect();
+                if let Some((Expr::Assign(target, value), _)) = arms.first()
+                    && matches!(&**target, Expr::Var(_))
+                {
+                    out.push(Stmt::Expr(Expr::Assign(target.clone(), value.clone())));
+                    arms[0].0 = (**target).clone();
+                }
+                out.push(Stmt::If(arms, otherwise.as_ref().map(|b| hoist_conditions(b))));
+            }
+            Stmt::Foreach(subject, key, value, inner) => out.push(Stmt::Foreach(subject.clone(), key.clone(), value.clone(), hoist_conditions(inner))),
+            other => out.push(other.clone()),
+        }
+    }
+    out
 }

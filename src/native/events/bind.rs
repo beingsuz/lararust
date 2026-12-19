@@ -396,24 +396,40 @@ fn where_has(ctx: &mut Ctx<'_>, q: &V, model: &str, rel: &str, c: &super::ast::C
     let info = ctx.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
     let relation = info.relation(rel).ok_or_else(|| Gap::Unbound(format!("{model}::{rel}")))?.clone();
     let related = ctx.schema.model(&relation.related).ok_or_else(|| Gap::Unbound(relation.related.clone()))?.clone();
-    let (super::ast::Body::Block(body), [param]) = (&c.body, c.params.as_slice()) else {
+    let [param] = c.params.as_slice() else {
         return Err(Gap::Unsupported("whereHas() closure shape".into()));
     };
-    let [super::ast::Stmt::Expr(Expr::Method(r, m, args))] = body.as_slice() else {
-        return Err(Gap::Unsupported("whereHas() closure with several statements".into()));
+    let mut chain = match &c.body {
+        super::ast::Body::Expr(e) => (**e).clone(),
+        super::ast::Body::Block(body) => match body.as_slice() {
+            [super::ast::Stmt::Expr(e) | super::ast::Stmt::Return(Some(e))] => e.clone(),
+            _ => return Err(Gap::Unsupported("whereHas() closure with several statements".into())),
+        },
     };
-    let (true, true, [Arg { value: Expr::Str(column), .. }, val]) = (matches!(&**r, Expr::Var(v) if *v == param.name), m == "where", args.as_slice()) else {
-        return Err(Gap::Unsupported("whereHas() closure that is not one where()".into()));
-    };
-    let (field, ty) = related.field(column).ok_or_else(|| Gap::Unbound(format!("{}::${column}", related.name)))?;
-    let v = ctx.expr(&val.value, Some(&ty))?;
-    let v = ctx.coerce(v, &ty)?;
+    let mut wheres = Vec::new();
+    loop {
+        match chain {
+            Expr::Method(r, m, args) if m == "where" => {
+                let [Arg { value: Expr::Str(column), .. }, val] = args.as_slice() else {
+                    return Err(Gap::Unsupported("whereHas() closure that is not where() calls".into()));
+                };
+                wheres.push((column.clone(), val.value.clone()));
+                chain = *r;
+            }
+            Expr::Var(v) if v == param.name && !wheres.is_empty() => break,
+            _ => return Err(Gap::Unsupported("whereHas() closure that is not where() calls".into())),
+        }
+    }
+    let mut tests = Vec::new();
+    for (column, val) in wheres.iter().rev() {
+        let (field, ty) = related.field(column).ok_or_else(|| Gap::Unbound(format!("{}::${column}", related.name)))?;
+        let v = ctx.expr(val, Some(&ty))?;
+        let v = ctx.coerce(v, &ty)?;
+        tests.push(format!("{}::{field}.eq({})", related.name, owned(&v)));
+    }
     ctx.uses.insert(ctx.schema.path(&related.name));
     ctx.uses.insert(ctx.schema.path(model));
-    Ok(value(
-        format!("{}.has_where({model}::{}, {}::{field}.eq({}))", wrap(q), relation.field, related.name, owned(&v)),
-        q.ty.clone(),
-    ))
+    Ok(value(format!("{}.has_where({model}::{}, {})", wrap(q), relation.field, tests.join(" & ")), q.ty.clone()))
 }
 
 fn stateless(ctx: &mut Ctx<'_>, key: &str) -> Result<V, Gap> {

@@ -27,6 +27,11 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
         Expr::Method(recv, name, args) if name == "where" && matches!(args.as_slice(), [Arg { value: Expr::Str(_), .. }, Arg { value: Expr::ClassConst(_, c), .. }] if c == "class") => {
             morph_where(ctx, recv, args)
         }
+        Expr::Method(recv, name, args) if name == "is" && args.len() == 1 => same_model(ctx, recv, &args[0].value),
+        Expr::Method(recv, name, args) if name == "copy" && args.is_empty() => Some(ctx.expr(recv, want)),
+        Expr::Method(recv, name, args) if name == "diffInDays" && matches!(args.as_slice(), [_, Arg { value: Expr::Bool(false), .. }]) => {
+            Some(ctx.expr(&Expr::Method(recv.clone(), name.clone(), args[..1].to_vec()), want))
+        }
         Expr::Method(recv, name, args) if !matches!(&**recv, Expr::Var(v) if v == "this") => on_optional(ctx, recv, name, args, want),
         _ => None,
     }
@@ -127,10 +132,11 @@ fn on_optional(ctx: &mut Ctx<'_>, recv: &Expr, name: &str, args: &[Arg], want: O
     ctx.probing = probing;
     let owner = owner.ok()?;
     let Ty::Opt(inner) = &owner.ty else { return None };
-    let Ty::Model(model) = &**inner else { return None };
-    if !ctx.schema.model(model).is_some_and(|m| m.declared.contains(name)) {
-        return None;
-    }
+    let unwrapped_ty = match &**inner {
+        Ty::Model(model) if ctx.schema.model(model).is_some_and(|m| m.declared.contains(name)) => (**inner).clone(),
+        Ty::Timestamp | Ty::Zoned | Ty::Date if name != "copy" => (**inner).clone(),
+        _ => return None,
+    };
     let owner = ctx.expr(recv, None).ok()?;
     ctx.fallible = true;
     let unwrapped = format!(
@@ -139,7 +145,7 @@ fn on_optional(ctx: &mut Ctx<'_>, recv: &Expr, name: &str, args: &[Arg], want: O
     );
     let local = format!("__unwrapped_{name}");
     ctx.push_scope();
-    ctx.bind(&local, V { code: format!("({unwrapped})"), ty: Ty::Model(model.clone()), atom: true, place: false });
+    ctx.bind(&local, V { code: format!("({unwrapped})"), ty: unwrapped_ty, atom: true, place: false });
     let result = ctx.expr(&Expr::Method(Box::new(Expr::Var(local)), name.to_owned(), args.to_vec()), want);
     ctx.pop_scope();
     Some(result)
@@ -208,6 +214,26 @@ fn morph_where(ctx: &mut Ctx<'_>, recv: &Expr, args: &[Arg]) -> Option<Result<V,
         ctx.uses.insert(ctx.schema.path(&target));
         ctx.uses.insert(ctx.schema.path(&model));
         Ok(V { code: format!("{}.filter({model}::{field}.eq(laravel::model::MorphType::of::<{target}>()))", wrap(&q)), ty: Ty::Query(model.clone()), atom: true, place: false })
+    })())
+}
+
+fn same_model(ctx: &mut Ctx<'_>, recv: &Expr, other: &Expr) -> Option<Result<V, Gap>> {
+    let (a, b) = (probe(ctx, recv)?, probe(ctx, other)?);
+    let (Ty::Model(m), Ty::Model(n)) = (a.base(), b.base()) else { return None };
+    if m != n {
+        return Some(Ok(value("false", Ty::Bool)));
+    }
+    let info = ctx.schema.model(m)?;
+    let (key, _) = info.field(&info.key)?;
+    Some((|| {
+        let a = ctx.expr(recv, None)?;
+        let b = ctx.expr(other, None)?;
+        let read = |v: &V| match &v.ty {
+            Ty::Opt(_) => format!("{}.as_ref().map(|m| &m.{key})", wrap(v)),
+            _ => format!("Some(&{}.{key})", wrap(v)),
+        };
+        let (ra, rb) = (read(&a), read(&b));
+        Ok(value(format!("{ra}.is_some_and(|k| {rb} == Some(k))"), Ty::Bool))
     })())
 }
 
