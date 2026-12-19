@@ -37,11 +37,13 @@ pub struct Field {
     pub placeholder: Option<&'static str>,
     pub helper: Option<&'static str>,
     pub disabled_on: Option<Operation>,
+    pub mask: Option<&'static str>,
+    pub suffix: Option<&'static str>,
 }
 
 impl Field {
     pub fn new(name: &'static str, label: &'static str, kind: Kind) -> Self {
-        Field { name, label, kind, required: false, max_length: None, live: Live::Off, span_full: false, placeholder: None, helper: None, disabled_on: None }
+        Field { name, label, kind, required: false, max_length: None, live: Live::Off, span_full: false, placeholder: None, helper: None, disabled_on: None, mask: None, suffix: None }
     }
 
     pub fn placeholder(mut self, placeholder: &'static str) -> Self {
@@ -51,6 +53,16 @@ impl Field {
 
     pub fn helper(mut self, helper: &'static str) -> Self {
         self.helper = Some(helper);
+        self
+    }
+
+    pub fn mask(mut self, mask: &'static str) -> Self {
+        self.mask = Some(mask);
+        self
+    }
+
+    pub fn suffix(mut self, suffix: &'static str) -> Self {
+        self.suffix = Some(suffix);
         self
     }
 
@@ -123,6 +135,8 @@ impl Field {
             "disabled": disabled,
             "placeholder": self.placeholder,
             "helper": self.helper,
+            "mask": self.mask,
+            "suffix": self.suffix,
             "error": error,
             "described": described.join(" "),
             "max_length": self.max_length,

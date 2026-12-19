@@ -18,11 +18,15 @@ class="fi-fo-field-label"
 </div>
 </div>
 <div class="fi-fo-field-content-col">
-<div x-on:focus-input.stop="$el.querySelector('input')?.focus()" class="fi-fo-text-input fi-input-wrp{% if field.disabled %} fi-disabled{% endif %}{% if field.error %} fi-invalid{% endif %}">
+<div {% if field.mask %}x-data="{}" {% endif %}x-on:focus-input.stop="$el.querySelector('input')?.focus()" class="fi-fo-text-input fi-input-wrp{% if field.disabled %} fi-disabled{% endif %}{% if field.error %} fi-invalid{% endif %}">
 <div class="fi-input-wrp-content-ctn">
-<input {% if field.described %}aria-describedby="{{ field.described }}" {% endif %}{% if field.error %}aria-invalid="true" {% endif %}{% if field.disabled %}disabled="disabled" {% endif %}id="{{ field.key }}" {% if field.max_length %}maxlength="{{ field.max_length }}" {% endif %}{% if field.placeholder %}placeholder="{{ field.placeholder }}" {% endif %}{% if field.required %}required="required" {% endif %}type="text" wire:model{{ field.model }}="{{ field.path }}" class="fi-input" />
+<input {% if field.described %}aria-describedby="{{ field.described }}" {% endif %}{% if field.error %}aria-invalid="true" {% endif %}{% if field.disabled %}disabled="disabled" {% endif %}id="{{ field.key }}" {% if field.max_length %}maxlength="{{ field.max_length }}" {% endif %}{% if field.placeholder %}placeholder="{{ field.placeholder }}" {% endif %}{% if field.required %}required="required" {% endif %}type="text" wire:model{{ field.model }}="{{ field.path }}" {% if field.mask %}x-mask:dynamic="{{ field.mask }}" {% endif %}class="fi-input" />
 </div>
+{% if field.suffix %}<div x-on:click="if (! $event.target.closest('.fi-input-wrp-actions')) $dispatch('focus-input')" class="fi-input-wrp-suffix fi-input-wrp-suffix-has-label">
+<span class="fi-input-wrp-label">
+{{ field.suffix }} </span>
 </div>
+{% endif %}</div>
 {% include "filament/fields/helper.html" %}{% if field.error %}<p id="{{ field.key }}-error" data-validation-error class="fi-fo-field-wrp-error-message"> {{ field.error }} </p>{% endif %}
 </div>
 </div>
