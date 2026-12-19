@@ -219,7 +219,7 @@ pub async fn must_verify_email(request: &Request) -> laravel::Result<Option<Resp
 
 pub async fn page<T: livewire::Component>(request: Request, component: T, params: serde_json::Map<String, serde_json::Value>, layout: Layout) -> laravel::Result<Response> {
     let http = livewire::Http::new(request);
-    let mounted = livewire::mount::<T, super::Components>(&http, component, params, None).await?;
+    let mounted = livewire::mount_with::<T, super::Components>(&http, component, params, None).await?;
     if let Some(url) = mounted.redirect.clone() {
         return Ok(Redirect::to(url).into_response());
     }

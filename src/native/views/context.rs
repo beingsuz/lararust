@@ -423,12 +423,12 @@ impl Emitter<'_> {
             }
         }
         self.structs += 1;
-        let body = if lets.is_empty() { String::new() } else { format!("{}\n        ", lets.join("\n        ")) };
+        let body = if lets.is_empty() { String::new() } else { format!("{}\n            ", lets.join("\n            ")) };
         let _ = write!(
             self.code,
-            "\n#[derive(Debug, Clone, serde::Serialize)]\npub struct {name} {{\n{}\n}}\n\nimpl {name} {{\n    #[allow(unused_variables)]\n    pub async fn load(m: &{path}, auth_user: Option<&crate::models::User>{}) -> laravel::Result<Self> {{\n        {body}Ok(Self {{ {} }})\n    }}\n}}\n",
+            "\n#[derive(Debug, Clone, serde::Serialize)]\npub struct {name} {{\n{}\n}}\n\nimpl {name} {{\n    #[allow(unused_variables)]\n    pub fn load<'a>(m: &'a {path}, auth_user: Option<&'a crate::models::User>{}) -> std::pin::Pin<Box<dyn std::future::Future<Output = laravel::Result<Self>> + Send + 'a>> {{\n        Box::pin(async move {{\n            {body}Ok(Self {{ {} }})\n        }})\n    }}\n}}\n",
             fields.join("\n"),
-            if self.needs_session(id) { ", session: Option<&laravel::session::Session>" } else { "" },
+            if self.needs_session(id) { ", session: Option<&'a laravel::session::Session>" } else { "" },
             inits.join(", ")
         );
         Ok(())

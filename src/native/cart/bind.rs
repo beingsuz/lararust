@@ -137,6 +137,11 @@ pub const SUPPORT: &str = "#[derive(Debug, thiserror::Error)]
 #[error(\"{0}\")]
 pub struct DisplayException(pub String);
 
+#[inline(never)]
+pub fn boxed<'a, F: std::future::Future + Send + 'a>(start: impl FnOnce() -> F) -> std::pin::Pin<Box<dyn std::future::Future<Output = F::Output> + Send + 'a>> {
+    Box::pin(start())
+}
+
 pub fn json_column_text(value: &serde_json::Value) -> laravel::Result<Option<String>> {
     match value {
         serde_json::Value::String(text) => Ok(Some(text.clone())),

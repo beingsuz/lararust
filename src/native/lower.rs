@@ -923,7 +923,7 @@ impl<'a> Ctx<'a> {
         let tuple = if codes.len() == 1 { codes[0].clone() } else { format!("({})", codes.join(", ")) };
         let inner: Vec<String> = lines.iter().map(|l| indent(l, 1)).collect();
         Ok(vec![
-            format!("let Some({tuple}) = transaction\n    .scope(async |_tx| {{\n{}\n        Ok(Some({tuple}))\n    }})\n    .await? else {{\n    transaction.rollback().await?;\n    return Ok(());\n}};", inner.iter().map(|l| indent(l, 1)).collect::<Vec<_>>().join("\n")),
+            format!("let Some({tuple}) = transaction\n    .scope(async |_tx| crate::support::boxed(|| async {{\n{}\n        Ok::<_, laravel::Error>(Some({tuple}))\n    }}).await)\n    .await? else {{\n    transaction.rollback().await?;\n    return Ok(());\n}};", inner.iter().map(|l| indent(l, 1)).collect::<Vec<_>>().join("\n")),
             "transaction.commit().await?;".into(),
         ])
     }
@@ -2055,6 +2055,14 @@ impl<'a> Ctx<'a> {
         let mut code = format!("{recv}{}({})", sig.name, lowered.join(", "));
         if sig.is_async {
             self.is_async = true;
+            let simple = |text: &str| {
+                let text = text.trim_start_matches('&');
+                let text = text.strip_suffix(".as_ref()").or_else(|| text.strip_suffix(".clone()")).unwrap_or(text);
+                !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':'))
+            };
+            if lowered.iter().all(|a| simple(a)) && (recv.is_empty() || simple(recv.trim_end_matches('.'))) {
+                code = format!("crate::support::boxed(|| {code})");
+            }
             code.push_str(".await?");
         } else if sig.fallible {
             self.fallible = true;
