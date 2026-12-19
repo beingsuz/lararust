@@ -61,7 +61,7 @@ const norm = s => s.replace(/\s+/g, ' ').trim();
   await record('password request invalid');
   await page.fill('#email', 'alice@example.test');
   await act('button[type=submit]');
-  await record('password request sent', { body: await text('body') });
+  await record('password request sent');
   await act('button[type=submit]');
   await record('password request throttled');
   await page.goto(base + '/register'); await settle();
