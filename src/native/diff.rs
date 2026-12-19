@@ -92,6 +92,13 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
                 }
             }
             for table in tables.iter().rev() {
+                let keyed = case.rows.iter().any(|row| row.table == *table && row.values.contains_key("id"));
+                if dialect == super::dialect::Dialect::MySql && keyed {
+                    let sql = format!("DELETE FROM `{table}` ORDER BY id DESC");
+                    let _ = writeln!(rust_setup, "laravel::db::query!({}).statement().await?;", rust_string(&sql));
+                    let _ = write!(php_setup, "\\Illuminate\\Support\\Facades\\DB::statement({}); ", php_string(&sql));
+                    continue;
+                }
                 let _ = writeln!(rust_setup, "laravel::db::table({}).delete().await?;", rust_string(table));
                 let _ = write!(php_setup, "\\Illuminate\\Support\\Facades\\DB::table({})->delete(); ", php_string(table));
             }

@@ -64,6 +64,8 @@ impl Dialect {
             .into_owned();
         out = DERIVED.replace_all(&out, "$1 AS counted").into_owned();
         if self == Dialect::MySql {
+            static DELETE_ALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"DELETE FROM (\w+)(["']|$)"#).expect("regex"));
+            out = DELETE_ALL.replace_all(&out, "DELETE FROM $1 ORDER BY id DESC$2").into_owned();
             out = out.replace(" AS TEXT)", " AS CHAR)");
             out = KEY.replace_all(&out, "$1`key`").into_owned();
         }
@@ -83,6 +85,10 @@ mod tests {
             "SELECT CAST(`key` AS CHAR) AS c0, CAST(CAST(CAST(amount AS DECIMAL(65,2)) AS CHAR) AS CHAR) AS c1, CAST(DATE_FORMAT(expires_at, '%Y-%m-%d %H:%i:%s') AS CHAR) AS c2 FROM settings WHERE `key` LIKE '%_number' ORDER BY `key`"
         );
         assert_eq!(Dialect::Sqlite.rewrite(sql), sql);
+        assert_eq!(
+            Dialect::MySql.rewrite(r#"DB::statement("DELETE FROM categories"); DB::statement("DELETE FROM settings WHERE key LIKE 'x'");"#),
+            r#"DB::statement("DELETE FROM categories ORDER BY id DESC"); DB::statement("DELETE FROM settings WHERE `key` LIKE 'x'");"#
+        );
         assert_eq!(Dialect::MySql.rewrite("INSERT INTO properties (id,name,key,value) VALUES"), "INSERT INTO properties (id,name,`key`,value) VALUES");
         assert_eq!(
             Dialect::Postgres.rewrite("UPDATE services SET expires_at = datetime('now', 'start of day', '-3 days')"),
