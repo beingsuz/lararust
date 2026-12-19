@@ -349,6 +349,9 @@ impl Converter<'_, '_> {
 
     fn foreach(&mut self, c: &mut Cursor, name: &str, args: &str) -> Result<String, Gap> {
         let (subject, binding) = split_as(args).ok_or_else(|| Gap::Unsupported(format!("@{name}({args})")))?;
+        if let Some(out) = self.unrolled(c, name, subject, binding)? {
+            return Ok(out);
+        }
         let subject = self.env.php(subject)?;
         let (key, value) = match binding.split_once("=>") {
             Some((k, v)) => (Some(k.trim().trim_start_matches('$').to_owned()), v.trim().trim_start_matches('$').to_owned()),
@@ -388,6 +391,40 @@ impl Converter<'_, '_> {
         }
         out.push_str("{% endfor %}");
         Ok(out)
+    }
+
+    fn unrolled(&mut self, c: &mut Cursor, name: &str, subject: &str, binding: &str) -> Result<Option<String>, Gap> {
+        let Ok(Expr::Array(items)) = super::expr::parse(subject) else { return Ok(None) };
+        let literals: Vec<&String> = items.iter().filter_map(|(k, v)| match (k, v) { (None, Expr::Str(s)) => Some(s), _ => None }).collect();
+        if name != "foreach" || binding.contains("=>") || literals.is_empty() || literals.len() != items.len() {
+            return Ok(None);
+        }
+        let mut depth = 0usize;
+        let mut end = None;
+        for (i, token) in c.toks.iter().enumerate().skip(c.i) {
+            match token {
+                Token::Directive(n, _) if n == "foreach" || n == "forelse" => depth += 1,
+                Token::Directive(n, _) if (n == "endforeach" || n == "endforelse") && depth == 0 => {
+                    end = Some(i);
+                    break;
+                }
+                Token::Directive(n, _) if n == "endforeach" || n == "endforelse" => depth -= 1,
+                _ => {}
+            }
+        }
+        let end = end.ok_or_else(|| Gap::Unsupported("missing @endforeach".into()))?;
+        let var = regex::Regex::new(&format!(r"\${}\b", regex::escape(binding.trim().trim_start_matches('$')))).map_err(|e| Gap::Unsupported(e.to_string()))?;
+        let body: Vec<Token> = c.toks[c.i..end].to_vec();
+        let mut out = String::new();
+        for literal in literals {
+            let quoted = format!("'{}'", literal.replace('\\', "\\\\").replace('\'', "\\'"));
+            let toks = body.iter().map(|t| substitute(t, &var, &quoted)).collect();
+            let mut inner = Cursor { toks, i: 0 };
+            let (text, _) = self.block(&mut inner, &[])?;
+            out.push_str(&text);
+        }
+        c.i = end + 1;
+        Ok(Some(out))
     }
 
     fn switch(&mut self, c: &mut Cursor, args: &str) -> Result<String, Gap> {
@@ -591,5 +628,40 @@ fn stmt_kind(stmt: &Stmt) -> &'static str {
         Stmt::Foreach(..) => "foreach",
         Stmt::While(..) => "while",
         Stmt::Unsupported(_) => "unsupported",
+    }
+}
+
+fn substitute(token: &Token, var: &regex::Regex, value: &str) -> Token {
+    let swap = |text: &str| var.replace_all(text, regex::NoExpand(value)).into_owned();
+    let attrs = |attrs: &[super::blade::Attr]| -> Vec<super::blade::Attr> {
+        attrs
+            .iter()
+            .map(|a| super::blade::Attr {
+                name: a.name.clone(),
+                value: match &a.value {
+                    super::blade::AttrValue::Bound(e) => super::blade::AttrValue::Bound(swap(e)),
+                    super::blade::AttrValue::Spread(e) => super::blade::AttrValue::Spread(swap(e)),
+                    super::blade::AttrValue::Text(pieces) => super::blade::AttrValue::Text(
+                        pieces
+                            .iter()
+                            .map(|p| match p {
+                                super::blade::Piece::Echo(e) => super::blade::Piece::Echo(swap(e)),
+                                other => other.clone(),
+                            })
+                            .collect(),
+                    ),
+                    other => other.clone(),
+                },
+            })
+            .collect()
+    };
+    match token {
+        Token::Echo(e) => Token::Echo(swap(e)),
+        Token::Raw(e) => Token::Raw(swap(e)),
+        Token::Php(e) => Token::Php(swap(e)),
+        Token::Directive(n, Some(a)) => Token::Directive(n.clone(), Some(swap(a))),
+        Token::Open(n, a) => Token::Open(n.clone(), attrs(a)),
+        Token::SelfClosing(n, a) => Token::SelfClosing(n.clone(), attrs(a)),
+        other => other.clone(),
     }
 }

@@ -84,10 +84,14 @@ impl Env<'_> {
     }
 
     pub(super) fn literal_arg(&self, args: &[Arg], index: usize, what: &str) -> Result<String, Gap> {
-        match args.get(index).map(|a| &a.value) {
-            Some(Expr::Str(s)) => Ok(s.clone()),
-            _ => Err(Gap::Unsupported(format!("{what} that is not a string literal"))),
+        fn fold(e: &Expr) -> Option<String> {
+            match e {
+                Expr::Str(s) => Some(s.clone()),
+                Expr::Binary(op, l, r) if op == "." => Some(fold(l)? + &fold(r)?),
+                _ => None,
+            }
         }
+        args.get(index).and_then(|a| fold(&a.value)).ok_or_else(|| Gap::Unsupported(format!("{what} that is not a string literal")))
     }
 
     pub(super) fn call(&mut self, name: &str, args: &[Arg]) -> R {
