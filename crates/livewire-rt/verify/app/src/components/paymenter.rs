@@ -1,14 +1,11 @@
-use laravel::model::{create, update};
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::Validate;
 use laravel::view::View;
-use livewire::{Cx, Links, Paginators};
-use serde::Serialize;
+use livewire::Cx;
 use serde_json::json;
 
-use crate::models::{Invoice, User, UserSession};
-
-const PER_PAGE: u64 = 10;
+use crate::models::User;
 
 fn notify(cx: &mut Cx<'_>, message: &str, kind: &str) {
     cx.dispatch("notify", (json!({"message": message, "type": kind}),));
@@ -41,65 +38,6 @@ async fn current_user(cx: &Cx<'_>) -> laravel::Result<User> {
     cx.request().user::<User>().await?.or_abort(401)
 }
 
-#[derive(Default, livewire::State, Validate)]
-#[livewire(name = "auth.login")]
-pub struct Login {
-    #[validate(required, email)]
-    pub email: String,
-    #[validate(required)]
-    pub password: String,
-    pub remember: bool,
-    pub captcha: String,
-}
-
-#[livewire::component]
-impl Login {
-    async fn boot(&mut self, cx: &mut Cx<'_>) -> laravel::Result<()> {
-        base_boot(cx).await
-    }
-
-    pub async fn submit(&mut self, cx: &mut Cx<'_>) -> laravel::Result<()> {
-        cx.validate(&*self).await?;
-        let user = User::query().filter(User::email.eq(&self.email)).first().await?;
-        let Some(user) = user.filter(|_| true) else {
-            cx.add_error("email", "These credentials do not match our records.");
-            return Ok(());
-        };
-        if !laravel::hash::check(&self.password, &user.password).await {
-            cx.add_error("email", "These credentials do not match our records.");
-            return Ok(());
-        }
-        let session = cx.request().session()?;
-        if user.tfa_secret.is_some() {
-            session.put("2fa", json!({"user_id": user.id, "remember": self.remember}));
-            cx.navigate(laravel::url::to("/2fa"));
-            return Ok(());
-        }
-        let request = cx.request();
-        let user_session = create!(UserSession {
-            ulid: laravel::str::ulid(),
-            user: &user,
-            ip_address: Some(request.ip()),
-            user_agent: request.header("user-agent").map(|agent| agent.chars().take(512).collect::<String>()),
-            last_activity: laravel::now(),
-        })
-        .await?;
-        cx.auth::<User>().await?.login(&user).remember(self.remember).await?;
-        let session = cx.request().session()?;
-        session.put("user_session", user_session.ulid.to_string());
-        let intended = session.pull::<String>("url.intended").unwrap_or_else(|| laravel::url::to("/dashboard"));
-        if intended.starts_with(&laravel::url::to("/admin")) {
-            cx.redirect(intended);
-        } else {
-            cx.navigate(intended);
-        }
-        Ok(())
-    }
-
-    fn render(&self) -> View {
-        view("paymenter.login", ())
-    }
-}
 
 #[derive(Default, livewire::State, Validate)]
 #[livewire(name = "client.account")]
@@ -150,69 +88,5 @@ impl Account {
 
     fn render(&self, cx: &mut Cx<'_>) -> View {
         view("paymenter.account", data! { breadcrumb => breadcrumb(cx, "/account", "Account") })
-    }
-}
-
-#[derive(Serialize)]
-struct InvoiceRow {
-    number: String,
-    status: String,
-    total: String,
-    date: String,
-    items: Vec<String>,
-}
-
-fn money(amount: f64) -> String {
-    let cents = (amount * 100.0).round() as i64;
-    let whole = (cents / 100).to_string();
-    let mut grouped = String::new();
-    for (i, c) in whole.chars().enumerate() {
-        if i > 0 && (whole.len() - i) % 3 == 0 {
-            grouped.push(',');
-        }
-        grouped.push(c);
-    }
-    format!("${grouped}.{:02}", cents % 100)
-}
-
-#[derive(Default, livewire::State)]
-#[livewire(name = "invoices")]
-pub struct InvoicesIndex {
-    #[livewire(pagination)]
-    pub paginators: Paginators,
-}
-
-#[livewire::component]
-impl InvoicesIndex {
-    async fn boot(&mut self, cx: &mut Cx<'_>) -> laravel::Result<()> {
-        base_boot(cx).await?;
-        current_user(cx).await?;
-        Ok(())
-    }
-
-    async fn render(&mut self, cx: &mut Cx<'_>) -> laravel::Result<View> {
-        let user = current_user(cx).await?;
-        let page = self.paginators.init("page");
-        let invoices = Invoice::query()
-            .filter(Invoice::user_id.eq(user.id))
-            .order_by(Invoice::id.desc())
-            .paginate(PER_PAGE)
-            .page(page)
-            .await?;
-        let links = Links::new(invoices.current_page(), invoices.per_page(), invoices.total());
-        let mut rows = Vec::with_capacity(invoices.items().len());
-        for invoice in invoices.items() {
-            let items = invoice.items().get().await?;
-            let date = invoice.created_at.map(|t| t.format("%d %b %Y").to_string()).unwrap_or_default();
-            rows.push(InvoiceRow {
-                number: invoice.number.clone().unwrap_or_default(),
-                status: invoice.status.clone(),
-                total: money(invoice.total().await?),
-                date,
-                items: items.iter().map(|item| item.description.clone().unwrap_or_default()).collect(),
-            });
-        }
-        let breadcrumb = breadcrumb(cx, "/invoices", "Invoices");
-        Ok(view("paymenter.invoices", data! { invoices => rows, links, breadcrumb }))
     }
 }

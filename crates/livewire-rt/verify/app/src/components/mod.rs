@@ -22,9 +22,7 @@ livewire::components! {
         memo::Memo,
         upload::Upload,
         download::Download,
-        paymenter::Login,
         paymenter::Account,
-        paymenter::InvoicesIndex,
         probes::Widgets,
     }
 }

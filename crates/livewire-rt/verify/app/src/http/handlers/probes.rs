@@ -18,25 +18,8 @@ pub async fn pager(request: Request) -> laravel::Result<Response> {
     page::<probes::Pager>(request, "probe.layout").await
 }
 
-async fn guest(request: &Request) -> laravel::Result<Option<Response>> {
-    let user: Option<crate::models::User> = request.user().await?;
-    Ok(user.map(|_| Redirect::to(laravel::url::to("/dashboard")).into_response()))
-}
-
-#[laravel::auth::page(login)]
-pub async fn login(request: Request) -> laravel::Result<Response> {
-    if let Some(redirect) = guest(&request).await? {
-        return Ok(redirect);
-    }
-    page::<paymenter::Login>(request, "paymenter.layout").await
-}
-
 pub async fn account(request: Request) -> laravel::Result<Response> {
     page::<paymenter::Account>(request, "paymenter.layout").await
-}
-
-pub async fn invoices(request: Request) -> laravel::Result<Response> {
-    page::<paymenter::InvoicesIndex>(request, "paymenter.layout").await
 }
 
 pub async fn widgets(request: Request) -> laravel::Result<Response> {
