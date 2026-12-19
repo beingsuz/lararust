@@ -75,11 +75,8 @@ pub fn start(rust_app: &Path, state: &State, workspace: &Workspace) -> Result<Ap
         .env("SERVER_PORT", rust_port.to_string())
         .env("SERVER_HOST", "127.0.0.1")
         .env("APP_ENV", "local")
-        .env("DB_CONNECTION", "sqlite")
-        .env(
-            "DATABASE_URL",
-            format!("sqlite://{}?mode=rwc", database.display()),
-        )
+        .env("DB_CONNECTION", crate::db::connection_name())
+        .env("DATABASE_URL", crate::db::rust_url(&database))
         .env("DB_DATABASE", &database)
         .env("LARAVEL_PHP_URL", &php.url)
         .env("CACHE_STORE", "memory")

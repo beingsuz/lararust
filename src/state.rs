@@ -70,7 +70,9 @@ impl State {
         let text = std::fs::read_to_string(&path).with_context(|| {
             format!("reading {} (run `lararust scaffold` first)", path.display())
         })?;
-        Ok(serde_json::from_str(&text)?)
+        let state: Self = serde_json::from_str(&text)?;
+        crate::engine::select(&state.php_app);
+        Ok(state)
     }
 
     pub fn save(&self, rust_app: &Path) -> Result<()> {

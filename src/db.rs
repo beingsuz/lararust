@@ -38,6 +38,9 @@ pub struct TableChanges {
 pub type Changes = BTreeMap<String, TableChanges>;
 
 pub fn snapshot(database: &Path) -> Result<Snapshot> {
+    if let Some(server) = crate::engine::selected() {
+        return server_snapshot(server, database);
+    }
     let conn = rusqlite::Connection::open(database)?;
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
     let mut tables = Vec::new();
@@ -75,6 +78,23 @@ pub fn snapshot(database: &Path) -> Result<Snapshot> {
     Ok(out)
 }
 
+fn server_snapshot(server: &crate::engine::ServerDatabase, database: &Path) -> Result<Snapshot> {
+    let Value::Object(tables) = server.snapshot(&server.scratch(database), IGNORED)? else {
+        anyhow::bail!("the database helper returned no tables");
+    };
+    let mut out = Snapshot::new();
+    for (table, rows) in tables {
+        let mut map = BTreeMap::new();
+        for entry in rows.as_array().into_iter().flatten() {
+            if let (Some(key), Some(Value::Object(row))) = (entry[0].as_i64(), entry.get(1)) {
+                map.insert(key, row.clone());
+            }
+        }
+        out.insert(table, map);
+    }
+    Ok(out)
+}
+
 fn sql_value(value: ValueRef) -> Value {
     match value {
         ValueRef::Null => Value::Null,
@@ -83,6 +103,31 @@ fn sql_value(value: ValueRef) -> Value {
         ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
         ValueRef::Blob(b) => Value::String(format!("<{} bytes>", b.len())),
     }
+}
+
+pub fn exists(database: &Path) -> bool {
+    match crate::engine::selected() {
+        Some(server) => server.exists(&server.scratch(database)).unwrap_or(false),
+        None => database.exists(),
+    }
+}
+
+pub fn apply_sql(database: &Path, sql: &str) -> Result<()> {
+    match crate::engine::selected() {
+        Some(server) => server.exec(&server.scratch(database), sql),
+        None => Ok(rusqlite::Connection::open(database)?.execute_batch(sql)?),
+    }
+}
+
+pub fn rust_url(database: &Path) -> String {
+    match crate::engine::selected() {
+        Some(server) => server.url(&server.scratch(database)),
+        None => format!("sqlite://{}?mode=rwc", std::path::absolute(database).unwrap_or_else(|_| database.to_path_buf()).display()),
+    }
+}
+
+pub fn connection_name() -> &'static str {
+    crate::engine::selected().map_or("sqlite", |server| server.connection.as_str())
 }
 
 pub fn changes(before: &Snapshot, after: &Snapshot) -> Changes {
@@ -125,6 +170,9 @@ pub fn changes(before: &Snapshot, after: &Snapshot) -> Changes {
 
 /// Replace `target` with a copy of `seed`, dropping any journal files left beside it.
 pub fn restore(seed: &Path, target: &Path) -> Result<()> {
+    if let Some(server) = crate::engine::selected() {
+        return server.copy(&server.scratch(seed), &server.scratch(target));
+    }
     if target.exists() {
         let mut conn = rusqlite::Connection::open(target)?;
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
@@ -140,6 +188,9 @@ pub fn restore(seed: &Path, target: &Path) -> Result<()> {
 
 /// The first value of `column` in `table`, to fill a route parameter or an `exists` rule.
 pub fn first_value(database: &Path, table: &str, column: &str) -> Option<Value> {
+    if let Some(server) = crate::engine::selected() {
+        return server.first_value(&server.scratch(database), table, column).ok().filter(|v| !v.is_null());
+    }
     let conn = rusqlite::Connection::open(database).ok()?;
     let sql = format!("SELECT \"{column}\" FROM \"{table}\" ORDER BY rowid LIMIT 1");
     conn.query_row(&sql, [], |row| Ok(sql_value(row.get_ref(0)?)))

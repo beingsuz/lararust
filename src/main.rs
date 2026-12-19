@@ -7,6 +7,7 @@ mod codegen;
 mod app_gate;
 mod compile_app;
 mod db;
+mod engine;
 mod ext;
 mod ext_gate;
 mod ext_install;
@@ -625,7 +626,7 @@ fn record(rust_app: &Path, extra: Option<&Path>, fixtures: Option<&Path>) -> Res
     std::fs::write(workspace.probe(), serde_json::to_string_pretty(&probe)?)?;
     if let Some(fixtures) = fixtures {
         let sql = std::fs::read_to_string(fixtures).with_context(|| format!("reading {}", fixtures.display()))?;
-        rusqlite::Connection::open(workspace.seed())?.execute_batch(&sql).context("applying fixtures")?;
+        db::apply_sql(&workspace.seed(), &sql).context("applying fixtures")?;
     }
     let mut cases = cases::generate(&probe, &workspace.seed());
     let default_cases = state.php_app.join("lararust.cases.json");
@@ -685,7 +686,7 @@ fn serve(rust_app: &Path, port: u16, php_url: Option<String>) -> Result<()> {
         Some(url) => url,
         None => {
             php_path = Some(state.php_app.clone());
-            if !workspace.database().exists() {
+            if !db::exists(&workspace.database()) {
                 db::restore(&workspace.seed(), &workspace.database())?;
             }
             let server = php::serve(&state.php_app, &workspace.database(), php::free_port()?)?;
@@ -699,11 +700,8 @@ fn serve(rust_app: &Path, port: u16, php_url: Option<String>) -> Result<()> {
         .current_dir(rust_app)
         .arg("serve")
         .env("SERVER_PORT", port.to_string())
-        .env("DB_CONNECTION", "sqlite")
-        .env(
-            "DATABASE_URL",
-            format!("sqlite://{}?mode=rwc", workspace.database().display()),
-        )
+        .env("DB_CONNECTION", db::connection_name())
+        .env("DATABASE_URL", db::rust_url(&workspace.database()))
         .env("LARAVEL_PHP_URL", &php_url)
         .envs(php_path.iter().map(|path| ("LARAVEL_PHP_PATH", path)))
         .status()?;

@@ -1,5 +1,3 @@
-//! Running the original PHP application: artisan, a fresh SQLite database, and a server.
-
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -10,23 +8,26 @@ pub fn php_binary() -> String {
     std::env::var("LARARUST_PHP").unwrap_or_else(|_| "php".to_owned())
 }
 
-/// A `php` command in the app's folder, pointed at `database` and kept away from external services.
 pub fn command(app: &Path, database: &Path) -> Command {
     let mut command = Command::new(php_binary());
     command.current_dir(app);
-    for (key, value) in env(database) {
+    for (key, value) in env(app, database) {
         command.env(key, value);
     }
     command
 }
 
-pub fn env(database: &Path) -> Vec<(&'static str, String)> {
-    let database = std::path::absolute(database).unwrap_or_else(|_| database.to_path_buf());
-    vec![
+pub fn env(app: &Path, database: &Path) -> Vec<(&'static str, String)> {
+    let mut vars = match crate::engine::select(app) {
+        Some(server) => server.php_env(&server.scratch(database)),
+        None => {
+            let database = std::path::absolute(database).unwrap_or_else(|_| database.to_path_buf());
+            vec![("DB_CONNECTION", "sqlite".to_owned()), ("DB_DATABASE", database.display().to_string())]
+        }
+    };
+    vars.extend([
         ("APP_ENV", "local".to_owned()),
         ("APP_DEBUG", "false".to_owned()),
-        ("DB_CONNECTION", "sqlite".to_owned()),
-        ("DB_DATABASE", database.display().to_string()),
         ("DB_URL", String::new()),
         ("CACHE_STORE", "array".to_owned()),
         ("SESSION_DRIVER", "array".to_owned()),
@@ -35,7 +36,8 @@ pub fn env(database: &Path) -> Vec<(&'static str, String)> {
         ("BROADCAST_CONNECTION", "null".to_owned()),
         ("LOG_CHANNEL", "stderr".to_owned()),
         ("OCTANE_SERVER", String::new()),
-    ]
+    ]);
+    vars
 }
 
 pub fn artisan(app: &Path, database: &Path, args: &[&str]) -> Result<String> {
@@ -56,13 +58,17 @@ pub fn artisan(app: &Path, database: &Path, args: &[&str]) -> Result<String> {
     Ok(stdout)
 }
 
-/// Create `database` from scratch with the app's migrations, and seed it when `seed` is set.
 pub fn fresh_database(app: &Path, database: &Path, seed: bool) -> Result<()> {
-    if let Some(parent) = database.parent() {
-        std::fs::create_dir_all(parent)?;
+    match crate::engine::select(app) {
+        Some(server) => server.create(&server.scratch(database))?,
+        None => {
+            if let Some(parent) = database.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let _ = std::fs::remove_file(database);
+            std::fs::write(database, b"")?;
+        }
     }
-    let _ = std::fs::remove_file(database);
-    std::fs::write(database, b"")?;
     ensure_app_key(app)?;
     artisan(app, database, &["config:clear"])?;
     if app.join("bootstrap/cache/config.php").exists() {

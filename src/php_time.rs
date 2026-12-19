@@ -140,6 +140,10 @@ fn shared_env(php_app: &Path, rust_app: &Path) -> Result<()> {
         set_env(&mut env, "PHP_CACHE_STORE", &php_store);
         set_env(&mut env, "PHP_CACHE_PREFIX", &php_prefix);
         set_env(&mut env, "PHP_CACHE_TABLE", &php_table);
+        if let Some(server) = crate::engine::ServerDatabase::of(php_app).filter(|_| file == ".env") {
+            set_env(&mut env, "DB_CONNECTION", &server.connection);
+            set_env(&mut env, "DATABASE_URL", &server.url(&server.database));
+        }
         std::fs::write(&path, env)?;
     }
     Ok(())
