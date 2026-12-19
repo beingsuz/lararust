@@ -376,7 +376,10 @@ impl<'a> Ctx<'a> {
             }
             for name in std::mem::take(&mut self.mut_locals) {
                 let from = format!("let {name} = ");
-                if let Some(line) = out.iter_mut().find(|l| l.contains(&from)) {
+                let guarded = format!("let Some({name}) = ");
+                if let Some(line) = out.iter_mut().find(|l| l.contains(&guarded)) {
+                    *line = line.replacen(&guarded, &format!("let Some(mut {name}) = "), 1);
+                } else if let Some(line) = out.iter_mut().find(|l| l.contains(&from)) {
                     *line = line.replacen(&from, &format!("let mut {name} = "), 1);
                 }
             }
@@ -1672,7 +1675,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn call_on(&mut self, sig: &Signature, args: Vec<V>, recv: &str) -> Lowered<V> {
-        if sig.receiver == Receiver::Mut {
+        if sig.receiver == Receiver::Mut && (recv.starts_with("self") || recv.starts_with("Self") || recv.starts_with("this")) {
             return Err(Gap::Unsupported("call to a mutating method".into()));
         }
         let mut lowered = Vec::new();
@@ -1750,8 +1753,11 @@ impl<'a> Ctx<'a> {
         let receiver = self.expr(recv, None)?;
         if let Ty::Model(model) | Ty::Enum(model) = &receiver.ty
             && let Some(sig) = self.other_signature(model, name)?
-            && sig.receiver == Receiver::Ref
+            && (sig.receiver == Receiver::Ref || (sig.receiver == Receiver::Mut && receiver.place && matches!(recv, Expr::Var(_))))
         {
+            if sig.receiver == Receiver::Mut {
+                self.mut_locals.insert(receiver.code.clone());
+            }
             let values = self.call_args(&sig, args)?;
             return self.call_on(&sig, values, &format!("{}.", receiver.wrapped()));
         }
@@ -2641,6 +2647,10 @@ impl<'a> Ctx<'a> {
                 }
                 let arg = if loads.len() == 1 { loads[0].clone() } else { format!("({})", loads.join(", ")) };
                 Ok(V::new(format!("{}\n    .with({arg})", builder.code), Ty::Query(model.to_owned())))
+            }
+            "limit" | "take" => {
+                let [Arg { value: Expr::Int(n), .. }] = args else { return Err(Gap::Untyped(format!("{name}() of a computed count"))) };
+                Ok(V::new(format!("{}\n    .limit({n})", builder.code), Ty::Query(model.to_owned())))
             }
             "orderByRaw" => {
                 let Some(Arg { value: Expr::Str(sql), .. }) = args.first() else {
