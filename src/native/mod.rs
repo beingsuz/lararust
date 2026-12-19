@@ -66,6 +66,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         )?
     };
     let tables = migrations::replay(&migrations::load_all(php_app)?);
+    crate::morphs::set_written_parents(events::morph_writes(php_app));
     let (enums, enum_methods) = load_enums(php_app);
     for model in &mut probe.models {
         for cast in model.casts.values_mut() {

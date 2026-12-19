@@ -153,6 +153,38 @@ pub fn load(php_app: &Path, schema: &Schema) -> Inventory {
     inv
 }
 
+pub fn morph_writes(php_app: &Path) -> BTreeMap<String, Vec<String>> {
+    let patterns = [
+        r#"'(\w+)_type'\s*(?:=>|,)\s*\\?([\w\\]+)::class"#,
+        r#"'(\w+)_type'\s*(?:=>|,)\s*'(App\\{1,2}Models\\{1,2}\w+)'"#,
+        r#"'(\w+)_type'\)\s*,\s*\[([^\]]*)\]"#,
+    ];
+    let res: Vec<regex::Regex> = patterns.iter().filter_map(|p| regex::Regex::new(p).ok()).collect();
+    let class_re = regex::Regex::new(r"\\?([\w\\]+)::class").expect("regex");
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for dir in ["app", "extensions"] {
+        for (_, source, class) in php_files(&php_app.join(dir)) {
+            for (i, re) in res.iter().enumerate() {
+                for c in re.captures_iter(&source) {
+                    let names: Vec<String> = match i {
+                        2 => class_re.captures_iter(&c[2]).map(|m| m[1].to_owned()).collect(),
+                        1 => vec![c[2].replace("\\\\", "\\")],
+                        _ => vec![c[2].to_owned()],
+                    };
+                    for name in names {
+                        let fqcn = if name.starts_with("App\\") { name } else { resolve(&name, &class) };
+                        let entry = out.entry(c[1].to_owned()).or_default();
+                        if !entry.contains(&fqcn) {
+                            entry.push(fqcn);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 fn code_lines(source: &str) -> usize {
     source
         .lines()

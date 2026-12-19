@@ -23,6 +23,14 @@ pub fn relation_field(model: &Model, relation: &Relation, tables: &BTreeMap<Stri
     }
 }
 
+static WRITTEN: std::sync::RwLock<BTreeMap<String, Vec<String>>> = std::sync::RwLock::new(BTreeMap::new());
+
+pub fn set_written_parents(parents: BTreeMap<String, Vec<String>>) {
+    if let Ok(mut written) = WRITTEN.write() {
+        *written = parents;
+    }
+}
+
 fn key_kind(model: &Model, tables: &BTreeMap<String, TableDef>) -> Option<String> {
     tables.get(&model.table)?.column(&model.key).map(|c| c.kind.clone())
 }
@@ -68,6 +76,15 @@ pub fn groups(probe: &Probe, tables: &BTreeMap<String, TableDef>) -> Vec<MorphGr
                 if !group.parents.iter().any(|(s, _)| *s == sibling.short) {
                     group.parents.push((sibling.short.clone(), sibling.class.clone()));
                 }
+            }
+        }
+    }
+    let written = WRITTEN.read().map(|w| w.clone()).unwrap_or_default();
+    for group in groups.values_mut() {
+        for class in written.get(&group.morph).into_iter().flatten() {
+            let Some(model) = probe.models.iter().find(|m| m.class == *class && tables.contains_key(&m.table)) else { continue };
+            if !group.parents.iter().any(|(s, _)| *s == model.short) {
+                group.parents.push((model.short.clone(), model.class.clone()));
             }
         }
     }
