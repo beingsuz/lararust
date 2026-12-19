@@ -2614,7 +2614,7 @@ impl<'a> Ctx<'a> {
         let path = self.model_path(info);
         let filter = |cond: String| V::new(format!("{}\n    .filter({})", builder.code, strip_outer(&cond)), Ty::Query(model.to_owned()));
         match name {
-            "where" | "whereNull" | "whereNotNull" | "whereIn" | "whereNotIn" => {
+            "where" | "whereNull" | "whereNotNull" | "whereIn" | "whereNotIn" | "whereHas" | "whereDoesntHave" | "has" | "doesntHave" => {
                 let cond = self.condition(info, &path, name, args)?;
                 Ok(filter(cond))
             }
@@ -2690,6 +2690,30 @@ impl<'a> Ctx<'a> {
     }
 
     fn condition(&mut self, info: &ModelInfo, path: &str, name: &str, args: &[Arg]) -> Lowered<String> {
+        if matches!(name, "whereHas" | "has" | "whereDoesntHave" | "doesntHave") {
+            let Some(Arg { value: Expr::Str(rel), .. }) = args.first() else { return Err(Gap::Untyped(format!("{name}() of a computed relation"))) };
+            let r = info.relation(rel).ok_or_else(|| Gap::Unbound(format!("{}::{rel} relation", info.name)))?;
+            let negate = if name.contains("oesnt") { "!" } else { "" };
+            self.uses.insert("laravel::model::Relation as _".into());
+            let related = self.schema.model(&r.related).filter(|m| m.is_model).ok_or_else(|| Gap::Unbound(format!("{} model", r.related)))?;
+            return match args.get(1).map(|a| &a.value) {
+                None => Ok(format!("{negate}{path}::{}.exists()", r.field)),
+                Some(Expr::Closure(closure)) => {
+                    let [param] = closure.params.as_slice() else { return Err(Gap::Unsupported(format!("{name}() closure parameters"))) };
+                    let chain = match &closure.body {
+                        Body::Expr(e) => (**e).clone(),
+                        Body::Block(stmts) => match stmts.as_slice() {
+                            [Stmt::Expr(e)] | [Stmt::Return(Some(e))] => e.clone(),
+                            _ => return Err(Gap::Unsupported(format!("{name}() closure with statements"))),
+                        },
+                    };
+                    let related_path = self.model_path(related);
+                    let cond = self.fold(related, &related_path, &param.name, &chain)?;
+                    Ok(format!("{negate}{path}::{}.exists_where({})", r.field, strip_outer(&cond)))
+                }
+                Some(_) => Err(Gap::Unsupported(format!("{name}() with a count"))),
+            };
+        }
         if let ("where", [Arg { value: Expr::Closure(closure), .. }]) = (name, args) {
             let [param] = closure.params.as_slice() else { return Err(Gap::Unsupported("where closure parameters".into())) };
             let chain = match &closure.body {
