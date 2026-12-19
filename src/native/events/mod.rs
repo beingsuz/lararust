@@ -446,6 +446,9 @@ pub fn emit(
             Err(gap) => report.skipped.push((item.unit, item.method, gap)),
         }
     }
+    if files.values().any(|(codes, _)| codes.iter().any(|c| c.contains("let auth_user"))) {
+        report.notes.insert("listeners and jobs that reach Auth::user() run with no signed-in user (auth_user = None), as PHP does on a queue worker".into());
+    }
     emit_events(schema, inv, &queued_events, rust_app, report, &mut files)?;
     write_seams(rust_app)?;
     for module in ["events", "listeners", "jobs"] {

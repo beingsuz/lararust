@@ -76,8 +76,12 @@ fn lower(schema: &Schema, model: &str, signatures: &BTreeMap<String, Signature>,
     let mut ctx = Ctx::new(schema, &info, signatures, !updating, Vec::new(), Some(Ty::Unit), body);
     ctx.is_async = true;
     let lines = ctx.body(body)?;
-    if ctx.ambient || ctx.ambient_request {
-        return Err(Gap::Unsupported("reads the signed-in user or the current request, which a model hook does not receive".into()));
+    let mut lines = lines;
+    if ctx.ambient && !ctx.ambient_request {
+        lines.insert(0, "let auth_user: Option<&'static crate::models::User> = None;".into());
+    }
+    if ctx.ambient_request {
+        return Err(Gap::Unsupported("reads the current request, which a model hook does not receive".into()));
     }
     Ok((lines, ctx.uses.clone()))
 }

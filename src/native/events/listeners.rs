@@ -37,8 +37,12 @@ pub(super) fn lower_body(
     ctx.is_async = true;
     ctx.owned_params = sources.iter().map(|s| s.php.to_owned()).collect();
     let lines = ctx.body(body)?;
-    if ctx.ambient || ctx.ambient_request {
-        return Err(Gap::Unsupported("reads the signed-in user or the current request, which a listener or job does not receive".into()));
+    let mut lines = lines;
+    if ctx.ambient && !ctx.ambient_request {
+        lines.insert(0, "let auth_user: Option<&'static crate::models::User> = None;".into());
+    }
+    if ctx.ambient_request {
+        return Err(Gap::Unsupported("reads the current request, which a listener or job does not receive".into()));
     }
     let mut uses = ctx.uses.clone();
     for s in sources {
