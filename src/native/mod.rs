@@ -134,6 +134,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             },
         );
     }
+    pricing::specialize(&schema, &mut classes);
     for (short, class) in &classes {
         let aliases = classes::aliases(class, &schema);
         if let Some(info) = schema.models.get_mut(short) {

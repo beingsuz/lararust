@@ -1,6 +1,8 @@
 mod passes;
+mod specialize;
 
 pub use passes::rewrite;
+pub use specialize::specialize;
 
 use std::collections::BTreeSet;
 

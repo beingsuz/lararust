@@ -1620,7 +1620,8 @@ impl<'a> Ctx<'a> {
             let owned = sig.owned.get(i).copied().unwrap_or(false);
             let code = match ty {
                 Ty::Opt(inner) if matches!(**inner, Ty::Model(_)) && !owned => {
-                    if v.code == "None" { v.code.clone() } else { format!("{}.as_ref()", v.wrapped()) }
+                    let borrowed_param = self.params.iter().any(|p| p.rust == v.code && p.ty == v.ty) && !self.owned_params.iter().any(|p| ident(p) == v.code);
+                    if v.code == "None" || borrowed_param { v.code.clone() } else { format!("{}.as_ref()", v.wrapped()) }
                 }
                 _ if owned => v.owned(),
                 Ty::Model(_) if !v.place => format!("&{}", v.wrapped()),
