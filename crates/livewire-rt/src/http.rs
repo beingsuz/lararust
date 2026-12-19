@@ -184,6 +184,25 @@ pub async fn update<R: Registry>(request: Request) -> laravel::Result<Response> 
     Ok(Json(json!({"components": components, "assets": []})).into_response())
 }
 
+const FOREIGN_UPDATE_LIMIT: usize = 16 * 1024 * 1024;
+
+pub async fn forward_foreign_updates<R: Registry>(request: Request, next: laravel::http::Next) -> laravel::Result<Response> {
+    let Some(fallback) = FALLBACK.get() else { return Ok(next.run(request).await) };
+    if *request.method() != laravel::axum::http::Method::POST || request.uri().path() != config::get().update_uri {
+        return Ok(next.run(request).await);
+    }
+    let (parts, body) = request.into_http().into_parts();
+    let body = laravel::axum::body::to_bytes(body, FOREIGN_UPDATE_LIMIT).await.map_err(|_| laravel::abort(413))?;
+    let foreign = serde_json::from_slice::<UpdatePayload>(&body).is_ok_and(|payload| {
+        !payload.components.is_empty() && payload.components.iter().all(|c| component_name(&c.snapshot).is_some_and(|name| !R::knows(&name)))
+    });
+    let request = laravel::axum::http::Request::from_parts(parts, laravel::axum::body::Body::from(body));
+    if foreign {
+        return fallback(request).await;
+    }
+    Ok(next.run(Request::from_http(request)).await)
+}
+
 pub fn endpoint_prefix(app_key: &str) -> String {
     let digest = Sha256::digest(format!("{app_key}livewire-endpoint").as_bytes());
     format!("/livewire-{}", &hex::encode(digest)[..8])
