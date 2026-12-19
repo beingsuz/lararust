@@ -61,6 +61,46 @@ pub struct UrlEffect {
     pub except: Value,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Download {
+    pub name: String,
+    pub content: String,
+    #[serde(rename = "contentType")]
+    pub content_type: Option<String>,
+}
+
+impl Download {
+    pub fn new(name: impl Into<String>, content: impl AsRef<[u8]>, content_type: Option<String>) -> Self {
+        use base64::Engine;
+        Self { name: name.into(), content: base64::engine::general_purpose::STANDARD.encode(content), content_type }
+    }
+}
+
+pub fn disposition_filename(header: &str) -> String {
+    if let Some(index) = header.to_ascii_lowercase().find("filename*=utf-8''") {
+        let encoded = &header[index + "filename*=utf-8''".len()..];
+        let decoded: String = form_urlencoded::parse(format!("x={}", encoded.replace('+', "%2B")).as_bytes())
+            .next()
+            .map(|(_, value)| value.into_owned())
+            .unwrap_or_default();
+        return decoded;
+    }
+    if let Some(start) = header.find("filename=\"") {
+        let rest = &header[start + "filename=\"".len()..];
+        if let Some(end) = rest.find('"') {
+            return rest[..end].to_owned();
+        }
+    }
+    if let Some(start) = header.find("filename=") {
+        let rest = &header[start + "filename=".len()..];
+        let end = rest.find([';', ' ']).unwrap_or(rest.len());
+        if end > 0 {
+            return rest[..end].to_owned();
+        }
+    }
+    "download".to_owned()
+}
+
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct Effects {
     pub partials: Vec<Value>,
@@ -80,4 +120,27 @@ pub struct Effects {
     pub listeners: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dispatches: Vec<Dispatch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download: Option<Download>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn downloads_match_support_file_downloads() {
+        let download = Download::new("invoice-LW-1.pdf", "%PDF-1.4 probe 1", None);
+        assert_eq!(
+            serde_json::to_string(&download).unwrap(),
+            r#"{"name":"invoice-LW-1.pdf","content":"JVBERi0xLjQgcHJvYmUgMQ==","contentType":null}"#
+        );
+        assert_eq!(disposition_filename("attachment; filename=report.csv"), "report.csv");
+        assert_eq!(disposition_filename("attachment; filename=\"test file.jpg\""), "test file.jpg");
+        assert_eq!(
+            disposition_filename("attachment; filename=\"resume final.txt\"; filename*=utf-8''r%C3%A9sum%C3%A9%20final.txt"),
+            "r\u{e9}sum\u{e9} final.txt"
+        );
+        assert_eq!(disposition_filename(""), "download");
+    }
 }

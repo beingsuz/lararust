@@ -17,7 +17,7 @@ mod wire;
 pub use component::{Component, PropertyError, State, UrlProperty};
 pub use config::Config;
 pub use cx::{Cx, ErrorBag, Http, OriginalRoute};
-pub use effects::{Dispatch, Effects};
+pub use effects::{Dispatch, Download, Effects};
 pub use http::{LivewireServiceProvider, authenticate, endpoint_prefix, update as update_endpoint};
 pub use lifecycle::{BoxFuture, Call, Mounted, Parent, Registry, mount, update};
 pub use pagination::{Links, Paginators};

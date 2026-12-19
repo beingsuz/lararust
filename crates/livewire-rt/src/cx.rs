@@ -12,7 +12,7 @@ use laravel::validation::{Validate, ValidationError};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::effects::{Dispatch, Effects, Js};
+use crate::effects::{Dispatch, Download, Effects, Js};
 
 pub type ErrorBag = IndexMap<String, Vec<String>>;
 
@@ -141,6 +141,24 @@ impl<'r> Cx<'r> {
 
     pub fn js(&mut self, expression: impl Into<String>, params: impl Serialize) {
         self.effects.xjs.push(Js::new(expression.into(), params));
+    }
+
+    pub fn download(&mut self, name: impl Into<String>, content: impl AsRef<[u8]>) {
+        self.effects.download = Some(Download::new(name, content, None));
+    }
+
+    pub fn download_as(&mut self, name: impl Into<String>, content: impl AsRef<[u8]>, content_type: impl Into<String>) {
+        self.effects.download = Some(Download::new(name, content, Some(content_type.into())));
+    }
+
+    pub async fn download_response(&mut self, response: impl IntoResponse) -> laravel::Result<()> {
+        let (parts, body) = response.into_response().into_http().into_parts();
+        let header = |name| parts.headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
+        let name = crate::effects::disposition_filename(&header("content-disposition").unwrap_or_default());
+        let content_type = header("content-type");
+        let bytes = laravel::axum::body::to_bytes(body, usize::MAX).await.map_err(|e| laravel::abort_with(500, e.to_string()))?;
+        self.effects.download = Some(Download::new(name, bytes, content_type));
+        Ok(())
     }
 
     pub fn skip_render(&mut self) {
