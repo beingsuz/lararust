@@ -12,6 +12,7 @@ pub struct Params {
     include_list: bool,
     sort: Option<String>,
     filters: Vec<(String, Option<String>)>,
+    filter_lists: Vec<(String, Vec<String>)>,
     fields: Vec<(String, Option<String>)>,
     fields_scalar: bool,
     page: Option<String>,
@@ -45,7 +46,17 @@ impl Params {
                 "fields" => params.fields_scalar = value.is_some(),
                 "include[]" => params.include_list = true,
                 key => {
-                    if let Some(name) = bracketed(key, "filter") {
+                    if let Some((name, _)) = bracketed(key, "filter").and_then(|n| n.split_once("][")) {
+                        upsert(&mut params.filters, name, None);
+                        let list = match params.filter_lists.iter_mut().find(|(n, _)| n == name) {
+                            Some((_, list)) => list,
+                            None => {
+                                params.filter_lists.push((name.to_owned(), Vec::new()));
+                                &mut params.filter_lists.last_mut().expect("pushed").1
+                            }
+                        };
+                        list.extend(value);
+                    } else if let Some(name) = bracketed(key, "filter") {
                         upsert(&mut params.filters, name, value);
                     } else if let Some(kind) = bracketed(key, "fields") {
                         upsert(&mut params.fields, kind, value);
@@ -106,10 +117,21 @@ impl Params {
             ));
         }
         for name in allowed {
+            let column = format!("{table}.{name}");
+            if let Some((_, list)) = self.filter_lists.iter().find(|(n, _)| n == name) {
+                let condition = list
+                    .iter()
+                    .filter(|v| !v.is_empty() && *v != "false")
+                    .map(|v| partial(&column, if v == "true" { "1" } else { v }))
+                    .reduce(|a, b| a | b);
+                if let Some(condition) = condition {
+                    query = query.filter(condition);
+                }
+                continue;
+            }
             let Some((_, Some(value))) = self.filters.iter().find(|(n, _)| n == name) else {
                 continue;
             };
-            let column = format!("{table}.{name}");
             if value.contains(',') {
                 let parts: Vec<&str> = value.split(',').filter(|part| !part.is_empty()).collect();
                 let Some(condition) = parts
@@ -213,12 +235,11 @@ impl Params {
             .filter(|p| *p >= 1)
             .unwrap_or(1);
         let (size, shown) = match self.per_page.as_deref() {
-            None => (default, Value::from(default)),
-            Some(text) => match text.parse::<i64>() {
-                Ok(0) => (default, Value::from(default)),
-                Ok(size) if size < -1 => return Err(laravel::Error::msg("a negative per_page leaves an offset without a limit")),
-                Ok(size) => (size, Value::from(text)),
-                Err(_) => return Err(laravel::Error::msg(format!("per_page {text:?} is not an integer"))),
+            None | Some("0") => (default as f64, Value::from(default)),
+            Some(text) => match text.parse::<f64>() {
+                Ok(size) if size.is_finite() && size + 1.0 >= 0.0 => (size, Value::from(text)),
+                Ok(_) => return Err(laravel::Error::msg("a negative per_page leaves an offset without a limit")),
+                Err(_) => return Err(laravel::Error::msg(format!("per_page {text:?} is not numeric"))),
             },
         };
         Ok(Page { number, size, shown })
@@ -240,25 +261,27 @@ fn partial(column: &str, value: &str) -> Condition {
 
 pub struct Page {
     number: i64,
-    size: i64,
+    size: f64,
     shown: Value,
+}
+
+fn php_number(value: f64) -> Value {
+    if value.fract() == 0.0 && value.abs() < 9.0e15 { Value::from(value as i64) } else { Value::from(value) }
 }
 
 impl Page {
     pub fn apply<M>(&self, query: Builder<M>) -> Builder<M> {
-        let query = query.offset(u64::try_from((self.number - 1) * self.size).unwrap_or(0));
-        match u64::try_from(self.size + 1) {
-            Ok(limit) => query.limit(limit),
-            Err(_) => query,
-        }
+        let offset = ((self.number - 1) as f64 * self.size).trunc().max(0.0) as u64;
+        query.offset(offset).limit((self.size + 1.0).trunc() as u64)
     }
 
     pub fn slice<T>(&self, mut rows: Vec<T>) -> (Vec<T>, bool) {
-        let more = i64::try_from(rows.len()).unwrap_or(i64::MAX) > self.size;
-        let keep = if self.size >= 0 {
-            usize::try_from(self.size).unwrap_or(usize::MAX).min(rows.len())
+        let more = rows.len() as f64 > self.size;
+        let length = self.size.trunc() as i64;
+        let keep = if length >= 0 {
+            usize::try_from(length).unwrap_or(usize::MAX).min(rows.len())
         } else {
-            rows.len().saturating_sub(usize::try_from(-self.size).unwrap_or(usize::MAX))
+            rows.len().saturating_sub(usize::try_from(-length).unwrap_or(usize::MAX))
         };
         rows.truncate(keep);
         (rows, more)
@@ -484,7 +507,7 @@ fn unique(items: impl IntoIterator<Item = Map<String, Value>>) -> Vec<Value> {
 }
 
 fn respond(document: Map<String, Value>) -> Response {
-    Json(Value::Object(document)).with_header("content-type", "application/vnd.api+json")
+    Json(Value::Object(document)).with_headers([("content-type", "application/vnd.api+json"), ("cache-control", "no-cache, private")])
 }
 
 pub fn single(params: &Params, resource: Rendered) -> laravel::Result<Response> {
@@ -513,14 +536,14 @@ pub fn page(request: &Request, params: &Params, page: &Page, resources: Vec<Rend
     if more {
         links.insert("next".into(), Value::from(url(page.number + 1)));
     }
-    let from = (count > 0).then(|| (page.number - 1) * page.size + 1);
+    let from = (count > 0).then(|| (page.number - 1) as f64 * page.size + 1.0);
     let mut meta = Map::new();
     meta.insert("current_page".into(), Value::from(page.number));
     meta.insert("current_page_url".into(), Value::from(url(page.number)));
-    meta.insert("from".into(), Value::from(from));
+    meta.insert("from".into(), from.map_or(Value::Null, php_number));
     meta.insert("path".into(), Value::from(path.clone()));
     meta.insert("per_page".into(), page.shown.clone());
-    meta.insert("to".into(), Value::from(from.map(|from| from + count - 1)));
+    meta.insert("to".into(), from.map_or(Value::Null, |from| php_number(from + count as f64 - 1.0)));
     let mut data = Vec::new();
     let mut included = Vec::new();
     for resource in resources {
@@ -539,7 +562,7 @@ pub fn page(request: &Request, params: &Params, page: &Page, resources: Vec<Rend
 }
 
 pub fn no_content() -> Response {
-    StatusCode::NO_CONTENT.into_response()
+    StatusCode::NO_CONTENT.with_header("cache-control", "no-cache, private")
 }
 
 pub fn truthy(value: &Option<Value>) -> bool {
@@ -591,7 +614,7 @@ pub fn authorized(allowed: bool) -> laravel::Result<()> {
 }
 
 pub fn json_response(status: u16, body: Value) -> Response {
-    Json(body).with_status(status)
+    Json(body).with_status(status).with_header("cache-control", "no-cache, private")
 }
 
 pub struct RawTime<'a>(pub &'a Timestamp);
