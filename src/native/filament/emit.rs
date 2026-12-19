@@ -14,6 +14,7 @@ pub struct Env<'a> {
     pub signatures: &'a BTreeMap<String, Signature>,
     pub policies: &'a BTreeMap<String, String>,
     pub audits: &'a BTreeMap<String, Result<Audited, Gap>>,
+    pub columns: &'a BTreeMap<String, Vec<(String, String, Ty)>>,
 }
 
 pub struct Audited {
@@ -129,7 +130,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         }
         let _ = writeln!(out, "    pub {}: {ty},", ident(&field.name));
     }
-    out.push_str("}\n\n");
+    out.push_str("    #[serde(flatten, default)]\n    pub extra: serde_json::Map<String, serde_json::Value>,\n}\n\n");
     let defaults: Vec<String> = resource
         .fields
         .iter()
@@ -137,6 +138,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
             Some(value) => format!("            {}: Some({}.to_owned()),", ident(&f.name), rust_string(value)),
             None => format!("            {}: Default::default(),", ident(&f.name)),
         })
+        .chain(std::iter::once("            extra: Default::default(),".to_owned()))
         .collect();
     let _ = writeln!(out, "impl Default for {data} {{\n    fn default() -> Self {{\n        {data} {{\n{}\n        }}\n    }}\n}}\n", defaults.join("\n"));
     let _ = writeln!(out, "pub struct {rust};\n");
@@ -453,10 +455,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
             continue;
         }
         let name = ident(&f.name);
-        let value = match &f.kind {
-            Kind::Select { .. } => format!("data.{name}"),
-            _ => create.iter().find_map(|c| c.strip_prefix(&format!("{name}: "))).unwrap_or_default().to_owned(),
-        };
+        let value = create.iter().find_map(|c| c.strip_prefix(&format!("{name}: "))).unwrap_or_default().to_owned();
         create_values.push(format!("({}, serde_json::json!({value}))", rust_string(&f.name)));
     }
     let (create_code, save_code, delete_code) = match env.audits.get(&resource.model) {
@@ -500,6 +499,18 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         }
     };
     let audit_use = if env.audits.get(&resource.model).is_some() { "use crate::http::json_api;\n" } else { "" };
+    let mut extras = Vec::new();
+    for (column, field, ty) in env.columns.get(&resource.model).into_iter().flatten() {
+        if resource.fields.iter().any(|f| f.name == *column) || !matches!(ty.base(), Ty::Int(_) | Ty::Str | Ty::Timestamp) {
+            continue;
+        }
+        extras.push(format!("({}.to_owned(), (&record.{field}).attribute())", rust_string(column)));
+    }
+    let (extra_use, extra) = if extras.is_empty() {
+        (String::new(), "Default::default()".to_owned())
+    } else {
+        ("use crate::http::json_api::Attribute as _;\n        ".to_owned(), format!("serde_json::Map::from_iter([{}])", extras.join(", ")))
+    };
     let bulk_actions = if resource.bulk_delete { "filament::BulkAction::Delete" } else { "" };
     let edit_action = if resource.edit_action { "filament::RecordAction::Edit" } else { "" };
     let _ = write!(
@@ -513,7 +524,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     const MODEL: &'static str = {model_fqcn};
     const LABEL: &'static str = {label};
     const PLURAL: &'static str = {plural};
-    const PAGES: Pages = Pages {{ list: {list}, create: {create_page}, edit: {edit} }};
+    const PAGES: Pages = Pages {{ list: {list}, create: {create_page}, edit: {edit} }};{relations}
 
     fn form() -> Form {{
         Form {{
@@ -559,7 +570,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     }}
 
     fn fill(record: &{model}) -> {data} {{
-        {data} {{ {fill} }}
+        {extra_use}{data} {{ {fill}, extra: {extra} }}
     }}
 
     async fn validate(data: &{data}, operation: Operation, record: Option<&{model}>) -> laravel::Result<Vec<(String, String)>> {{
@@ -593,6 +604,9 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
 {helpers}",
         slug = rust_string(&resource.slug),
         key_code = key_code,
+        relations = if resource.relations { "\n    const HAS_RELATIONS: bool = true;" } else { "" },
+        extra_use = extra_use,
+        extra = extra,
         find_code = find_code,
         key_field = key_field,
         model_fqcn = rust_string(&resource.model_fqcn),

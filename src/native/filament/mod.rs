@@ -145,7 +145,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let lowering = meta::Lowering { schema: &models.schema, signatures: &sigs, policies: &policies.policies };
     let navigation = navigation(&nav, &lowering, &policies.unguarded, &mut report.notes);
     let audits = audits(php_app, rust_app, &models.schema, &generated);
-    let env = emit::Env { schema: &models.schema, signatures: &sigs, policies: &policies.policies, audits: &audits };
+    let columns = columns(rust_app, &models.schema, &generated);
+    let env = emit::Env { schema: &models.schema, signatures: &sigs, policies: &policies.policies, audits: &audits, columns: &columns };
     let mut units = Vec::new();
     let mut icons = Vec::new();
     for r in &generated {
@@ -392,6 +393,19 @@ fn audits(php_app: &Path, rust_app: &Path, schema: &super::schema::Schema, resou
                 out.insert(r.model.clone(), Err(gap));
             }
         }
+    }
+    out
+}
+
+fn columns(rust_app: &Path, schema: &super::schema::Schema, resources: &[resource::Resource]) -> BTreeMap<String, Vec<(String, String, Ty)>> {
+    let probe: Option<crate::probe::Probe> = std::fs::read_to_string(rust_app.join(".lararust/probe.json")).ok().and_then(|text| serde_json::from_str(&text).ok());
+    let mut out = BTreeMap::new();
+    let Some(probe) = probe else { return out };
+    for r in resources {
+        let (Some(model), Some(info)) = (probe.models.iter().find(|m| m.short == r.model), schema.model(&r.model)) else { continue };
+        let Some(table) = probe.schema.iter().find(|t| t.name == model.table) else { continue };
+        let columns = table.columns.iter().filter(|c| !model.hidden.contains(&c.name)).filter_map(|c| info.field(&c.name).map(|(field, ty)| (c.name.clone(), field, ty))).collect();
+        out.insert(r.model.clone(), columns);
     }
     out
 }

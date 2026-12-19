@@ -59,6 +59,7 @@ pub struct Resource {
     pub before_bulk_delete: Option<Closure>,
     pub after_delete: Option<Closure>,
     pub header_hidden: Option<Expr>,
+    pub relations: bool,
     pub meta: super::meta::Meta,
     pub notes: Vec<String>,
 }
@@ -388,6 +389,7 @@ pub fn parse(dir: &Path, class: &Class) -> Result<Resource, Gap> {
         before_bulk_delete: None,
         after_delete: None,
         header_hidden: None,
+        relations: false,
         meta: Default::default(),
         notes: Vec::new(),
     };
@@ -414,6 +416,7 @@ pub fn parse(dir: &Path, class: &Class) -> Result<Resource, Gap> {
         && !relations.is_empty()
     {
         resource.notes.push(format!("{} relation manager(s) on the edit page are not rendered natively", relations.len()));
+        resource.relations = true;
     }
     for (index, key) in ["index", "create", "edit"].iter().enumerate() {
         let (fqcn, page) = page_class(dir, class, key)?;
