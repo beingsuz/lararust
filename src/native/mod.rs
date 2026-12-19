@@ -1633,6 +1633,11 @@ fn unify_returns(returns: &[Ty]) -> Result<Ty, Gap> {
         ty = match ty {
             None => Some(r),
             Some(t) if t == r => Some(t),
+            Some(Ty::Other(e)) if e == "empty array" && matches!(r, Ty::Map(..) | Ty::List(_)) => Some(r),
+            Some(t @ (Ty::Map(..) | Ty::List(_))) if matches!(&r, Ty::Other(e) if e == "empty array") => Some(t),
+            Some(Ty::Json) if matches!(r, Ty::Map(..) | Ty::List(_)) => Some(r),
+            Some(Ty::Opt(inner)) if *inner == Ty::Json && matches!(r, Ty::Map(..) | Ty::List(_)) => Some(r),
+            Some(t @ (Ty::Map(..) | Ty::List(_))) if r == Ty::Json => Some(t),
             Some(Ty::Opt(inner)) if *inner == Ty::Infer => Some(if r.is_opt() { r } else { Ty::Opt(Box::new(r)) }),
             Some(t) if r == Ty::Opt(Box::new(Ty::Infer)) => Some(if t.is_opt() { t } else { Ty::Opt(Box::new(t)) }),
             Some(Ty::Opt(inner)) if *inner == r => Some(Ty::Opt(inner)),

@@ -384,6 +384,10 @@ impl<'a> Ctx<'a> {
             self.returns.push(Ty::Bool);
             return Ok(vec![save, self.wrap_return("true".into(), tail)]);
         }
+        if matches!(value, Some(Expr::Array(items)) if items.is_empty()) && self.ret.is_none() {
+            self.returns.push(Ty::Other("empty array".into()));
+            return Ok(vec![self.wrap_return("Default::default()".into(), tail)]);
+        }
         if matches!(value, Some(Expr::Null)) && self.ret.is_none() {
             self.returns.push(Ty::Opt(Box::new(Ty::Infer)));
             return Ok(vec![self.wrap_return("None".into(), tail)]);
@@ -2872,6 +2876,18 @@ impl<'a> Ctx<'a> {
                 Ok(V::new(format!("Some({})", inner_v.owned()), to.clone()))
             }
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::StrRef && **b == Ty::Str => Ok(V::new(v.owned(), to.clone())),
+            (Ty::Json, Ty::Map(..) | Ty::List(_)) => {
+                self.fallible = true;
+                Ok(V::new(format!("serde_json::from_value::<{to}>({}.clone())?", v.wrapped()), to.clone()))
+            }
+            (Ty::Opt(inner), Ty::Map(..) | Ty::List(_)) if **inner == Ty::Json => {
+                self.fallible = true;
+                Ok(V::new(format!("{}.clone().map(serde_json::from_value::<{to}>).transpose()?.unwrap_or_default()", v.wrapped()), to.clone()))
+            }
+            (Ty::Map(..) | Ty::List(_), Ty::Json) => {
+                self.fallible = true;
+                Ok(V::new(format!("serde_json::to_value(&{})?", v.wrapped()), Ty::Json))
+            }
             (Ty::Date, Ty::Zoned) => {
                 self.fallible = true;
                 Ok(V::new(format!("{}.to_zoned_datetime(laravel::now().time_zone().clone())?", v.wrapped()), Ty::Zoned))
@@ -2896,14 +2912,18 @@ impl<'a> Ctx<'a> {
                 Ty::Int(_) => format!("{}.is_some_and(|v| v != 0)", v.wrapped()),
                 Ty::Bool => format!("{}.unwrap_or(false)", v.wrapped()),
                 Ty::Model(_) | Ty::Timestamp | Ty::Date | Ty::Ulid | Ty::Uuid | Ty::Ip | Ty::Enum(_) => format!("{}.is_some()", v.wrapped()),
+                Ty::Json => format!("{}.as_ref().is_some_and({JSON_TRUTHY})", v.wrapped()),
                 other => return Err(Gap::Untyped(format!("truthiness of Option<{other}>"))),
             },
             Ty::Model(_) | Ty::Timestamp | Ty::Zoned | Ty::Date | Ty::Ulid | Ty::Uuid | Ty::Ip | Ty::Enum(_) => "true".into(),
             Ty::List(_) | Ty::Map(_, _) | Ty::Models(_) => format!("!{}.is_empty()", v.wrapped()),
+            Ty::Json => format!("({JSON_TRUTHY})(&{})", v.wrapped()),
             other => return Err(Gap::Untyped(format!("truthiness of {other}"))),
         })
     }
 }
+
+const JSON_TRUTHY: &str = "|v: &serde_json::Value| match v { serde_json::Value::Null => false, serde_json::Value::Bool(b) => *b, serde_json::Value::Array(a) => !a.is_empty(), serde_json::Value::Object(o) => !o.is_empty(), serde_json::Value::String(s) => !s.is_empty() && s != \"0\", serde_json::Value::Number(n) => n.as_f64() != Some(0.0) }";
 
 fn month_shift(name: &str) -> Option<(&'static str, &'static str)> {
     let (sign, rest) = if let Some(r) = name.strip_prefix("sub") { ("-", r) } else { ("", name.strip_prefix("add")?) };
