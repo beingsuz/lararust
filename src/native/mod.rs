@@ -554,11 +554,12 @@ fn config_tables(php_app: &Path, schema: &mut Schema) -> String {
 
 fn ensure_indexmap(rust_app: &Path) -> Result<()> {
     let mut needed = false;
+    let mut md5 = false;
     for dir in ["src/models", "src/classes"] {
         for entry in std::fs::read_dir(rust_app.join(dir)).into_iter().flatten().flatten() {
-            if std::fs::read_to_string(entry.path()).is_ok_and(|c| c.contains("indexmap::")) {
-                needed = true;
-            }
+            let code = std::fs::read_to_string(entry.path()).unwrap_or_default();
+            needed |= code.contains("indexmap::");
+            md5 |= code.contains("md5::compute");
         }
     }
     let manifest = rust_app.join("Cargo.toml");
@@ -567,7 +568,6 @@ fn ensure_indexmap(rust_app: &Path) -> Result<()> {
     if needed && !code.lines().any(|l| l.starts_with("indexmap")) {
         code = code.replacen("[dependencies]\n", "[dependencies]\nindexmap = { version = \"2\", features = [\"serde\"] }\n", 1);
     }
-    let md5 = std::fs::read_to_string(rust_app.join("src/models/user.rs")).is_ok_and(|c| c.contains("md5::compute"));
     if md5 && !code.lines().any(|l| l.starts_with("md5 =")) {
         code = code.replacen("[dependencies]\n", "[dependencies]\nmd5 = \"0.7\"\n", 1);
     }
@@ -1856,7 +1856,7 @@ mod tests {
 
     #[test]
     fn skips_an_unbound_call_instead_of_emitting_it() {
-        let gap = lower("public function f() { return md5($this->ulid); }").expect_err("skipped");
-        assert_eq!(gap, Gap::Unbound("md5()".into()));
+        let gap = lower("public function f() { return crc32($this->ulid); }").expect_err("skipped");
+        assert_eq!(gap, Gap::Unbound("crc32()".into()));
     }
 }
