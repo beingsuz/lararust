@@ -364,6 +364,10 @@ impl Converter<'_, '_> {
         };
         let mut scope = BTreeMap::from([(Env::var_name(&value), element), ("loop".to_owned(), T::Loop)]);
         let head = match &key {
+            Some(k) if matches!(subject.ty.base(), T::List(_)) => {
+                scope.insert(Env::var_name(k), T::Int);
+                format!("{{% for {} in {} %}}{{% set {} = loop.index0 %}}", Env::var_name(&value), subject.wrapped(), Env::var_name(k))
+            }
             Some(k) => {
                 scope.insert(Env::var_name(k), T::Mixed);
                 format!("{{% for {}, {} in {}|items %}}", Env::var_name(k), Env::var_name(&value), subject.wrapped())

@@ -48,6 +48,7 @@ pub struct Report {
     pub structs: usize,
     pub notes: BTreeSet<String>,
     pub sends: Vec<(String, Result<String, Gap>)>,
+    pub ambient: Tree,
 }
 
 pub(crate) struct Closure {
@@ -268,6 +269,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     for (view, text) in &lib.jinja {
         outputs.entry(view.clone()).or_insert_with(|| text.clone());
     }
+    report.ambient = ambient.clone();
     match context::emit_ambient(&ambient, schema) {
         Ok(code) => contexts.push_str(&code),
         Err(gap) => {

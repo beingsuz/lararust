@@ -256,7 +256,8 @@ impl Env<'_> {
         let info = self.schema.model(model).ok_or_else(|| Gap::Untyped(format!("model {model}")))?;
         let key = crate::naming::snake(name);
         let code = format!("{}.{key}", base.wrapped());
-        if let Some((rust, ty)) = info.field(name) {
+        let overridden = self.sigs.iter().any(|((m, _), (_, attr))| m == model && attr.as_deref() == Some(key.as_str()));
+        if let Some((rust, ty)) = info.field(name).filter(|_| !overridden) {
             if let (super::super::ty::Ty::Decimal, Some(places)) = (ty.base(), self.facts.decimals.get(&(model.to_owned(), name.to_owned()))) {
                 let t = if ty.is_opt() { T::Opt(Box::new(T::Str)) } else { T::Str };
                 self.tree.add(Some(node), &key, Source::Decimal(rust, *places, ty.is_opt()), t.clone());
