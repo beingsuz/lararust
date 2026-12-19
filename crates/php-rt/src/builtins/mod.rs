@@ -68,6 +68,7 @@ mod request;
 mod streamio;
 mod introspect;
 mod uucode;
+mod bcmath;
 
 pub use json::StdClass;
 pub use ctype::{ctype_alnum, ctype_alpha, ctype_cntrl, ctype_digit, ctype_graph, ctype_lower, ctype_print, ctype_punct, ctype_space, ctype_upper, ctype_xdigit, fpow, ini_parse_quantity};
@@ -443,6 +444,20 @@ builtins! {
         "min" => math::min,
         "max" => math::max,
         "intdiv" => math::intdiv,
+        "bcadd" => bcmath::bcadd,
+        "bcceil" => bcmath::bcceil,
+        "bccomp" => bcmath::bccomp,
+        "bcdiv" => bcmath::bcdiv,
+        "bcdivmod" => bcmath::bcdivmod,
+        "bcfloor" => bcmath::bcfloor,
+        "bcmod" => bcmath::bcmod,
+        "bcmul" => bcmath::bcmul,
+        "bcpow" => bcmath::bcpow,
+        "bcpowmod" => bcmath::bcpowmod,
+        "bcround" => bcmath::bcround,
+        "bcscale" => bcmath::bcscale,
+        "bcsqrt" => bcmath::bcsqrt,
+        "bcsub" => bcmath::bcsub,
         "array_keys" => array::array_keys,
         "array_values" => array::array_values,
         "array_merge" => array::array_merge,
@@ -1092,6 +1107,7 @@ pub use math::doubleval;
 pub use math::floatval;
 pub use math::floor;
 pub use math::intdiv;
+pub use bcmath::{bcadd, bcceil, bccomp, bcdiv, bcdivmod, bcfloor, bcmod, bcmul, bcpow, bcpowmod, bcround, bcscale, bcsqrt, bcsub};
 pub use math::intval;
 pub use math::max;
 pub use math::min;

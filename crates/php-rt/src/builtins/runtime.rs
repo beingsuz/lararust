@@ -31,6 +31,7 @@ fn ini_default(name: &str) -> Option<&'static str> {
         "max_input_vars" => "1000",
         "max_file_uploads" => "20",
         "max_multipart_body_parts" => "-1",
+        "bcmath.scale" => "0",
         _ => return None,
     })
 }
@@ -47,7 +48,11 @@ pub fn ini_get(args: &[Value]) -> Result<Value> {
 pub fn ini_set(args: &[Value]) -> Result<Value> {
     let name = arg(args, 0).to_php_string();
     let previous = ini_get(args)?;
-    INI.with(|ini| ini.borrow_mut().insert(name, arg(args, 1).to_php_string()));
+    let value = arg(args, 1).to_php_string();
+    if name == "bcmath.scale" && value.trim_start().strip_prefix('-').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit())) {
+        return Ok(Value::Bool(false));
+    }
+    INI.with(|ini| ini.borrow_mut().insert(name, value));
     Ok(previous)
 }
 
