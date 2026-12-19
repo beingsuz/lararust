@@ -6,8 +6,18 @@ use crate::{Ctx, MethodInfo, Result, Value};
 const SKIP_DOTS: i64 = 4096;
 const FOLLOW_SYMLINKS: i64 = 16384;
 
-fn entries(this: &Value) -> Vec<String> {
-    this.prop("__entries").to_array().values().map(Value::to_php_string).collect()
+fn entry_count(this: &Value) -> usize {
+    match this.prop("__entries") {
+        Value::Array(items) => items.len(),
+        _ => 0,
+    }
+}
+
+fn entry_at(this: &Value, at: usize) -> Option<String> {
+    match this.prop("__entries") {
+        Value::Array(items) => items.get(&Value::Int(at as i64)).map(Value::to_php_string),
+        _ => None,
+    }
 }
 
 fn index(this: &Value) -> usize {
@@ -23,15 +33,14 @@ fn is_dot(name: &str) -> bool {
 }
 
 fn refresh(this: &Value) {
-    let list = entries(this);
     let mut at = index(this);
     if flags(this) & SKIP_DOTS != 0 {
-        while list.get(at).is_some_and(|n| is_dot(n)) {
+        while entry_at(this, at).is_some_and(|n| is_dot(&n)) {
             at += 1;
         }
     }
     put(this, "__idx", Value::Int(at as i64));
-    match list.get(at) {
+    match entry_at(this, at).as_ref() {
         Some(name) => {
             let glob = this.prop("__glob").truthy();
             let dir = this.prop("__path").to_php_string();
@@ -79,7 +88,7 @@ fn open(ctx: &Ctx, directory: &str, dir_flags: i64) -> Result<()> {
 }
 
 fn valid(this: &Value) -> bool {
-    index(this) < entries(this).len()
+    index(this) < entry_count(this)
 }
 
 fn dir_rewind(this: &Value) {
@@ -235,7 +244,7 @@ fn glob_iterator(name: &str) -> Option<MethodInfo> {
             refresh(&ctx.this);
             Ok(Value::Null)
         }),
-        "count" => native!(|ctx, _a| Ok(Value::Int(entries(&ctx.this).len() as i64))),
+        "count" => native!(|ctx, _a| Ok(Value::Int(entry_count(&ctx.this) as i64))),
         _ => return None,
     };
     method("GlobIterator", f)
