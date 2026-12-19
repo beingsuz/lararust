@@ -4004,5 +4004,1388 @@
   ],
   "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM settings WHERE key LIKE '%_number'\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); $i = \\App\\Models\\Invoice::find(1); $i->status = 'cancelled'; $i->cancellation_reason = 'late'; $i->save(); return [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(type AS TEXT) AS c0, CAST(printf('%.2f', amount) AS TEXT) AS c1, CAST(description AS TEXT) AS c2, CAST(number AS TEXT) AS c3 FROM adjustment_notes ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\"))]; })()",
   "rust": "{ laravel::db::query!(\"DELETE FROM settings WHERE key LIKE '%_number'\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; let mut i = app::models::Invoice::find(1u64).await?.unwrap(); laravel::model::update!(i { status: \"cancelled\", cancellation_reason: Some(\"late\") }).await?; serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(type AS TEXT) AS c0, CAST(printf('%.2f', amount) AS TEXT) AS c1, CAST(description AS TEXT) AS c2, CAST(number AS TEXT) AS c3 FROM adjustment_notes ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; let c3: Option<String> = row.try_get(\"c3\")?; out.push(serde_json::json!([c0, c1, c2, c3])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })]) }"
+ },
+ {
+  "name": "paid invoice activates a new service",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "plans",
+    "values": {
+     "id": 1,
+     "name": "Monthly",
+     "priceable_type": "App\\Models\\Product",
+     "priceable_id": 1,
+     "type": "recurring",
+     "billing_period": 1,
+     "billing_unit": "month"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "product_id": 1,
+     "plan_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "reference_type": "App\\Models\\Service",
+     "reference_id": 1
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM invoices ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })])]) }"
+ },
+ {
+  "name": "paid invoice for a new service on a server runs the create job",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 2,
+     "name": "Missing",
+     "extension": "Missing",
+     "type": "server",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "server_id": 2
+    }
+   },
+   {
+    "table": "plans",
+    "values": {
+     "id": 1,
+     "name": "Monthly",
+     "priceable_type": "App\\Models\\Product",
+     "priceable_id": 1,
+     "type": "recurring",
+     "billing_period": 1,
+     "billing_unit": "month"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "product_id": 1,
+     "plan_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "reference_type": "App\\Models\\Service",
+     "reference_id": 1
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM invoices ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })])]) }"
+ },
+ {
+  "name": "paid renewal extends the due date by 1 month",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "plans",
+    "values": {
+     "id": 1,
+     "name": "Monthly",
+     "priceable_type": "App\\Models\\Product",
+     "priceable_id": 1,
+     "type": "recurring",
+     "billing_period": 1,
+     "billing_unit": "month"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "plan_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "expires_at": "2026-01-31"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "reference_type": "App\\Models\\Service",
+     "reference_id": 1
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+ },
+ {
+  "name": "paid renewal extends the due date by 1 year",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "plans",
+    "values": {
+     "id": 1,
+     "name": "Monthly",
+     "priceable_type": "App\\Models\\Product",
+     "priceable_id": 1,
+     "type": "recurring",
+     "billing_period": 1,
+     "billing_unit": "year"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "plan_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "expires_at": "2028-02-29"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "reference_type": "App\\Models\\Service",
+     "reference_id": 1
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+ },
+ {
+  "name": "paid renewal extends the due date by 2 week",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "plans",
+    "values": {
+     "id": 1,
+     "name": "Monthly",
+     "priceable_type": "App\\Models\\Product",
+     "priceable_id": 1,
+     "type": "recurring",
+     "billing_period": 2,
+     "billing_unit": "week"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "plan_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "expires_at": "2026-01-31"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "reference_type": "App\\Models\\Service",
+     "reference_id": 1
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+ },
+ {
+  "name": "paid renewal extends the due date by 10 day",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "plans",
+    "values": {
+     "id": 1,
+     "name": "Monthly",
+     "priceable_type": "App\\Models\\Product",
+     "priceable_id": 1,
+     "type": "recurring",
+     "billing_period": 10,
+     "billing_unit": "day"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "plan_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "expires_at": "2026-12-25"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "reference_type": "App\\Models\\Service",
+     "reference_id": 1
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+ },
+ {
+  "name": "paid renewal extends the due date by 30 hour",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "plans",
+    "values": {
+     "id": 1,
+     "name": "Monthly",
+     "priceable_type": "App\\Models\\Product",
+     "priceable_id": 1,
+     "type": "recurring",
+     "billing_period": 30,
+     "billing_unit": "hour"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "plan_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "expires_at": "2026-01-31"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "reference_type": "App\\Models\\Service",
+     "reference_id": 1
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+ },
+ {
+  "name": "paid renewal of a suspended service restarts from today",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "plans",
+    "values": {
+     "id": 1,
+     "name": "Monthly",
+     "priceable_type": "App\\Models\\Product",
+     "priceable_id": 1,
+     "type": "recurring",
+     "billing_period": 1,
+     "billing_unit": "month"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "suspended",
+     "product_id": 1,
+     "plan_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "expires_at": "2025-06-30"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "reference_type": "App\\Models\\Service",
+     "reference_id": 1
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+ },
+ {
+  "name": "paid invoice for a free plan keeps the due date",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "plans",
+    "values": {
+     "id": 1,
+     "name": "Monthly",
+     "priceable_type": "App\\Models\\Product",
+     "priceable_id": 1,
+     "type": "free",
+     "billing_period": 1,
+     "billing_unit": "month"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "plan_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "expires_at": "2026-01-31"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "reference_type": "App\\Models\\Service",
+     "reference_id": 1
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+ },
+ {
+  "name": "paid credit deposit adds to the balance",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "credits",
+    "values": {
+     "id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "amount": 5,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "reference_type": "App\\Models\\Credit"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(user_id AS TEXT) AS c0, CAST(currency_code AS TEXT) AS c1, CAST(printf('%.2f', amount) AS TEXT) AS c2 FROM credits ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(user_id AS TEXT) AS c0, CAST(currency_code AS TEXT) AS c1, CAST(printf('%.2f', amount) AS TEXT) AS c2 FROM credits ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+ },
+ {
+  "name": "paid credit deposit opens a balance",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "reference_type": "App\\Models\\Credit"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(user_id AS TEXT) AS c0, CAST(currency_code AS TEXT) AS c1, CAST(printf('%.2f', amount) AS TEXT) AS c2 FROM credits ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(user_id AS TEXT) AS c0, CAST(currency_code AS TEXT) AS c1, CAST(printf('%.2f', amount) AS TEXT) AS c2 FROM credits ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })])]) }"
+ },
+ {
+  "name": "paid invoice snapshot row contents",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(invoice_id AS TEXT) AS c0, CAST(name AS TEXT) AS c1, CAST(properties AS TEXT) AS c2, CAST(bill_to AS TEXT) AS c3, CAST(tax_name AS TEXT) AS c4 FROM invoice_snapshots ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(invoice_id AS TEXT) AS c0, CAST(name AS TEXT) AS c1, CAST(properties AS TEXT) AS c2, CAST(bill_to AS TEXT) AS c3, CAST(tax_name AS TEXT) AS c4 FROM invoice_snapshots ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; let c3: Option<String> = row.try_get(\"c3\")?; let c4: Option<String> = row.try_get(\"c4\")?; out.push(serde_json::json!([c0, c1, c2, c3, c4])); } out })])]) }"
+ },
+ {
+  "name": "paid upgrade completes the service upgrade",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "plans",
+    "values": {
+     "id": 1,
+     "name": "Monthly",
+     "priceable_type": "App\\Models\\Product",
+     "priceable_id": 1,
+     "type": "recurring",
+     "billing_period": 1,
+     "billing_unit": "month"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "plan_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "expires_at": "2026-01-31"
+    }
+   },
+   {
+    "table": "service_upgrades",
+    "values": {
+     "id": 1,
+     "service_id": 1,
+     "plan_id": 1,
+     "product_id": 1,
+     "status": "pending",
+     "type": "upgrade",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "reference_type": "App\\Models\\ServiceUpgrade",
+     "reference_id": 1
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM properties\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM service_upgrades ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM properties\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(date(expires_at) AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1 FROM service_upgrades ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })])]) }"
+ },
+ {
+  "name": "paid invoice snapshot keeps invoice-visible properties",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "custom_properties",
+    "values": {
+     "id": 1,
+     "name": "vat_id",
+     "key": "vat_id",
+     "type": "string",
+     "model": "App\\Models\\User",
+     "non_editable": false,
+     "required": false,
+     "show_on_invoice": true
+    }
+   },
+   {
+    "table": "custom_properties",
+    "values": {
+     "id": 2,
+     "name": "phone",
+     "key": "phone",
+     "type": "string",
+     "model": "App\\Models\\User",
+     "non_editable": false,
+     "required": false,
+     "show_on_invoice": false
+    }
+   },
+   {
+    "table": "properties",
+    "values": {
+     "id": 1,
+     "custom_property_id": 1,
+     "key": "vat_id",
+     "value": "NL123",
+     "model_type": "App\\Models\\User",
+     "model_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "properties",
+    "values": {
+     "id": 2,
+     "custom_property_id": 2,
+     "key": "phone",
+     "value": "555",
+     "model_type": "App\\Models\\User",
+     "model_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM credits\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM service_upgrades\"); $error = false; try { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); } catch (\\Throwable $e) { $error = true; } return [$error, [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(invoice_id AS TEXT) AS c0, CAST(name AS TEXT) AS c1, CAST(properties AS TEXT) AS c2, CAST(bill_to AS TEXT) AS c3, CAST(tax_name AS TEXT) AS c4 FROM invoice_snapshots ORDER BY id\"))]]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM credits\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; laravel::db::query!(\"DELETE FROM service_upgrades\").statement().await?; let error = app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await.is_err(); serde_json::json!([error, serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(invoice_id AS TEXT) AS c0, CAST(name AS TEXT) AS c1, CAST(properties AS TEXT) AS c2, CAST(bill_to AS TEXT) AS c3, CAST(tax_name AS TEXT) AS c4 FROM invoice_snapshots ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; let c3: Option<String> = row.try_get(\"c3\")?; let c4: Option<String> = row.try_get(\"c4\")?; out.push(serde_json::json!([c0, c1, c2, c3, c4])); } out })])]) }"
  }
 ]
