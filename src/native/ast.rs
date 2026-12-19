@@ -99,6 +99,7 @@ pub struct Class {
     pub props: Vec<(String, Option<String>, Option<Expr>)>,
     pub methods: Vec<Method>,
     pub consts: Vec<Const>,
+    pub traits: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -153,7 +154,9 @@ pub fn parse_class(source: &str) -> Option<Class> {
         .ok()?;
     let tree = parser.parse(source, None)?;
     let reader = Reader { src: source.as_bytes() };
-    let class = find_kind(tree.root_node(), "class_declaration").or_else(|| find_kind(tree.root_node(), "enum_declaration"))?;
+    let class = find_kind(tree.root_node(), "class_declaration")
+        .or_else(|| find_kind(tree.root_node(), "enum_declaration"))
+        .or_else(|| find_kind(tree.root_node(), "trait_declaration"))?;
     let mut out = Class { is_enum: class.kind() == "enum_declaration", ..Default::default() };
     out.name = class.child_by_field_name("name").map(|n| reader.text(n)).unwrap_or_default();
     out.extends = named(class)
@@ -187,6 +190,11 @@ pub fn parse_class(source: &str) -> Option<Class> {
             "method_declaration" => {
                 if let Some(method) = reader.method(member) {
                     out.methods.push(method);
+                }
+            }
+            "use_declaration" => {
+                for name in named(member).filter(|c| matches!(c.kind(), "name" | "qualified_name")) {
+                    out.traits.push(reader.text(name).trim_start_matches('\\').to_owned());
                 }
             }
             "property_declaration" => {

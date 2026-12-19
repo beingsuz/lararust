@@ -11,6 +11,7 @@ pub mod livewire;
 mod lower;
 mod schema;
 mod ty;
+mod traits;
 pub mod views;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,7 +100,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         }
         let path = php_app.join("app/Models").join(format!("{}.php", model.short));
         let Ok(source) = std::fs::read_to_string(&path) else { continue };
-        if let Some(class) = ast::parse_class(&source).map(|c| events::rewrite(c, &closed)) {
+        if let Some(class) = ast::parse_class(&source).map(|c| events::rewrite(traits::merge(php_app, c), &closed)) {
             if let Some(info) = schema.models.get_mut(&model.short) {
                 declare(info, &class);
                 for c in &class.consts {
