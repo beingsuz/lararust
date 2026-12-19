@@ -170,6 +170,24 @@ pub(crate) fn slug(name: &str) -> String {
     out.trim_end_matches('_').to_owned()
 }
 
+fn driver_feature(rust_app: &Path, connection: &str) -> Result<()> {
+    let manifest = rust_app.join("Cargo.toml");
+    let Ok(text) = std::fs::read_to_string(&manifest) else { return Ok(()) };
+    let feature = if connection == "pgsql" { "database-postgres" } else { "database-mysql" };
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| match line.starts_with("laravel-rust = ") {
+            true => ["database-sqlite", "database-postgres", "database-mysql"].iter().fold(line.to_owned(), |line, from| line.replace(from, feature)),
+            false => line.to_owned(),
+        })
+        .collect();
+    let updated = format!("{}\n", lines.join("\n"));
+    if updated != text {
+        std::fs::write(&manifest, updated)?;
+    }
+    Ok(())
+}
+
 fn shared_env(php_app: &Path, rust_app: &Path) -> Result<()> {
     let php = std::fs::read_to_string(php_app.join(".env")).unwrap_or_default();
     let php_store = env_value(&php, "CACHE_STORE").unwrap_or_else(|| "file".to_owned());
@@ -188,6 +206,7 @@ fn shared_env(php_app: &Path, rust_app: &Path) -> Result<()> {
         if let Some(server) = crate::engine::ServerDatabase::of(php_app).filter(|_| file == ".env") {
             set_env(&mut env, "DB_CONNECTION", &server.connection);
             set_env(&mut env, "DATABASE_URL", &server.url(&server.database));
+            driver_feature(rust_app, &server.connection)?;
         }
         std::fs::write(&path, env)?;
     }
