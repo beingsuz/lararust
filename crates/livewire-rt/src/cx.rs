@@ -258,8 +258,14 @@ impl<'r> Cx<'r> {
         rules: &laravel::validation::Rules,
         data: &serde_json::Map<String, Value>,
         order: &[&str],
+        uploads: &[(&str, &[crate::upload::TemporaryUpload], crate::upload::UploadRules)],
     ) -> laravel::Result<()> {
         let mut found: Vec<(String, Vec<String>)> = Vec::new();
+        for (field, files, rules) in uploads {
+            for (path, message) in rules.check(field, files) {
+                found.push((path, vec![message]));
+            }
+        }
         for result in [input.validate().await, rules.validate(data).await] {
             match result {
                 Ok(()) => {}
@@ -323,5 +329,14 @@ impl<'r> Cx<'r> {
             }
         }
         Err(invalid.into())
+    }
+}
+
+pub fn rule_number(text: Option<&str>) -> laravel::Result<laravel::validation::Number> {
+    let text = text.map(str::trim).unwrap_or_default();
+    match (text.parse::<i64>(), text.parse::<f64>()) {
+        (Ok(whole), _) => Ok(whole.into()),
+        (_, Ok(fraction)) if fraction.is_finite() => Ok(fraction.into()),
+        _ => Err(laravel::Error::msg(format!("validation bound `{text}` is not a number"))),
     }
 }

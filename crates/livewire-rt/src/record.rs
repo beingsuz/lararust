@@ -297,3 +297,70 @@ macro_rules! records {
         )*
     };
 }
+
+#[derive(Debug, Clone)]
+pub struct RecordList<M> {
+    keys: Vec<u64>,
+    models: Option<Vec<M>>,
+}
+
+impl<M> Default for RecordList<M> {
+    fn default() -> Self {
+        Self { keys: Vec::new(), models: Some(Vec::new()) }
+    }
+}
+
+impl<M: Find> From<Vec<M>> for RecordList<M> {
+    fn from(models: Vec<M>) -> Self {
+        Self { keys: models.iter().map(Find::key).collect(), models: Some(models) }
+    }
+}
+
+impl<M> std::ops::Deref for RecordList<M> {
+    type Target = [M];
+
+    fn deref(&self) -> &[M] {
+        self.models.as_deref().unwrap_or_default()
+    }
+}
+
+impl<M: Find + Serialize> Serialize for RecordList<M> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        (**self).serialize(serializer)
+    }
+}
+
+impl<M: Find> Wire for RecordList<M> {
+    fn dehydrate(&self) -> Value {
+        let items: Vec<Value> = self.keys.iter().map(|key| json!([null, {"class": M::CLASS, "key": key, "s": "mdl"}])).collect();
+        json!([items, {"s": "arr"}])
+    }
+
+    fn hydrate(value: Value) -> Result<Self, WireError> {
+        let keys = value
+            .get(0)
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(|item| item.get(1).and_then(|meta| meta.get("key")).and_then(Value::as_u64)).collect())
+            .unwrap_or_default();
+        Ok(Self { keys, models: None })
+    }
+
+    fn from_plain(_value: Value) -> Result<Self, WireError> {
+        Err(WireError::Type("models, which can't be set from the browser"))
+    }
+
+    fn update(&mut self, _path: &[&str], _value: Value) -> Result<(), WireError> {
+        Err(WireError::Type("models, which can't be set from the browser"))
+    }
+
+    async fn load(&mut self) -> laravel::Result<()> {
+        if self.models.is_none() {
+            let mut models = Vec::with_capacity(self.keys.len());
+            for key in &self.keys {
+                models.push(M::find_by_key(*key).await?.ok_or_else(|| laravel::abort(404))?);
+            }
+            self.models = Some(models);
+        }
+        Ok(())
+    }
+}

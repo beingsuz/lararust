@@ -16,14 +16,14 @@ mod wire;
 
 pub use component::{Component, PropertyError, State, UrlProperty};
 pub use config::Config;
-pub use cx::{Cx, ErrorBag, Http, OriginalRoute};
+pub use cx::{Cx, ErrorBag, Http, OriginalRoute, rule_number};
 pub use effects::{Dispatch, Download, Effects};
 pub use http::{LivewireServiceProvider, authenticate, endpoint_prefix, forward_foreign_updates, update as update_endpoint};
 pub use lifecycle::{BoxFuture, Call, Mounted, Parent, Registry, mount, render_view, update};
 pub use pagination::{Links, Paginators};
 pub use livewire_rt_macros::{State, component};
 pub use carbon::{Carbon, CarbonType, DateValue};
-pub use record::{ELOQUENT_COLLECTION, Find, Input, Record, Records};
+pub use record::{ELOQUENT_COLLECTION, Find, Input, Record, RecordList, Records};
 pub use synth::{BackedEnum, Synth, Synthetic};
 pub use upload::{DIRECTORY as UPLOAD_DIRECTORY, TemporaryUpload, UploadMeta, UploadRules, preview_file, upload_file};
 pub use wire::{Wire, WireError};
