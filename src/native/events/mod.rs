@@ -19,7 +19,7 @@ use crate::naming::{ident, snake};
 
 pub use bind::intercept;
 pub use hooks::hooks;
-pub use passes::{closed_sets, degrade, rewrite, without_arms};
+pub use passes::{closed_sets, degrade, rename_reads, rewrite, without_arms};
 
 const MODEL_EVENTS: &[(&str, &str)] = &[("created", "Created"), ("updated", "Updated"), ("deleted", "Deleted")];
 
@@ -341,6 +341,7 @@ fn all_stmts(body: &[Stmt]) -> Vec<&Stmt> {
                 }
             }
             Stmt::Foreach(_, _, _, b) => out.extend(all_stmts(b)),
+            Stmt::While(_, b) => out.extend(all_stmts(b)),
             Stmt::Try(b, catches) => {
                 out.extend(all_stmts(b));
                 for (_, _, b) in catches {

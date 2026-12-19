@@ -12,7 +12,7 @@ pub(super) struct Prepared {
 }
 
 pub(super) fn prepare(body: &[Stmt], class: &Class, inv: &Inventory, event: Option<(&str, &str)>) -> Result<Prepared, Gap> {
-    let body = fold_text(&inline_private(body, class)?);
+    let body = each_loops(&fold_text(&inline_private(body, class)?));
     let body = qualify(&body, class);
     let body = match event {
         Some((var, fqcn)) => specialize(&body, var, fqcn, class),
@@ -248,6 +248,7 @@ pub(super) fn map_stmt(stmt: &Stmt, f: &mut dyn FnMut(&Expr) -> Option<Expr>) ->
             Stmt::If(arms.iter().map(|(c, b)| (map_expr(c, f), map_stmts(b, f))).collect(), otherwise.as_ref().map(|b| map_stmts(b, f)))
         }
         Stmt::Foreach(e, k, v, b) => Stmt::Foreach(map_expr(e, f), k.clone(), v.clone(), map_stmts(b, f)),
+        Stmt::While(c, b) => Stmt::While(map_expr(c, f), map_stmts(b, f)),
         Stmt::Try(b, catches) => {
             Stmt::Try(map_stmts(b, f), catches.iter().map(|(t, v, b)| (t.clone(), v.clone(), map_stmts(b, f))).collect())
         }
@@ -319,6 +320,19 @@ pub(super) fn map_expr(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Ex
         }
         other => other.clone(),
     }
+}
+
+pub fn rename_reads(body: &[Stmt], from: &str, to: &str) -> Vec<Stmt> {
+    map_stmts(body, &mut |e| match e {
+        Expr::Assign(l, r) if matches!(&**l, Expr::Var(v) if v == from) => {
+            Some(Expr::Assign(l.clone(), Box::new(rename_reads(&[Stmt::Expr((**r).clone())], from, to).into_iter().next().and_then(|s| match s {
+                Stmt::Expr(e) => Some(e),
+                _ => None,
+            })?)))
+        }
+        Expr::Var(v) if v == from => Some(Expr::Var(to.to_owned())),
+        _ => None,
+    })
 }
 
 pub(super) fn substitute(body: &[Stmt], var: &str, with: &Expr) -> Vec<Stmt> {

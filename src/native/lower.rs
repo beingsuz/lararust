@@ -381,6 +381,25 @@ impl<'a> Ctx<'a> {
                 self.scopes.pop();
                 Ok(vec![format!("for {item} in {}.iter() {}", list.wrapped(), block?)])
             }
+            Stmt::While(cond, body) => {
+                if let Expr::Var(name) = cond
+                    && let Some(local) = self.lookup(name)
+                    && let Ty::Opt(inner) = local.ty.clone()
+                    && matches!(*inner, Ty::Model(_))
+                {
+                    let current = format!("{name}Current");
+                    let renamed = super::events::rename_reads(body, name, &current);
+                    self.scopes.push(BTreeMap::new());
+                    self.declare(&current, V::place(ident(&current), *inner));
+                    let block = self.block(&renamed);
+                    self.scopes.pop();
+                    return Ok(vec![format!("while let Some({}) = {}.clone() {}", ident(&current), local.code, block?)]);
+                }
+                let c = self.expr(cond, Some(&Ty::Bool))?;
+                let c = self.truthy(&c)?;
+                let block = self.block(body)?;
+                Ok(vec![format!("while {c} {block}")])
+            }
             Stmt::Unsupported(kind) => Err(Gap::Unsupported(kind.clone())),
         }
     }
@@ -3132,7 +3151,7 @@ fn count_assignments(stmts: &[Stmt], out: &mut BTreeMap<String, usize>) {
                     count_assignments(body, out);
                 }
             }
-            Stmt::Foreach(_, _, _, body) => {
+            Stmt::Foreach(_, _, _, body) | Stmt::While(_, body) => {
                 let mut inner = BTreeMap::new();
                 count_assignments(body, &mut inner);
                 for (name, n) in inner {

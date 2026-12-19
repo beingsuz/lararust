@@ -518,6 +518,7 @@ fn stmt_kind(stmt: &Stmt) -> &'static str {
         Stmt::If(..) => "if",
         Stmt::Try(..) => "try",
         Stmt::Foreach(..) => "foreach",
+        Stmt::While(..) => "while",
         Stmt::Unsupported(_) => "unsupported",
     }
 }

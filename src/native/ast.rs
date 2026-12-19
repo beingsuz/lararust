@@ -61,6 +61,7 @@ pub enum Stmt {
     If(Vec<(Expr, Vec<Stmt>)>, Option<Vec<Stmt>>),
     Try(Vec<Stmt>, Vec<(Vec<String>, Option<String>, Vec<Stmt>)>),
     Foreach(Expr, Option<String>, String, Vec<Stmt>),
+    While(Expr, Vec<Stmt>),
     Unsupported(String),
 }
 
@@ -407,6 +408,10 @@ impl Reader<'_> {
                 }
                 Stmt::Try(self.block(body), catches)
             }
+            "while_statement" => match (node.child_by_field_name("condition"), node.child_by_field_name("body")) {
+                (Some(c), Some(b)) => Stmt::While(self.expr(c), self.block(b)),
+                _ => Stmt::Unsupported("while statement".into()),
+            },
             "foreach_statement" => {
                 let items: Vec<Node> = named(node).collect();
                 let Some(body) = node.child_by_field_name("body") else { return Stmt::Unsupported("foreach".into()) };
