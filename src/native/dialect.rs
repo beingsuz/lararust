@@ -29,6 +29,7 @@ impl Dialect {
         static JSON_PATH: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"json_extract\((\w+), '\$\[(\d+)\]\.(\w+)'\)").expect("regex"));
         static JSON_LENGTH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"json_array_length\((\w+)\)").expect("regex"));
+        static EPOCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"CAST\(strftime\('%s', (\w+)\) AS INTEGER\)").expect("regex"));
         static DERIVED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(FROM \(SELECT count\(\*\) AS \w+ FROM \w+\))").expect("regex"));
         static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\(|,|WHERE |ORDER BY )key\b").expect("regex"));
         let text_type = if self == Dialect::MySql { "CHAR" } else { "TEXT" };
@@ -62,6 +63,12 @@ impl Dialect {
                 _ => format!("json_array_length({}::json)", &c[1]),
             })
             .into_owned();
+        out = EPOCH
+            .replace_all(&out, |c: &Captures| match self {
+                Dialect::MySql => format!("CAST(UNIX_TIMESTAMP({}) AS SIGNED)", &c[1]),
+                _ => format!("CAST(extract(epoch from {}) AS BIGINT)", &c[1]),
+            })
+            .into_owned();
         out = DERIVED.replace_all(&out, "$1 AS counted").into_owned();
         if self == Dialect::MySql {
             static DELETE_ALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"DELETE FROM (\w+)(["']|$)"#).expect("regex"));
@@ -85,6 +92,10 @@ mod tests {
             "SELECT CAST(`key` AS CHAR) AS c0, CAST(CAST(CAST(amount AS DECIMAL(65,2)) AS CHAR) AS CHAR) AS c1, CAST(DATE_FORMAT(expires_at, '%Y-%m-%d %H:%i:%s') AS CHAR) AS c2 FROM settings WHERE `key` LIKE '%_number' ORDER BY `key`"
         );
         assert_eq!(Dialect::Sqlite.rewrite(sql), sql);
+        assert_eq!(
+            Dialect::MySql.rewrite("SELECT CAST(strftime('%s', last_activity) AS INTEGER) AS n"),
+            "SELECT CAST(UNIX_TIMESTAMP(last_activity) AS SIGNED) AS n"
+        );
         assert_eq!(
             Dialect::MySql.rewrite(r#"DB::statement("DELETE FROM categories"); DB::statement("DELETE FROM settings WHERE key LIKE 'x'");"#),
             r#"DB::statement("DELETE FROM categories ORDER BY id DESC"); DB::statement("DELETE FROM settings WHERE `key` LIKE 'x'");"#
