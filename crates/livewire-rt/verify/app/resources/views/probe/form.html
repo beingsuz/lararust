@@ -1,0 +1,6 @@
+<form wire:submit="save">
+    <input wire:model="email" id="email">
+    <!--[if BLOCK]><![endif]-->{% if error("email") %} <p class="error">{{ error("email") }}</p> {% endif %}<!--[if ENDBLOCK]><![endif]-->    <input wire:model="first_name" id="first_name">
+    <!--[if BLOCK]><![endif]-->{% if error("first_name") %} <p class="error">{{ error("first_name") }}</p> {% endif %}<!--[if ENDBLOCK]><![endif]-->    <!--[if BLOCK]><![endif]-->{% if saved %}
+        <p id="saved">Saved</p>
+    {% endif %}<!--[if ENDBLOCK]><![endif]--></form>

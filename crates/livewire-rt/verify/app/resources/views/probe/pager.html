@@ -1,0 +1,6 @@
+<div>
+    <span id="page">{{ page }}</span>
+    <!--[if BLOCK]><![endif]-->{% for row in rows %}
+        <em>{{ row }}</em>
+    {% endfor %}<!--[if ENDBLOCK]><![endif]-->    <button wire:click="nextPage">next</button>
+</div>

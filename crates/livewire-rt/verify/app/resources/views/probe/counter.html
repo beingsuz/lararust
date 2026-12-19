@@ -1,0 +1,8 @@
+<div>
+    <span id="count">{{ count }}</span>
+    <span id="name">{{ name }}</span>
+    <ul>
+        <!--[if BLOCK]><![endif]-->{% for item in items %}
+            <li>{{ item }}</li>
+        {% endfor %}<!--[if ENDBLOCK]><![endif]-->    </ul>
+</div>
