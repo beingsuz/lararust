@@ -39,6 +39,7 @@ pub type Changes = BTreeMap<String, TableChanges>;
 
 pub fn snapshot(database: &Path) -> Result<Snapshot> {
     let conn = rusqlite::Connection::open(database)?;
+    conn.busy_timeout(std::time::Duration::from_secs(10))?;
     let mut tables = Vec::new();
     {
         let mut stmt = conn.prepare(
