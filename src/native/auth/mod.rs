@@ -540,3 +540,91 @@ fn signed_in_listeners(rust_app: &Path, report: &mut Report) -> Result<()> {
     Ok(())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::schema::ModelInfo;
+
+    fn schema() -> Schema {
+        let mut schema = Schema::default();
+        let mut session = ModelInfo { name: "UserSession".into(), ..Default::default() };
+        for (column, ty) in [("id", Ty::Int("u64")), ("ulid", Ty::Ulid), ("user_id", Ty::Int("u64"))] {
+            session.fields.insert(column.into(), (column.into(), ty));
+        }
+        schema.models.insert("UserSession".into(), session);
+        schema.models.insert("User".into(), ModelInfo { name: "User".into(), ..Default::default() });
+        schema
+    }
+
+    fn lowered(php: &str, method: &str, kind: Kind) -> Result<String, Gap> {
+        let class = ast::parse_class(php).expect("class");
+        let schema = schema();
+        let empty = BTreeMap::new();
+        let env = Env {
+            schema: &schema,
+            lang: &BTreeMap::new(),
+            model_methods: &BTreeMap::new(),
+            stored: &BTreeMap::new(),
+            events: &BTreeMap::new(),
+            actions: &empty,
+            lottery: true,
+        };
+        let entry = class.methods.iter().find(|m| m.name == method).expect("method");
+        let helpers = BTreeMap::new();
+        let unit = Unit { class: &class.name, uses: &class.uses, kind, method: entry, props: &class.props, helpers: &helpers, owned_request: false };
+        Lower::new(&env, &unit).run("logout", true).map(|l| render(&l.signature, &l.body))
+    }
+
+    #[test]
+    fn lowers_a_logout_action_onto_the_session_and_cookie_seams() {
+        let php = "<?php\nclass Logout {\n    public function execute(): void\n    {\n        if (Session::has('user_session')) {\n            $token = UserSession::firstWhere('ulid', Session::get('user_session'));\n            if ($token) {\n                $token->delete();\n            }\n        }\n        Session::invalidate();\n        Cookie::queue(Cookie::forget('paymenter_remember'));\n        Auth::logout();\n    }\n}\n";
+        let code = lowered(php, "execute", Kind::Action).expect("lowered");
+        assert!(code.starts_with("pub async fn logout(request: &laravel::http::Request) -> laravel::Result<()> {"), "{code}");
+        assert!(code.contains("crate::models::UserSession::first_where(crate::models::UserSession::ulid.eq(ulid)).await?"), "{code}");
+        assert!(code.contains("if let Some(token) = token {\n            token.delete().await?;"), "{code}");
+        assert!(code.contains("super::queue_cookie(request, laravel::cookie::Removal::from(\"paymenter_remember\"))?;"), "{code}");
+        assert!(code.contains("super::auth_logout(request.session()?);\n    Ok(())\n}"), "{code}");
+    }
+
+    #[test]
+    fn skips_a_body_with_an_unbound_facade() {
+        let php = "<?php\nclass SetLocale {\n    public function execute(): void\n    {\n        App::setLocale('en');\n    }\n}\n";
+        let gap = lowered(php, "execute", Kind::Action).expect_err("skipped");
+        assert_eq!(gap.detail(), "App::setLocale()");
+    }
+
+    #[test]
+    fn negates_without_redundant_parentheses() {
+        assert_eq!(shape::negate("token.is_none()"), "token.is_some()");
+        assert_eq!(shape::negate("!(a && b)"), "a && b");
+        assert_eq!(shape::negate("check(a, b)"), "!check(a, b)");
+        assert_eq!(shape::negate("a < b"), "!(a < b)");
+        assert_eq!(shape::stored_name("2fa"), "Stored2fa");
+    }
+
+    #[test]
+    fn keeps_support_sections_to_what_the_code_needs() {
+        let plain = support(&["actions"], &BTreeSet::new());
+        assert!(plain.starts_with("mod actions;\n\nuse std::sync"));
+        assert!(plain.contains("pub use actions::*;"));
+        assert!(!plain.contains("verify_totp") && !plain.contains("enum Outcome"));
+        let full = support(&["components"], &BTreeSet::from(["totp", "outcome"]));
+        assert!(full.contains("fn verify_totp(") && full.contains("pub enum Outcome"));
+    }
+
+    #[test]
+    fn wires_the_guard_into_the_web_group_once() {
+        let dir = std::env::temp_dir().join(format!("lararust-auth-wire-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).expect("dir");
+        let app = "        .with_middleware(|middleware, _| {\n            middleware.web(|web| {\n                web.append(inertia::middleware(HandleInertiaRequests));\n            });\n        })\n";
+        std::fs::write(dir.join("src/app.rs"), app).expect("write");
+        let mut report = Report::default();
+        wire(&dir, &["resolve_user_session".into()], &mut report).expect("wired");
+        wire(&dir, &["resolve_user_session".into()], &mut report).expect("again");
+        let code = std::fs::read_to_string(dir.join("src/app.rs")).expect("read");
+        assert_eq!(code.matches("crate::auth::queue_cookies").count(), 1);
+        assert!(code.contains("web.append(crate::auth::queue_cookies)\n                    .append(crate::auth::resolve_user_session)\n                    .append(laravel::auth::Authenticate::via::<crate::auth::UserSessions>().optional())\n                    .append(inertia::middleware(HandleInertiaRequests));"), "{code}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
