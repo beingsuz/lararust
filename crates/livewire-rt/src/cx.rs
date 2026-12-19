@@ -218,6 +218,43 @@ impl<'r> Cx<'r> {
         }
     }
 
+    pub async fn validate_with_rules<T: Validate + Sync>(
+        &mut self,
+        input: &T,
+        rules: &laravel::validation::Rules,
+        data: &serde_json::Map<String, Value>,
+        order: &[&str],
+    ) -> laravel::Result<()> {
+        let mut found: Vec<(String, Vec<String>)> = Vec::new();
+        for result in [input.validate().await, rules.validate(data).await] {
+            match result {
+                Ok(()) => {}
+                Err(ValidationError::Invalid(invalid)) => {
+                    for (path, messages) in invalid.errors() {
+                        match found.iter_mut().find(|(p, _)| p == path) {
+                            Some((_, existing)) => existing.extend(messages.iter().cloned()),
+                            None => found.push((path.clone(), messages.clone())),
+                        }
+                    }
+                }
+                Err(ValidationError::Failed(error)) => return Err(error),
+            }
+        }
+        found.sort_by_key(|(path, _)| order.iter().position(|o| o == path).unwrap_or(usize::MAX));
+        let mut invalid = InvalidInput::new();
+        for (path, messages) in found {
+            for message in messages {
+                invalid.add(path.clone(), message);
+            }
+        }
+        if invalid.is_empty() {
+            self.errors.clear();
+            Ok(())
+        } else {
+            Err(invalid.into())
+        }
+    }
+
     pub async fn validate<T: Validate + Sync>(&mut self, input: &T) -> laravel::Result<()> {
         match input.validate().await {
             Ok(()) => {

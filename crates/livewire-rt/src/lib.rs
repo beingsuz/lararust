@@ -127,7 +127,7 @@ macro_rules! components {
                     $(
                         if name == <$component as $crate::State>::NAME {
                             let component = <$component as Default>::default();
-                            return $crate::mount::<$component, Self>(request, component, params, parent).await.map(Some);
+                            return Box::pin($crate::mount::<$component, Self>(request, component, params, parent)).await.map(Some);
                         }
                     )*
                     Ok(None)
@@ -152,7 +152,7 @@ macro_rules! components {
                         .to_owned();
                     $(
                         if name == <$component as $crate::State>::NAME {
-                            return $crate::update::<$component, Self>(request, snapshot, updates, calls).await.map(Some);
+                            return Box::pin($crate::update::<$component, Self>(request, snapshot, updates, calls)).await.map(Some);
                         }
                     )*
                     Ok(None)
