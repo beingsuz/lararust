@@ -110,6 +110,12 @@ impl Env<'_> {
                 }
                 Ok(Out::new(format!("trans({})", call.join(", ")), T::Str))
             }
+            "trans_choice" => {
+                let line = arg(self, 0)?;
+                let count = arg(self, 1)?;
+                self.helpers.insert("trans_choice".into());
+                Ok(Out::new(format!("trans_choice({}, {})", line.code, count.code), T::Str))
+            }
             "route" => {
                 let route = self.literal_arg(args, 0, "route name")?;
                 self.helpers.insert("named_route".into());
