@@ -328,6 +328,17 @@ impl<'a> Ctx<'a> {
             {
                 self.save().map(|s| vec![s])
             }
+            Stmt::Expr(Expr::Method(recv, name, args)) if name == "refresh" && args.is_empty() && matches!(&**recv, Expr::Var(v) if v != "this") => {
+                let Expr::Var(var) = &**recv else { unreachable!() };
+                let owner = self.lookup(var).ok_or_else(|| Gap::Untyped(format!("${var}")))?;
+                if !matches!(owner.ty, Ty::Model(_)) || self.params.iter().any(|p| p.php == *var) {
+                    return Err(Gap::Unbound(format!("{}::refresh()", owner.ty)));
+                }
+                self.local_reads.retain(|(v, _), _| v != var);
+                self.mut_locals.insert(owner.code.clone());
+                self.is_async = true;
+                Ok(vec![format!("{}.refresh().await?;", owner.code)])
+            }
             Stmt::Expr(Expr::Method(recv, name, args)) if name == "save" && args.is_empty() && matches!(&**recv, Expr::Var(v) if v != "this") => {
                 let Expr::Var(var) = &**recv else { unreachable!() };
                 self.save_local(var).map(|s| vec![s])
