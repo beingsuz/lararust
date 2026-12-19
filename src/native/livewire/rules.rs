@@ -26,6 +26,10 @@ pub fn attribute(field: &str, ty: &Ty, rules: &[String], fields: &[String]) -> R
     let number = matches!(base, Ty::Int(_) | Ty::Float);
     for rule in rules {
         let (name, arg) = rule.split_once(':').map_or((rule.as_str(), None), |(n, a)| (n, Some(a)));
+        if let Some(attr) = rule.strip_prefix('=') {
+            out.push(attr.to_owned());
+            continue;
+        }
         let attr = match (name, arg) {
             ("required", None) => "required".to_owned(),
             ("nullable", None) if ty.is_opt() => continue,

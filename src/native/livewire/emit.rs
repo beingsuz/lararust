@@ -78,18 +78,28 @@ pub struct Env<'a> {
     pub schema: &'a Schema,
     pub views: &'a Views<'a>,
     pub listened: &'a BTreeSet<String>,
+    pub validation: Option<&'a super::properties::Validation>,
+    pub rule_keys: &'a [String],
+    pub actions: &'a BTreeMap<String, super::hook::Action>,
+    pub class: Option<&'a super::super::ast::Class>,
 }
 
-pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
+pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
+    let mut ruleset = match class.func("rules") {
+        Some(func) => super::properties::rule_set(&func.method.body)?,
+        None => super::properties::RuleSet::default(),
+    };
+    ruleset.labelled = class.func("validationAttributes").is_some_and(|f| format!("{:?}", f.method.body).contains("\"getAttributesForProperties\""));
+    let validation = super::properties::Validation { order: ruleset.order.clone(), properties: ruleset.properties };
+    let rule_keys: Vec<String> = ruleset.order.clone();
+    let env = &Env { validation: ruleset.dynamic().then_some(&validation), rule_keys: &rule_keys, class: Some(&class.class), ..*outer };
     let name = livewire_name(&class.fqcn);
     let rust = pascal(&name);
     let mut notes = BTreeSet::new();
     if !class.extends("Component") {
         return Err(Gap::Unsupported(format!("{} does not extend a Livewire component", class.fqcn)));
     }
-    if class.extends("ComponentWithProperties") {
-        return Err(Gap::Unsupported("ComponentWithProperties keeps custom properties in an Eloquent Collection; the generator does not bind it to livewire::Records yet".into()));
-    }
+    let with_properties = class.extends("ComponentWithProperties");
     let mut pagination = false;
     for t in &class.traits {
         match types::TRAITS.iter().find(|(name, _)| name == t) {
@@ -103,7 +113,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     for prop in &class.props {
         let marker = format!("Assign(Prop(Var(\"this\"), \"{}\"", prop.name);
         let assigned = class.funcs.iter().any(|f| format!("{:?}", f.method.body).contains(&marker));
-        let typed = match types::prop(env.schema, class, prop, assigned) {
+        let typed = match super::properties::typed(env.schema, class, prop).map_or_else(|| types::prop(env.schema, class, prop, assigned), Ok) {
             Ok(typed) => {
                 if prop.ty.is_none() && typed.rust == "Option<String>" {
                     notes.insert(format!("{name}: untyped ${} is only set from the browser or mount parameters, so it is typed Option<String>", prop.name));
@@ -155,17 +165,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         }
     }
     let realtime: Vec<String> = rule_sources.iter().map(|(f, _)| f.clone()).collect();
-    if let Some(func) = class.func("rules") {
-        match func.method.body.as_slice() {
-            [Stmt::Return(Some(Expr::Array(items)))] => {
-                for (k, v) in items {
-                    let Some(Expr::Str(key)) = k else { return Err(Gap::Untyped("rules() with computed keys".into())) };
-                    rule_sources.push((key.clone(), v.clone()));
-                }
-            }
-            _ => return Err(Gap::Untyped("rules() that is not a literal array".into())),
-        }
-    }
+    rule_sources.extend(ruleset.fixed.iter().cloned());
     for (key, rule) in &rule_sources {
         let field = fields.iter_mut().find(|f| f.php == *key).ok_or_else(|| Gap::Unsupported(format!("validation rules for {key}, which is not a property")))?;
         if field.rust.trim_start_matches("r#") != field.php {
@@ -174,7 +174,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         let parsed = rules::parse(rule)?;
         field.rules.extend(rules::attribute(key, &field.typed.ty, &parsed, &names)?);
     }
-    let validatable = fields.iter().any(|f| !f.rules.is_empty());
+    let validatable = fields.iter().any(|f| !f.rules.is_empty()) || ruleset.dynamic();
     let mut info = ModelInfo { name: rust.clone(), dir: "app/Livewire".into(), ..Default::default() };
     for f in fields.iter().filter(|f| !matches!(f.typed.ty, Ty::Model(_))) {
         info.fields.insert(f.php.clone(), (f.rust.clone(), f.typed.ty.clone()));
@@ -184,6 +184,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         _ => None,
     }).collect();
     info.aliases = super::super::classes::aliases(&class.class, env.schema);
+    info.declared.extend(class.props.iter().filter(|p| p.ty.as_deref().is_some_and(|t| !t.starts_with('?'))).map(|p| format!("prop:{}", p.name)));
     let defaults: BTreeMap<String, String> = fields
         .iter()
         .map(|f| (f.php.clone(), f.typed.default.clone().unwrap_or_else(|| "Default::default()".into())))
@@ -195,6 +196,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         .funcs
         .iter()
         .filter(|f| !SKIPPED.contains(&f.method.name.as_str()) && !matches!(f.method.name.as_str(), "render" | "rules" | "validationAttributes" | "captcha"))
+        .filter(|f| !(with_properties && f.origin == super::properties::BASE))
         .collect();
     let mut remaining = pending.clone();
     let mut last_gap = None;
@@ -239,6 +241,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         if let Some(view_ty) = &f.typed.view {
             let arg = match &f.typed.ty {
                 Ty::Model(_) => format!("self.{}.get().ok_or_else(|| laravel::abort(404))?", f.rust),
+                Ty::Models(_) => format!("self.{}.all()", f.rust),
                 ty if ty.is_copy() => format!("self.{}", f.rust),
                 _ => format!("self.{}.clone()", f.rust),
             };
@@ -265,6 +268,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     let mut extra_values = Vec::new();
     let lowered = lower_render(env, &info, &prefix_stmts, &data, &callables, &defaults, validatable, &state, pagination, &records)?;
     let render_uses_user = lowered.ambient;
+    let dynamic_items = if ruleset.dynamic() { dynamic_rules(env, &info, &ruleset, &fields, &names, &callables, &defaults, &state, &records)? } else { Vec::new() };
     let mut render_lines = lowered.lines;
     for (key, code, value_ty) in &lowered.values {
         let local = ident(&snake(key));
@@ -336,6 +340,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     for (_, code) in methods {
         items.push(code);
     }
+    items.extend(dynamic_items);
     if class.func("exception").is_some_and(|f| f.origin == "App\\Livewire\\Component") {
         items.push("fn exception(&mut self, cx: &mut Cx<'_>, error: &laravel::Error) -> bool {\n    crate::livewire::exception(cx, error)\n}".into());
     }
@@ -360,7 +365,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     if !custom_default {
         derives.insert(0, "Default");
     }
-    let separate = validatable && fields.iter().any(|f| matches!(f.typed.ty, Ty::Model(_)));
+    let separate = validatable && (ruleset.dynamic() || fields.iter().any(|f| matches!(f.typed.ty, Ty::Model(_))));
     if validatable && !separate {
         derives.push("laravel::validation::Validate");
     }
@@ -392,8 +397,12 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     }
     let _ = writeln!(code, "#[livewire::component]\nimpl {rust} {{\n{}\n}}", items.iter().map(|i| indent(i, 1)).collect::<Vec<_>>().join("\n\n"));
     if separate {
-        let validated: Vec<&Field> = fields.iter().filter(|f| !f.rules.is_empty()).collect();
-        let decls: Vec<String> = validated.iter().map(|f| format!("    #[validate({})]\n    {}: {},", f.rules.join(", "), f.rust, f.typed.rust)).collect();
+        let confirmed: Vec<String> = fields.iter().filter(|f| f.rules.iter().any(|r| r == "confirmed")).map(|f| format!("{}_confirmation", f.php)).collect();
+        let validated: Vec<&Field> = fields.iter().filter(|f| !f.rules.is_empty() || confirmed.contains(&f.php)).collect();
+        let decls: Vec<String> = validated
+            .iter()
+            .map(|f| if f.rules.is_empty() { format!("    {}: {},", f.rust, f.typed.rust) } else { format!("    #[validate({})]\n    {}: {},", f.rules.join(", "), f.rust, f.typed.rust) })
+            .collect();
         let inits: Vec<String> = validated.iter().map(|f| if f.typed.ty.is_copy() { format!("{0}: self.{0}", f.rust) } else { format!("{0}: self.{0}.clone()", f.rust) }).collect();
         let _ = write!(
             code,
@@ -418,8 +427,74 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         code = format!("use laravel::time::Timestamp;\n{code}");
     }
     let lines = code.lines().count();
-    let record_models = records.iter().map(|r| r.model.clone()).collect();
+    let mut record_models: BTreeSet<String> = records.iter().map(|r| r.model.clone()).collect();
+    record_models.extend(fields.iter().filter_map(|f| match &f.typed.ty {
+        Ty::Models(model) => Some(model.clone()),
+        _ => None,
+    }));
     Ok(Unit { ambient: converted.ambient, records: record_models, module: snake(&rust), rust, code, templates: converted.outputs, layout, notes, lines })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dynamic_rules(
+    env: &Env<'_>,
+    info: &ModelInfo,
+    ruleset: &super::properties::RuleSet,
+    fields: &[Field],
+    names: &[String],
+    callables: &BTreeMap<String, Callable>,
+    defaults: &BTreeMap<String, String>,
+    state: &RefCell<State>,
+    records: &[Rec],
+) -> Result<Vec<String>, Gap> {
+    let mut exprs = Vec::new();
+    for (i, unique) in ruleset.unique.iter().enumerate() {
+        if let Some(e) = &unique.ignore {
+            exprs.push((format!("ignore{i}"), e.clone()));
+        }
+    }
+    for (i, (cond, _, _)) in ruleset.when.iter().enumerate() {
+        exprs.push((format!("when{i}"), Expr::Cast("bool".into(), Box::new(cond.clone()))));
+    }
+    let lowered = lower_render(env, info, &[], &exprs, callables, defaults, true, state, false, records)?;
+    let value = |key: &str| lowered.values.iter().find(|(k, _, _)| k == key).map(|(_, code, ty)| (code.clone(), ty.clone()));
+    let mut body = Vec::new();
+    if lowered.ambient {
+        body.push("let auth_user = cx.request().user::<crate::models::User>().await?;".to_owned());
+        body.push("let auth_user = auth_user.as_ref();".to_owned());
+    }
+    body.extend(lowered.lines.iter().cloned());
+    if !ruleset.unique.is_empty() {
+        body.insert(0, "use laravel::validation::DatabaseRules as _;".to_owned());
+    }
+    body.push("let mut rules = laravel::validation::Rules::new();".to_owned());
+    for (i, unique) in ruleset.unique.iter().enumerate() {
+        let mut call = super::properties::unique_code(env.schema, unique)?;
+        if let Some((code, _)) = value(&format!("ignore{i}")) {
+            call = format!("{call}.ignore({code})");
+        }
+        body.push(format!("rules = rules.field({}, [{call}]);", rust_string(&unique.field)));
+    }
+    for (i, (_, field, rule)) in ruleset.when.iter().enumerate() {
+        let Some((cond, Ty::Bool)) = value(&format!("when{i}")) else { return Err(Gap::Untyped(format!("the condition of the {field} rule"))) };
+        let target = fields.iter().find(|f| f.php == *field).ok_or_else(|| Gap::Unsupported(format!("validation rules for {field}, which is not a property")))?;
+        let calls: Vec<String> = rules::attribute(field, &target.typed.ty, &rules::parse(rule)?, names)?.iter().map(|a| super::properties::rule_call(a)).collect();
+        body.push(format!("if {cond} {{\n    rules = rules.field({}, [{}]);\n}}", rust_string(field), calls.join(", ")));
+    }
+    body.push(if ruleset.properties { format!("crate::livewire::properties::rules(rules, self.custom_properties.all(), {})", ruleset.labelled) } else { "Ok(rules)".to_owned() });
+    let text = body.join("\n");
+    let cx = if text.contains("cx.") { "cx" } else { "_cx" };
+    let mut items = vec![format!("async fn dynamic_rules(&self, {cx}: &mut Cx<'_>) -> laravel::Result<laravel::validation::Rules> {{\n{}\n}}", indent(&text, 1))];
+    let mut data = Vec::new();
+    for field in ruleset.dynamic_fields() {
+        let target = fields.iter().find(|f| f.php == field).ok_or_else(|| Gap::Unsupported(format!("validation rules for {field}, which is not a property")))?;
+        data.push(format!("({}.to_owned(), serde_json::json!(self.{}))", rust_string(&field), target.rust));
+    }
+    if ruleset.properties {
+        data.push("(\"properties\".to_owned(), serde_json::json!(self.properties))".to_owned());
+    }
+    items.push(format!("fn rule_data(&self) -> serde_json::Map<String, serde_json::Value> {{\n    serde_json::Map::from_iter([{}])\n}}", data.join(", ")));
+    Ok(items)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -609,6 +684,8 @@ fn lower_render(
         limits: BTreeMap::new(),
         method: "render".into(),
         validatable,
+        rules: env.validation,
+        actions: env.actions,
         pagination,
         state: RefCell::new(State::default()),
     };
@@ -687,8 +764,18 @@ fn lower(
     if matches!(php, "updating" | "updated" | "hydrate" | "dehydrate" | "rendering" | "rendered" | "booted") {
         return Err(Gap::Unsupported(format!("the {php}() hook")));
     }
+    let mut injected = BTreeMap::new();
+    for p in &method.params {
+        if let Some(ty) = &p.ty {
+            let Some(class) = env.class else { continue };
+            let fqcn = super::class::resolve(class, ty);
+            if env.actions.contains_key(&fqcn) {
+                injected.insert(p.name.clone(), fqcn);
+            }
+        }
+    }
     let mut params = Vec::new();
-    for (index, p) in method.params.iter().enumerate() {
+    for (index, p) in method.params.iter().filter(|p| !injected.contains_key(&p.name)).enumerate() {
         let ty = match (&property_hook, index) {
             (Some(_), 0) => match p.ty.as_deref() {
                 Some(t) => param_ty(Some(t), &p.name)?,
@@ -710,6 +797,18 @@ fn lower(
     };
     let mut rewrite_notes = BTreeSet::new();
     let body = super::hook::rewrite(&method.body, silent, &mut rewrite_notes);
+    let body = if env.validation.is_some() { super::properties::rewrite(&body, env.rule_keys) } else { body };
+    let body = if injected.is_empty() {
+        body
+    } else {
+        super::super::extensions::map_stmts(&body, &mut |e| match e {
+            Expr::Method(recv, name, args) => match &**recv {
+                Expr::Var(v) if injected.contains_key(v) => Some(Expr::Static(injected[v].clone(), name.clone(), args.clone())),
+                _ => None,
+            },
+            _ => None,
+        })
+    };
     let (body, binds, record_prelude) = bind_records(&body, records);
     state.borrow_mut().notes.extend(rewrite_notes);
     let schema = env.schema;
@@ -723,6 +822,8 @@ fn lower(
         limits: super::hook::limits(&body),
         method: php.to_owned(),
         validatable,
+        rules: env.validation,
+        actions: env.actions,
         pagination: false,
         state: RefCell::new(State::default()),
     };

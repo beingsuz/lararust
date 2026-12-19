@@ -1,0 +1,87 @@
+use indexmap::IndexMap;
+use laravel::db::{self, col, values};
+use laravel::validation::{Rule, Rules};
+
+use crate::models::CustomProperty;
+
+#[derive(db::FromRow)]
+struct Stored {
+    key: String,
+    value: String,
+}
+
+pub async fn initialize(model_type: &str, model_id: Option<u64>) -> laravel::Result<(livewire::Records<CustomProperty>, IndexMap<String, String>)> {
+    let custom = CustomProperty::query().filter(CustomProperty::model.eq(model_type)).get().await?;
+    let mut values = IndexMap::new();
+    if let Some(id) = model_id {
+        let stored: Vec<Stored> = db::table("properties").filter(col("model_type").eq(model_type) & col("model_id").eq(id)).order_by("id").get().await?;
+        values.extend(stored.into_iter().map(|s| (s.key, s.value)));
+    }
+    for property in &custom {
+        if !values.contains_key(&property.key) && property.type_column == "select" {
+            values.insert(property.key.clone(), String::new());
+        }
+    }
+    Ok((livewire::Records::new(custom), values))
+}
+
+pub fn rules(mut rules: Rules, custom: &[CustomProperty], labelled: bool) -> laravel::Result<Rules> {
+    for property in custom {
+        let path = format!("properties.{}", property.key);
+        let mut list = Vec::new();
+        if property.required {
+            list.push(Rule::required());
+        }
+        list.extend(text_rules(property.validation.as_deref().unwrap_or_default())?);
+        rules = rules.field(path.clone(), list);
+        if labelled {
+            rules = rules.label(path, property.name.clone());
+        }
+    }
+    Ok(rules)
+}
+
+fn text_rules(source: &str) -> laravel::Result<Vec<Rule>> {
+    let mut out = Vec::new();
+    for rule in source.split('|').map(str::trim).filter(|r| !r.is_empty()) {
+        let (name, arg) = rule.split_once(':').map_or((rule, None), |(n, a)| (n, Some(a)));
+        let count = |n: &str| n.trim().parse::<usize>().map_err(|_| laravel::Error::msg(format!("validation rule `{rule}` has no count")));
+        out.push(match (name, arg) {
+            ("required", None) => Rule::required(),
+            ("nullable" | "string" | "sometimes", None) => continue,
+            ("numeric", None) => Rule::regex(r"\A[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?\z").map_err(|e| laravel::Error::msg(e.to_string()))?.message("The :attribute field must be a number."),
+            ("email", None) => Rule::email(),
+            ("accepted", None) => Rule::accepted(),
+            ("alpha", None) => Rule::alpha(),
+            ("alpha_num", None) => Rule::alpha_num(),
+            ("alpha_dash", None) => Rule::alpha_dash(),
+            ("max", Some(n)) => Rule::max_length(count(n)?),
+            ("min", Some(n)) => Rule::min_length(count(n)?),
+            ("in", Some(list)) => Rule::one_of(list.split(',').map(|c| c.trim().to_owned()).collect::<Vec<_>>()),
+            _ => return Err(laravel::Error::msg(format!("validation rule `{rule}` of a custom property is not bound"))),
+        });
+    }
+    Ok(out)
+}
+
+pub fn validated(custom: &[CustomProperty], values: &IndexMap<String, String>) -> IndexMap<String, String> {
+    values.iter().filter(|(key, _)| custom.iter().any(|c| c.key == **key)).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+pub async fn update(model_type: &str, model_id: u64, custom: &[CustomProperty], values: &IndexMap<String, String>) -> laravel::Result<()> {
+    let stored: Vec<String> = db::table("properties").filter(col("model_type").eq(model_type) & col("model_id").eq(model_id)).pluck("key").await?;
+    let now = laravel::now().timestamp();
+    let mut rows = Vec::new();
+    for (key, value) in values {
+        let Some(property) = custom.iter().find(|c| c.key == *key) else { continue };
+        if property.non_editable && stored.contains(key) {
+            continue;
+        }
+        rows.push(values! { key: key.clone(), value: value.clone(), model_id: model_id, model_type: model_type, name: property.name.clone(), custom_property_id: property.id, created_at: now, updated_at: now });
+    }
+    if rows.is_empty() {
+        return Ok(());
+    }
+    db::table("properties").upsert(rows, ["key", "model_id", "model_type"], ["name", "value", "model_id", "model_type", "custom_property_id", "updated_at"]).await?;
+    Ok(())
+}

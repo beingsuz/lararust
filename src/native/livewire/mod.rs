@@ -4,6 +4,7 @@ mod emit;
 mod hook;
 mod navigation;
 mod policy;
+mod properties;
 mod rules;
 mod runtime;
 pub(crate) mod senders;
@@ -23,6 +24,7 @@ use crate::naming::{ident, rust_string};
 use crate::probe::Probe;
 
 const SUPPORT: &str = include_str!("support.rs.in");
+const PROPERTIES: &str = include_str!("properties.rs.in");
 
 #[derive(Debug)]
 pub struct Outcome {
@@ -66,6 +68,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         report.notes.insert(format!("views::ambient navigation seams stay empty: {}: {}", gap.category(), gap.detail()));
     }
     let auth = auth_flows(rust_app);
+    let actions = auth_actions(php_app, rust_app);
     let mut signatures = std::collections::BTreeMap::new();
     for ((model, key), (sig, attr)) in &models.signatures {
         signatures.insert(format!("{model}::{key}"), sig.clone());
@@ -83,7 +86,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         }
     }
     let senders = super::views::notify::seams(rust_app).into_iter().map(|s| (s.name, s.params.into_iter().map(|(_, t)| t).collect())).collect();
-    let env = emit::Env { senders: &senders, route_keys: &route_keys, policies: &policies, signatures: &signatures, auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened };
+    let env = emit::Env { senders: &senders, route_keys: &route_keys, policies: &policies, signatures: &signatures, auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened, validation: None, rule_keys: &[], actions: &actions, class: None };
     let mut units = Vec::new();
     let mut classes: Vec<LwClass> = class::load_all(php_app);
     classes.extend(class::load_extensions(php_app));
@@ -144,6 +147,25 @@ fn auth_flows(rust_app: &Path) -> std::collections::BTreeMap<String, emit::Flow>
         let Some((params, _)) = rest.split_once(") ->") else { continue };
         let params = params.split(", ").filter_map(|p| p.split_once(": ")).map(|(n, t)| (n.to_owned(), t.to_owned())).collect();
         out.insert(name.to_owned(), emit::Flow { is_async, params });
+    }
+    out
+}
+
+fn auth_actions(php_app: &Path, rust_app: &Path) -> std::collections::BTreeMap<String, hook::Action> {
+    let mut out = std::collections::BTreeMap::new();
+    let Ok(code) = std::fs::read_to_string(rust_app.join("src/auth/actions.rs")) else { return out };
+    for entry in walkdir::WalkDir::new(php_app.join("app/Actions")).into_iter().flatten() {
+        let Some(class) = std::fs::read_to_string(entry.path()).ok().and_then(|s| super::ast::parse_class(&s)) else { continue };
+        let Some(execute) = class.methods.iter().find(|m| m.name == "execute") else { continue };
+        let rust = crate::naming::snake(&class.name);
+        let Some(at) = code.find(&format!("pub async fn {rust}(request: &laravel::http::Request")) else { continue };
+        let signature = &code[at..code[at..].find(')').map_or(code.len(), |i| at + i)];
+        let params: Vec<String> = signature.split(", ").skip(1).filter_map(|p| p.split_once(": ").map(|(_, t)| t.to_owned())).collect();
+        if params.len() != execute.params.len() {
+            continue;
+        }
+        let defaults = execute.params.iter().map(|p| p.default.clone()).collect();
+        out.insert(format!("{}\\{}", class.namespace, class.name), hook::Action { rust, params, defaults });
     }
     out
 }
@@ -303,6 +325,10 @@ fn write(rust_app: &Path, probe: &Probe, schema: &super::schema::Schema, units: 
     )?;
     let pages: Vec<&PageRoute> = units.iter().filter_map(|(_, p)| p.as_ref()).collect();
     let mut code = String::from("pub mod components;\nmod handlers;\nmod page;\nmod support;\n\n");
+    if units.iter().any(|(u, _)| u.code.contains("crate::livewire::properties::")) {
+        std::fs::write(dir.join("properties.rs"), PROPERTIES)?;
+        code = code.replacen("mod page;\n", "mod page;\npub mod properties;\n", 1);
+    }
     if pages.iter().any(|p| p.registration.contains("Authenticate")) {
         code.push_str("use laravel::auth::Authenticate;\n");
     }

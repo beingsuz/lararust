@@ -13,6 +13,13 @@ pub struct Callable {
     pub ret: Ty,
 }
 
+#[derive(Debug, Clone)]
+pub struct Action {
+    pub rust: String,
+    pub params: Vec<String>,
+    pub defaults: Vec<Option<Expr>>,
+}
+
 #[derive(Debug, Default)]
 pub struct State {
     pub validates: BTreeSet<String>,
@@ -31,6 +38,8 @@ pub struct Livewire<'h> {
     pub limits: BTreeMap<String, (i64, i64)>,
     pub method: String,
     pub validatable: bool,
+    pub rules: Option<&'h super::properties::Validation>,
+    pub actions: &'h BTreeMap<String, Action>,
     pub pagination: bool,
     pub state: RefCell<State>,
 }
@@ -211,6 +220,17 @@ impl Livewire<'_> {
             "validate" | "validateOnly" => {
                 Self::asynchronous(cx);
                 match (name, args) {
+                    ("validate", []) if let Some(rules) = self.rules => {
+                        self.state.borrow_mut().validates.insert(self.method.clone());
+                        cx.mut_self = true;
+                        let order: Vec<String> = rules.order.iter().map(|k| rust_string(k)).collect();
+                        let check = format!("let rules = self.dynamic_rules(cx).await?;\ncx.validate_with_rules(&self.validated(), &rules, &self.rule_data(), &[{}]).await?;", order.join(", "));
+                        Ok(if rules.properties {
+                            V::new(format!("{{\n{}\n}}", super::super::lower::indent(&format!("{check}\ncrate::livewire::properties::validated(self.custom_properties.all(), &self.properties)"), 1)), Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str)))
+                        } else {
+                            V::new(format!("{{\n{}\n}}", super::super::lower::indent(&check, 1)), Ty::Unit)
+                        })
+                    }
                     ("validate", []) if self.validatable => {
                         self.state.borrow_mut().validates.insert(self.method.clone());
                         Ok(V::new("cx.validate(&*self).await?", Ty::Unit))
@@ -234,6 +254,35 @@ impl Livewire<'_> {
                     }
                     _ => Err(Gap::Unsupported(format!("{name}() with computed rules"))),
                 }
+            }
+            "initializeProperties" if self.rules.is_some_and(|r| r.properties) => {
+                let [model, class] = args else { return Err(Gap::Unsupported("initializeProperties() arity".into())) };
+                let (morph, id) = match (&model.value, &class.value) {
+                    (Expr::Null, Expr::ClassConst(name, c)) if c == "class" => {
+                        let short = name.rsplit('\\').next().unwrap_or(name);
+                        (super::properties::morph(cx.schema, short).ok_or_else(|| Gap::Unbound(format!("{name}::class")))?, "None".to_owned())
+                    }
+                    (other, _) => {
+                        let v = cx.expr(other, None)?;
+                        let Ty::Model(m) = &v.ty else { return Err(Gap::Untyped(format!("initializeProperties() for {}", v.ty))) };
+                        (super::properties::morph(cx.schema, m).ok_or_else(|| Gap::Unbound(m.clone()))?, format!("Some({}.id)", v.wrapped()))
+                    }
+                };
+                Self::asynchronous(cx);
+                cx.mut_self = true;
+                Ok(V::new(format!("let (custom_properties, properties) = crate::livewire::properties::initialize({morph}, {id}).await?;\nself.custom_properties = custom_properties;\nself.properties = properties"), Ty::Unit))
+            }
+            "updateProperties" if self.rules.is_some_and(|r| r.properties) => {
+                let [model, values] = args else { return Err(Gap::Unsupported("updateProperties() arity".into())) };
+                let model = cx.expr(&model.value, None)?;
+                let Ty::Model(m) = &model.ty else { return Err(Gap::Untyped(format!("updateProperties() for {}", model.ty))) };
+                let morph = super::properties::morph(cx.schema, m).ok_or_else(|| Gap::Unbound(m.clone()))?;
+                let values = cx.expr(&values.value, None)?;
+                if !matches!(values.ty, Ty::Map(_, _)) {
+                    return Err(Gap::Untyped(format!("updateProperties() of {}", values.ty)));
+                }
+                Self::asynchronous(cx);
+                Ok(V::new(format!("crate::livewire::properties::update({morph}, {}.id, self.custom_properties.all(), &{}).await?", model.wrapped(), values.wrapped()), Ty::Unit))
             }
             "captcha" if self.methods.get("captcha").is_none() => {
                 Self::asynchronous(cx);
@@ -462,6 +511,21 @@ impl Hook for Livewire<'_> {
                     _ => V::new(format!("{user}.id"), Ty::Int("u64")),
                 }))
             }
+            _ if name == "execute" && self.actions.contains_key(class.trim_start_matches('\\')) => Some((|| {
+                let action = &self.actions[class.trim_start_matches('\\')];
+                let mut values = vec!["cx.request()".to_owned()];
+                for (i, ty) in action.params.iter().enumerate() {
+                    let arg = args.get(i).map(|a| a.value.clone()).or_else(|| action.defaults[i].clone()).ok_or_else(|| Gap::Unsupported(format!("{class}::execute() arity")))?;
+                    let v = cx.expr(&arg, None)?;
+                    values.push(match (&v.ty, ty.as_str()) {
+                        (Ty::Model(_), t) if t.starts_with('&') => format!("&{}", v.wrapped()),
+                        (Ty::Bool, "bool") => v.code.clone(),
+                        (other, _) => return Err(Gap::Untyped(format!("{other} passed as {ty} to {class}::execute()"))),
+                    });
+                }
+                Self::asynchronous(cx);
+                Ok(V::new(format!("crate::auth::{}({}).await?", action.rust, values.join(", ")), Ty::Unit))
+            })()),
             "Password" => Some(self.password(cx, name, args)),
             "NotificationHelper" => Some((|| {
                 let sender = crate::naming::snake(name);
