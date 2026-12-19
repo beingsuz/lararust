@@ -11,6 +11,7 @@ use super::ty::Ty;
 use crate::naming::{ident, rust_string, snake};
 
 mod http;
+mod relations;
 mod shapes;
 
 pub const HELPER: &str = "ExtensionHelper";
@@ -827,6 +828,11 @@ pub fn intercept(ctx: &mut super::lower::Ctx<'_>, e: &Expr, want: Option<&Ty>) -
         && ctx.schema.model(name).is_some_and(|i| i.plain)
     {
         return Some(struct_literal(ctx, items, name));
+    }
+    if ctx.model.dir.starts_with("extensions/")
+        && let Some(done) = relations::intercept(ctx, e)
+    {
+        return Some(done);
     }
     if ctx.model.dir.starts_with("extensions/")
         && let Some(done) = http::intercept(ctx, e, want)

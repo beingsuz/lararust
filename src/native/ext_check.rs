@@ -36,6 +36,8 @@ struct Case {
     config: Value,
 }
 
+const PROPERTIES: &str = "SELECT key, value, name, model_type, model_id FROM properties ORDER BY key, model_id";
+
 fn marker(stdout: &[u8]) -> Result<Value> {
     let text = String::from_utf8_lossy(stdout);
     let payload = text.rsplit_once("__LARARUST__").map(|(_, p)| p.trim()).with_context(|| format!("runner printed no result:\n{text}"))?;
@@ -138,7 +140,8 @@ fn rust_call(case: &Case, index: usize) -> Result<String> {
     code.push_str(
         "    let requests: Vec<serde_json::Value> = http\n        .sent()\n        .iter()\n        .map(|r| {\n            let headers: serde_json::Map<String, serde_json::Value> = r\n                .headers()\n                .iter()\n                .map(|(k, v)| (k.as_str().to_owned(), serde_json::Value::from(v.to_str().unwrap_or_default())))\n                .collect();\n            serde_json::json!({\"method\": r.method().as_str(), \"url\": r.url(), \"headers\": headers, \"body\": String::from_utf8_lossy(r.body())})\n        })\n        .collect();\n",
     );
-    let _ = writeln!(code, "    println!(\"NATIVE_EXT {index} {{}}\", serde_json::json!({{\"out\": out, \"requests\": requests}}));\n    Ok(())\n}}");
+    let _ = writeln!(code, "    let mut rows = Vec::new();\n    for row in laravel::db::query!({}).select().await? {{\n        let key: String = row.try_get(\"key\")?;\n        let value: String = row.try_get(\"value\")?;\n        let name: Option<String> = row.try_get(\"name\")?;\n        let model_type: String = row.try_get(\"model_type\")?;\n        let model_id: i64 = row.try_get(\"model_id\")?;\n        rows.push(serde_json::json!([key, value, name, model_type, model_id]));\n    }}", rust_string(PROPERTIES));
+    let _ = writeln!(code, "    println!(\"NATIVE_EXT {index} {{}}\", serde_json::json!({{\"out\": out, \"requests\": requests, \"rows\": rows}}));\n    Ok(())\n}}");
     Ok(code)
 }
 
@@ -218,7 +221,16 @@ fn php_side(php_app: &Path, work: &Path, cases: &[Case]) -> Result<(Vec<Value>, 
         let path = work.join(format!("call-{i}.json"));
         std::fs::write(&path, serde_json::to_string(&call)?)?;
         let output = crate::php::command(php_app, &database).arg(&script).arg(php_app).arg(&path).output()?;
-        out.push(marker(&output.stdout).with_context(|| String::from_utf8_lossy(&output.stderr).into_owned())?);
+        let mut result = marker(&output.stdout).with_context(|| String::from_utf8_lossy(&output.stderr).into_owned())?;
+        let connection = rusqlite::Connection::open(&database)?;
+        let mut statement = connection.prepare(PROPERTIES)?;
+        let rows: Vec<Value> = statement
+            .query_map([], |r| {
+                Ok(json!([r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?]))
+            })?
+            .collect::<Result<_, _>>()?;
+        result["rows"] = json!(rows);
+        out.push(result);
     }
     Ok((out, url))
 }
@@ -291,6 +303,7 @@ fn compare(case: &Case, php: &Value, rust: &Value) -> (Verdict, Vec<String>) {
     let php_requests: Vec<Value> = php["requests"].as_array().into_iter().flatten().map(request).collect();
     let rust_requests: Vec<Value> = rust["requests"].as_array().into_iter().flatten().map(request).collect();
     crate::ext_gate::diff("requests", &json!(php_requests), &json!(rust_requests), &mut diffs);
+    crate::ext_gate::diff("properties", &php["rows"], &rust["rows"], &mut diffs);
     let php_failed = php.get("exception").is_some();
     let rust_failed = rust["out"].get("exception").is_some();
     let mut both_failed = false;
