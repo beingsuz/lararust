@@ -3729,8 +3729,11 @@ impl<'a> Ctx<'a> {
         {
             let value = if matches!(then, Expr::Null) { otherwise } else { then };
             let value = self.expr(value, Some(inner))?;
-            let value = self.coerce(value, inner)?;
-            let some = format!("Some({})", value.owned());
+            let some = if value.ty.is_opt() {
+                self.coerce(value, &Ty::Opt(inner.clone()))?.owned()
+            } else {
+                format!("Some({})", self.coerce(value, inner)?.owned())
+            };
             let (a, b) = if matches!(then, Expr::Null) { ("None".to_owned(), some) } else { (some, "None".to_owned()) };
             return Ok(V::op(format!("if {cond} {{ {a} }} else {{ {b} }}"), Ty::Opt(inner.clone())));
         }
