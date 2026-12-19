@@ -66,6 +66,7 @@ pub struct Flow {
 }
 
 pub struct Env<'a> {
+    pub signatures: &'a BTreeMap<String, super::super::lower::Signature>,
     pub auth: &'a BTreeMap<String, Flow>,
     pub numbers: &'a BTreeMap<String, i64>,
     pub schema: &'a Schema,
@@ -91,9 +92,6 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
             Some(_) => {}
             None => return Err(Gap::Unbound(format!("trait {t}"))),
         }
-    }
-    if let Some(func) = class.funcs.iter().find(|f| computed(f) && f.attrs.iter().any(|a| a.name == "On")) {
-        return Err(Gap::Unsupported(format!("#[Computed] {}() that also listens with #[On]", func.method.name)));
     }
     let mut fields = Vec::new();
     for prop in &class.props {
@@ -531,7 +529,6 @@ fn lower_render(
     state: &RefCell<State>,
     pagination: bool,
 ) -> Result<LoweredRender, Gap> {
-    let empty = BTreeMap::new();
     let hook = Livewire {
         methods: callables,
         defaults,
@@ -543,7 +540,7 @@ fn lower_render(
         state: RefCell::new(State::default()),
     };
     let body: Vec<Stmt> = prefix.iter().cloned().chain(data.iter().map(|(_, e)| Stmt::Expr(e.clone()))).collect();
-    let mut ctx = Ctx::new(env.schema, info, &empty, false, Vec::new(), None, &body);
+    let mut ctx = Ctx::new(env.schema, info, env.signatures, false, Vec::new(), None, &body);
     ctx.hook = Some(&hook);
     ctx.is_async = true;
     ctx.fallible = true;
@@ -580,7 +577,7 @@ fn param_ty(declared: Option<&str>, name: &str) -> Result<Ty, Gap> {
             return Err(Gap::Unsupported(format!("method-injected ${name} of class {other}, whose class is not lowered")));
         }
         Some(other) => return Err(Gap::Unbound(format!("parameter ${name} of type {other}"))),
-        None => return Err(Gap::Untyped(format!("untyped parameter ${name}"))),
+        None => Ty::Infer,
     })
 }
 
@@ -633,7 +630,6 @@ fn lower(
     let mut rewrite_notes = BTreeSet::new();
     let body = super::hook::rewrite(&method.body, silent, &mut rewrite_notes);
     state.borrow_mut().notes.extend(rewrite_notes);
-    let empty = BTreeMap::new();
     let schema = env.schema;
     let hook = Livewire {
         methods: callables,
@@ -645,11 +641,15 @@ fn lower(
         pagination: false,
         state: RefCell::new(State::default()),
     };
-    let mut ctx = Ctx::new(schema, info, &empty, false, params.clone(), declared_ret.clone(), &body);
+    let mut ctx = Ctx::new(schema, info, env.signatures, false, params.clone(), declared_ret.clone(), &body);
     ctx.hook = Some(&hook);
     ctx.is_async = true;
     ctx.fallible = true;
     let mut lines = ctx.body(&body)?;
+    let params: Vec<ParamInfo> = ctx.params.clone();
+    if let Some(p) = params.iter().find(|p| p.ty == Ty::Infer) {
+        return Err(Gap::Untyped(format!("untyped parameter ${}", p.php)));
+    }
     let returns: Vec<Ty> = ctx.returns.iter().filter(|t| **t != Ty::Unit).cloned().collect();
     let ret = match (&declared_ret, returns.first()) {
         (Some(t), _) => t.clone(),
@@ -695,7 +695,8 @@ fn lower(
             return Err(Gap::Untyped("#[Computed] without a return value".into()));
         }
         vis = "#[computed]\n".to_owned();
-    } else if vis.starts_with("pub") {
+    }
+    if computed(func) || vis.starts_with("pub") {
         for attr in func.attrs.iter().filter(|a| a.name == "On") {
             let Some(Expr::Str(event)) = attr.arg(0, "event") else { return Err(Gap::Untyped("#[On] with a computed event".into())) };
             vis = format!("#[on({})]\n{vis}", rust_string(event));

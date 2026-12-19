@@ -64,7 +64,14 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         report.notes.insert(format!("views::ambient navigation seams stay empty: {}: {}", gap.category(), gap.detail()));
     }
     let auth = auth_flows(rust_app);
-    let env = emit::Env { auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened };
+    let mut signatures = std::collections::BTreeMap::new();
+    for ((model, key), (sig, attr)) in &models.signatures {
+        signatures.insert(format!("{model}::{key}"), sig.clone());
+        if let Some(attr) = attr {
+            signatures.insert(format!("{model}::attr:{attr}"), sig.clone());
+        }
+    }
+    let env = emit::Env { signatures: &signatures, auth: &auth, numbers: &numbers, schema: &models.schema, views: &views, listened: &listened };
     let mut units = Vec::new();
     let mut classes: Vec<LwClass> = class::load_all(php_app);
     classes.extend(class::load_extensions(php_app));
