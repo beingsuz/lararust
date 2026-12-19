@@ -12,6 +12,7 @@ use crate::models::User;
 
 const LOGIN_KEY: &str = "login_web_59ba36addc2b2f9401580f014c7f58ea4e30989d";
 const SIGNED_IN_KEY: &str = "auth.user_id";
+const PASSWORD_HASH_KEY: &str = "password_hash_web";
 
 impl Authenticatable for User {
     type Id = u64;
@@ -82,8 +83,17 @@ async fn auth_id(session: &Session) -> laravel::Result<Option<u64>> {
 fn auth_login(session: &Session, user: &User) -> laravel::Result<()> {
     session.put(LOGIN_KEY, user.id);
     session.regenerate()?;
+    session.put(PASSWORD_HASH_KEY, password_fingerprint(user.password.as_str()));
     set_signed_in(Some(user));
     Ok(())
+}
+
+fn password_fingerprint(password: &str) -> String {
+    use hmac::Mac as _;
+    let key = laravel::config().app.key.clone().unwrap_or_else(|| "base-key-for-password-hash-mac".to_owned());
+    let mut mac = <hmac::Hmac<sha2::Sha256> as hmac::Mac>::new_from_slice(key.as_bytes()).expect("HMAC accepts keys of any size");
+    mac.update(password.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
 }
 
 fn auth_logout(session: &Session) {

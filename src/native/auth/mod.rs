@@ -120,10 +120,9 @@ pub fn emit(schema: &Schema, php_app: &Path, rust_app: &Path, report: &mut Repor
     }
     std::fs::write(dir.join("mod.rs"), support(&mods, &needs))?;
     super::add_module(rust_app, "auth")?;
-    if needs.contains("sha2") {
-        dependency(rust_app, "sha2", "sha2 = \"0.10\"")?;
-        dependency(rust_app, "hex", "hex = \"0.4\"")?;
-    }
+    dependency(rust_app, "hmac", "hmac = \"0.12\"")?;
+    dependency(rust_app, "sha2", "sha2 = \"0.10\"")?;
+    dependency(rust_app, "hex", "hex = \"0.4\"")?;
     if needs.contains("totp") {
         dependency(rust_app, "totp-rs", "totp-rs = { version = \"6\", default-features = false, features = [\"std\"] }")?;
     }
@@ -132,7 +131,7 @@ pub fn emit(schema: &Schema, php_app: &Path, rust_app: &Path, report: &mut Repor
     signed_in_listeners(rust_app, report)?;
     report.notes.insert(
         "src/auth: Paymenter's user_sessions guard backs laravel::auth::Auth<User> through the UserSessions request guard; \
-         it keeps Laravel's login_web session key, so a shared session signs in on both sides"
+         it keeps Laravel's login_web and password_hash_web session keys, so a shared session signs in on both sides"
             .into(),
     );
     Ok(())
