@@ -171,12 +171,11 @@ fn chain(ctx: &mut Ctx<'_>, calls: &[(String, Vec<Arg>)]) -> Result<V, Gap> {
         None => "crate::extensions::NO_DATA".into(),
     };
     let mut code = format!(
-        "crate::extensions::with_data(laravel::http::client::request({method}.clone(), {url}){options}, &{method}, {data}, {form})"
+        "crate::extensions::with_data(laravel::http::client::request({method}.clone(), {url}){options}, &{method}, {data}, {form}).await?"
     );
     if calls.len() > at + 1 {
-        code.push_str(".ensure_successful()");
+        code = format!("crate::extensions::throw({code})?");
     }
-    code.push_str(".await?");
     ctx.is_async = true;
     ctx.fallible = true;
     Ok(value(code, other(RESPONSE)))
@@ -196,7 +195,7 @@ fn response(ctx: &mut Ctx<'_>, r: V, name: &str, args: &[Arg]) -> Result<V, Gap>
         ("json", []) => return Err(Gap::Untyped("decoded JSON that is never indexed".into())),
         ("throw", []) => {
             ctx.fallible = true;
-            value(format!("{r_code}.ensure_successful()?"), other(RESPONSE))
+            value(format!("crate::extensions::throw({r_code})?"), other(RESPONSE))
         }
         (other_name, _) => return Err(Gap::Unbound(format!("Response::{other_name}()"))),
     })
@@ -227,6 +226,7 @@ fn shape_field(ctx: &mut Ctx<'_>, base: V, key: &str) -> Option<Result<V, Gap>> 
 
 fn call(ctx: &mut Ctx<'_>, name: &str, args: &[Arg]) -> Option<Result<V, Gap>> {
     match (name, args) {
+        ("number_format", [subject, rest @ ..]) => Some(number_format(ctx, &subject.value, rest)),
         ("route", [Arg { value: Expr::Str(route), .. }, rest @ ..]) => Some(route_url(ctx, route, rest)),
         ("urlencode", [subject]) => Some(text(ctx, &subject.value).map(|s| {
             value(format!("form_urlencoded::byte_serialize({}.as_bytes()).collect::<String>()", s.trim_start_matches('&')), Ty::Str)
@@ -263,6 +263,12 @@ fn route_url(ctx: &mut Ctx<'_>, route: &str, args: &[Arg]) -> Result<V, Gap> {
         let Some(a) = given.next() else { return Err(Gap::Unsupported(format!("route('{route}') without its parameters"))) };
         let v = ctx.expr(&a.value, None)?;
         let shown = match &v.ty {
+            Ty::Model(m) if let Some(key) = super::route_key(m) => {
+                let mut this = |e: &Expr| matches!(e, Expr::Var(t) if t == "this").then(|| a.value.clone());
+                let key = super::map_stmts(&[super::super::ast::Stmt::Return(Some(key))], &mut this);
+                let [super::super::ast::Stmt::Return(Some(key))] = key.as_slice() else { unreachable!() };
+                text(ctx, key)?
+            }
             Ty::Model(m) => {
                 let info = ctx.schema.model(m).ok_or_else(|| Gap::Unbound(m.clone()))?;
                 let (field, _) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{m} key")))?;
@@ -289,7 +295,7 @@ fn data_literal(ctx: &mut Ctx<'_>, items: &[(Option<Expr>, Expr)]) -> Result<V, 
         return Ok(value("crate::extensions::NO_DATA".into(), other(DATA)));
     }
     let first = match &items[0].0 {
-        Some(Expr::Str(k)) => studly(&ident(k).trim_start_matches("r#").to_owned()),
+        Some(Expr::Str(k)) => studly(super::field_ident(k).trim_start_matches("r#")),
         _ => return Err(Gap::Untyped("request data that is a list".into())),
     };
     let name = format!("{}{first}Body", ctx.model.name);
@@ -302,7 +308,7 @@ fn body(ctx: &mut Ctx<'_>, items: &[(Option<Expr>, Expr)], name: &str) -> Result
     let mut values = Vec::new();
     for (k, v) in items {
         let Some(Expr::Str(key)) = k else { return Err(Gap::Untyped("request data key".into())) };
-        let rust = ident(key);
+        let rust = super::field_ident(key);
         let (ty, code) = match v {
             Expr::Array(inner) if !inner.is_empty() && inner.iter().all(|(k, _)| matches!(k, Some(Expr::Str(_)))) => {
                 let nested = format!("{name}{}", studly(rust.trim_start_matches("r#")));
@@ -340,4 +346,30 @@ fn body(ctx: &mut Ctx<'_>, items: &[(Option<Expr>, Expr)], name: &str) -> Result
         }
     });
     Ok(format!("{name} {{ {} }}", values.join(", ")))
+}
+
+fn number_format(ctx: &mut Ctx<'_>, subject: &Expr, rest: &[Arg]) -> Result<V, Gap> {
+    let decimals = match rest.first().map(|a| &a.value) {
+        None => 0,
+        Some(Expr::Int(n)) => *n,
+        _ => return Err(Gap::Untyped("number_format precision".into())),
+    };
+    let literal = |i: usize, default: &str| match rest.get(i).map(|a| &a.value) {
+        None => Ok(default.to_owned()),
+        Some(Expr::Str(s)) => Ok(s.clone()),
+        _ => Err(Gap::Untyped("number_format separators".into())),
+    };
+    let (point, separator) = (literal(1, ".")?, literal(2, ",")?);
+    let v = ctx.expr(subject, Some(&Ty::Decimal))?;
+    let decimal = match &v.ty {
+        Ty::Decimal if v.place => format!("&{}", v.code),
+        Ty::Decimal => format!("&{}", wrap(&v)),
+        Ty::Float => format!("&laravel::numeric::Decimal::try_from({}).unwrap_or_default()", v.code),
+        Ty::Int(_) => format!("&laravel::numeric::Decimal::from({})", v.code),
+        other => return Err(Gap::Untyped(format!("number_format of {other}"))),
+    };
+    Ok(value(
+        format!("crate::support::number_format({decimal}, {decimals}, {}, {})", rust_string(&point), rust_string(&separator)),
+        Ty::Str,
+    ))
 }

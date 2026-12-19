@@ -229,6 +229,8 @@ fn extension_routes(php_app: &Path, out: &mut BTreeMap<String, String>) {
 }
 
 pub fn register(schema: &mut Schema, exts: &[Ext], routes: &[crate::probe::Route], php_app: &Path) {
+    PHP_APP.with(|p| *p.borrow_mut() = php_app.to_path_buf());
+    load_route_keys(php_app);
     for r in routes {
         if let Some(name) = &r.name {
             schema.routes.insert(name.clone(), r.uri.clone());
@@ -725,9 +727,14 @@ pub fn prepare_all(schema: &mut Schema, exts: &mut [Ext]) -> Vec<Class> {
         let fields: BTreeSet<String> = ext.fields.iter().map(|f| f.php.clone()).collect();
         let mut class = ext.class.clone();
         class.methods.clear();
+        let handlers = route_handlers(php_app_of(&ext.class), &ext.php, ext.kind);
         for method in &ext.class.methods {
             match method.name.as_str() {
                 "getConfig" => continue,
+                name if handlers.contains(name) => ext.skipped.push((
+                    method.name.clone(),
+                    Gap::Unsupported("route handler registered by the extension's routes.php; extension routes are not translated".into()),
+                )),
                 "boot" => ext.skipped.push((method.name.clone(), Gap::Hook("boot(): requires the extension's routes.php; extension routes are not translated".into()))),
                 name if UI.contains(&name) => ext.skipped.push((method.name.clone(), Gap::Unsupported("Filament form field definitions (UI, out of scope)".into()))),
                 _ => {
@@ -748,6 +755,7 @@ pub fn prepare_all(schema: &mut Schema, exts: &mut [Ext]) -> Vec<Class> {
                         m.body = returns_only(&m.body, &mut ok);
                     }
                     m.body = guard_throws(&m.body);
+                    m.body = hoist_try_return(inline_arrays(&m.body));
                     class.methods.push(m);
                 }
             }
@@ -805,7 +813,12 @@ pub fn intercept(ctx: &mut super::lower::Ctx<'_>, e: &Expr, want: Option<&Ty>) -
         && op == "??"
         && matches!(&**r, Expr::Throw(_))
     {
-        return Some(or_throw(ctx, l, r));
+        return Some(or_throw(ctx, l, r, false));
+    }
+    if let Expr::Ternary(l, None, r) = e
+        && matches!(&**r, Expr::Throw(_))
+    {
+        return Some(or_throw(ctx, l, r, true));
     }
     if let (Expr::Array(items), Some(Ty::Model(name))) = (e, want)
         && !items.is_empty()
@@ -899,20 +912,22 @@ fn adapter(spec: &Spec, sig: &Signature) -> Result<String, String> {
         call.push_str(".await");
     }
     let convert = match (&sig.ret, &spec.ret) {
-        (a, b) if a == b => "",
-        (Ty::StrRef, Ty::Str) => ".to_owned()",
+        (a, b) if a == b => None,
+        (Ty::StrRef, Ty::Str) => Some("|v| v.to_owned()"),
+        (Ty::Unit, Ty::Bool) => Some("|()| false"),
         (a, b) => return Err(format!("returns {a}, the trait expects {b}")),
     };
     if !spec.is_async {
-        if sig.fallible || sig.is_async {
-            return Err("is fallible, the trait method is not".into());
+        if sig.fallible || sig.is_async || convert.is_some() {
+            return Err("is fallible or returns another type, the trait method is not".into());
         }
-        return Ok(format!("{call}{convert}"));
+        return Ok(call);
     }
-    Ok(match (sig.fallible || sig.is_async, convert.is_empty()) {
-        (true, true) => call,
-        (true, false) => format!("{call}.map(|v| v{convert})"),
-        (false, _) => format!("Ok({call}{convert})"),
+    Ok(match (sig.fallible || sig.is_async, convert) {
+        (true, None) => call,
+        (true, Some(f)) => format!("{call}.map({f})"),
+        (false, None) => format!("Ok({call})"),
+        (false, Some(f)) => format!("Ok(({f})({call}))"),
     })
 }
 
@@ -1002,7 +1017,10 @@ pub fn emit(
             }
         }
         let mut code = String::new();
-        for u in uses.iter().filter(|u| !u.ends_with(&format!("::{}", ext.name)) && !u.ends_with(&format!("::{}", ext.config_name()))) {
+        let mut local: BTreeSet<String> = [ext.name.clone(), ext.config_name()].into();
+        local.extend(ext.shapes.iter().map(|d| d.name.clone()));
+        local.extend(http::bodies(&ext.name).into_iter().map(|(n, _)| n));
+        for u in uses.iter().filter(|u| !local.contains(u.rsplit("::").next().unwrap_or(u))) {
             let _ = writeln!(code, "use {u};");
         }
         code.push('\n');
@@ -1087,7 +1105,7 @@ fn guard_throws(stmts: &[Stmt]) -> Vec<Stmt> {
             && let Some(Stmt::Expr(Expr::Assign(target, value))) = out.last()
             && matches!(&**target, Expr::Var(v) if v == var)
         {
-            let joined = Expr::Binary("??".into(), value.clone(), Box::new(throw.clone()));
+            let joined = Expr::Ternary(value.clone(), None, Box::new(throw.clone()));
             let target = target.clone();
             out.pop();
             out.push(Stmt::Expr(Expr::Assign(target, Box::new(joined))));
@@ -1101,11 +1119,22 @@ fn guard_throws(stmts: &[Stmt]) -> Vec<Stmt> {
     out
 }
 
-fn or_throw(ctx: &mut super::lower::Ctx<'_>, l: &Expr, r: &Expr) -> Result<super::lower::V, Gap> {
+fn or_throw(ctx: &mut super::lower::Ctx<'_>, l: &Expr, r: &Expr, truthy: bool) -> Result<super::lower::V, Gap> {
     let v = ctx.expr(l, None)?;
     let Ty::Opt(inner) = v.ty.clone() else { return Err(Gap::Untyped(format!("?? throw on {}", v.ty))) };
+    let filter = match (&*inner, truthy) {
+        (_, false) | (Ty::Model(_), true) => "",
+        (Ty::Str, true) => ".filter(|v| !v.is_empty() && v != \"0\")",
+        (Ty::Int(_), true) => ".filter(|v| *v != 0)",
+        (other, true) => return Err(Gap::Untyped(format!("truthiness of Option<{other}>"))),
+    };
+    let source = if v.place && !v.ty.is_copy() { format!("{}.clone()", v.code) } else { v.code.clone() };
     let fail = ctx.expr(r, Some(&inner))?;
-    Ok(value(format!("match {} {{\n    Some(value) => value,\n    None => {},\n}}", v.code, fail.code), *inner))
+    Ok(value(format!("match {source}{filter} {{\n    Some(value) => value,\n    None => {},\n}}", fail.code), *inner))
+}
+
+pub fn field_ident(key: &str) -> String {
+    ident(&key.replace(|c: char| !c.is_alphanumeric() && c != '_', "_"))
 }
 
 fn struct_literal(ctx: &mut super::lower::Ctx<'_>, items: &[(Option<Expr>, Expr)], name: &str) -> Result<super::lower::V, Gap> {
@@ -1350,6 +1379,19 @@ fn body_struct(name: &str, fields: &[(String, String, String)]) -> String {
 const HTTP_RUNTIME: &str = "
 pub const NO_DATA: Option<&()> = None;
 
+pub fn throw(response: laravel::http::client::Response) -> laravel::Result<laravel::http::client::Response> {
+    if response.successful() {
+        return Ok(response);
+    }
+    let body = response.text();
+    let summary = match body.char_indices().nth(120) {
+        Some((end, _)) => format!(\":\\n{} (truncated...)\\n\", &body[..end]),
+        None if body.is_empty() => String::new(),
+        None => format!(\":\\n{body}\\n\"),
+    };
+    Err(laravel::Error::msg(format!(\"HTTP request returned status code {}{summary}\", response.status().as_u16())))
+}
+
 pub fn with_data(
     request: laravel::http::client::PendingRequest,
     method: &laravel::http::Method,
@@ -1391,3 +1433,110 @@ pub fn list<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(deseri
     Ok(<Option<Vec<T>> as serde::Deserialize>::deserialize(deserializer)?.unwrap_or_default())
 }
 ";
+
+thread_local! {
+    static PHP_APP: std::cell::RefCell<std::path::PathBuf> = std::cell::RefCell::new(std::path::PathBuf::new());
+    static ROUTE_KEYS: std::cell::RefCell<BTreeMap<String, Expr>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+pub fn route_key(model: &str) -> Option<Expr> {
+    ROUTE_KEYS.with(|k| k.borrow().get(model).cloned())
+}
+
+fn load_route_keys(php_app: &Path) {
+    let mut keys = BTreeMap::new();
+    for entry in std::fs::read_dir(php_app.join("app/Models")).into_iter().flatten().flatten() {
+        let Ok(source) = std::fs::read_to_string(entry.path()) else { continue };
+        let Some(class) = ast::parse_class(&source) else { continue };
+        for m in &class.methods {
+            match (m.name.as_str(), m.body.as_slice()) {
+                ("getRouteKey", [Stmt::Return(Some(e))]) => {
+                    keys.insert(class.name.clone(), e.clone());
+                }
+                ("getRouteKeyName", [Stmt::Return(Some(Expr::Str(column)))]) => {
+                    keys.insert(class.name.clone(), Expr::Prop(Box::new(Expr::Var("this".into())), column.clone(), false));
+                }
+                _ => {}
+            }
+        }
+    }
+    ROUTE_KEYS.with(|k| *k.borrow_mut() = keys);
+}
+
+fn php_app_of(_: &Class) -> std::path::PathBuf {
+    PHP_APP.with(|p| p.borrow().clone())
+}
+
+fn route_handlers(php_app: std::path::PathBuf, php: &str, kind: Kind) -> BTreeSet<String> {
+    let Ok(source) = std::fs::read_to_string(php_app.join(kind.dir()).join(php).join("routes.php")) else { return BTreeSet::new() };
+    let handler = regex::Regex::new(r"::class,\s*'(\w+)'\]").expect("regex");
+    handler.captures_iter(&source).map(|c| c[1].to_owned()).collect()
+}
+
+fn count_var(stmts: &[Stmt], var: &str) -> usize {
+    let mut n = 0;
+    walk_exprs(stmts, &mut |e| {
+        if matches!(e, Expr::Var(v) if v == var) {
+            n += 1;
+        }
+    });
+    n
+}
+
+fn inline_arrays(stmts: &[Stmt]) -> Vec<Stmt> {
+    let mut out: Vec<Stmt> = Vec::new();
+    let mut i = 0;
+    while i < stmts.len() {
+        if let Stmt::Expr(Expr::Assign(target, value)) = &stmts[i]
+            && let Expr::Var(var) = &**target
+            && matches!(&**value, Expr::Array(items) if !items.is_empty() && items.iter().all(|(k, _)| matches!(k, Some(Expr::Str(_)))))
+            && let Some(next) = stmts.get(i + 1)
+            && count_var(&stmts[i + 1..], var) == 1
+            && count_var(std::slice::from_ref(next), var) == 1
+        {
+            let mut used = false;
+            let mut subst = |e: &Expr| match e {
+                Expr::Method(r, n, args) if args.iter().any(|a| matches!(&a.value, Expr::Var(v) if v == var)) => {
+                    used = true;
+                    let args = args
+                        .iter()
+                        .map(|a| if matches!(&a.value, Expr::Var(v) if v == var) { Arg { name: a.name.clone(), value: (**value).clone() } } else { a.clone() })
+                        .collect();
+                    Some(Expr::Method(r.clone(), n.clone(), args))
+                }
+                _ => None,
+            };
+            let replaced = map_stmts(std::slice::from_ref(next), &mut subst);
+            if used {
+                out.extend(replaced);
+                i += 2;
+                continue;
+            }
+        }
+        out.push(stmts[i].clone());
+        i += 1;
+    }
+    out
+}
+
+fn ends_in_exit(stmts: &[Stmt]) -> bool {
+    matches!(stmts.last(), Some(Stmt::Return(_) | Stmt::Expr(Expr::Throw(_))))
+}
+
+fn hoist_try_return(stmts: Vec<Stmt>) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    let last = stmts.len().saturating_sub(1);
+    for (i, stmt) in stmts.into_iter().enumerate() {
+        match stmt {
+            Stmt::Try(mut body, catches)
+                if i == last && matches!(body.last(), Some(Stmt::Return(_))) && catches.iter().all(|(_, _, b)| ends_in_exit(b)) =>
+            {
+                let ret = body.pop();
+                out.push(Stmt::Try(body, catches));
+                out.extend(ret);
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}

@@ -4,7 +4,6 @@ use super::super::ast::{Arg, Expr, Method, Stmt};
 use super::super::classes::studly;
 use super::super::ty::Ty;
 use super::{map_stmts, walk_exprs};
-use crate::naming::ident;
 
 pub const MARK: &str = "__shape:";
 
@@ -112,7 +111,7 @@ fn collect(stmts: &[Stmt], roots: &mut BTreeMap<String, (String, Vec<Key>)>, tre
 fn define(name: &str, node: &Node, out: &mut Vec<ShapeDef>) {
     let mut fields = Vec::new();
     for (key, child) in &node.fields {
-        fields.push((key.clone(), ident(key), field_ty(&format!("{name}{}", studly(key)), child, out)));
+        fields.push((key.clone(), super::field_ident(key), field_ty(&format!("{name}{}", studly(super::field_ident(key).trim_start_matches("r#"))), child, out)));
     }
     out.push(ShapeDef { name: name.to_owned(), fields });
 }
