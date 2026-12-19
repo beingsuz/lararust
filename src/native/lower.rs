@@ -853,6 +853,16 @@ impl<'a> Ctx<'a> {
             }
             return Ok(self.apply(binding, None, &values));
         }
+        if short == "Cache" && matches!(method, "flush" | "forget") {
+            self.is_async = true;
+            if method == "flush" && args.is_empty() {
+                return Ok(V::new("laravel::cache::flush().await?", Ty::Unit));
+            }
+            if let [key] = args {
+                let key = self.text(&key.value)?;
+                return Ok(V::new(format!("laravel::cache::forget({}).await?", key.code), Ty::Bool));
+            }
+        }
         if short == "Str" && method == "startsWith" {
             let [subject, prefixes] = args else { return Err(Gap::Unsupported("Str::startsWith arity".into())) };
             let subject = self.text(&subject.value)?;

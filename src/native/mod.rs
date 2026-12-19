@@ -28,6 +28,7 @@ pub struct Report {
     pub skipped: Vec<(String, String, Gap)>,
     pub consts: usize,
     pub enums: usize,
+    pub hooks: Vec<(String, String, String)>,
     pub notes: BTreeSet<String>,
 }
 
@@ -236,15 +237,159 @@ fn innermost_relation(e: &Expr) -> bool {
     }
 }
 
+#[derive(Default)]
+struct Hooks {
+    creating: Vec<String>,
+    listeners: Vec<String>,
+    uses: BTreeSet<String>,
+}
+
+fn signatures_empty() -> &'static BTreeMap<String, Signature> {
+    static EMPTY: std::sync::OnceLock<BTreeMap<String, Signature>> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(BTreeMap::new)
+}
+
+fn hook(
+    schema: &Schema,
+    info: &ModelInfo,
+    method: &Method,
+    signatures: &BTreeMap<String, Signature>,
+    out: &mut Hooks,
+) -> Result<String, Gap> {
+    match method.name.as_str() {
+        "casts" => Ok("types come from the scaffold's casts".into()),
+        "uniqueIds" => {
+            let [Stmt::Return(Some(Expr::Array(items)))] = method.body.as_slice() else {
+                return Err(Gap::Unsupported("uniqueIds() that is not a literal list".into()));
+            };
+            for (_, item) in items {
+                let Expr::Str(column) = item else { return Err(Gap::Untyped("uniqueIds() entry".into())) };
+                let (field, ty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{}::${column}", info.name)))?;
+                let make = match ty {
+                    Ty::Ulid => "laravel::str::ulid()",
+                    Ty::Uuid => "laravel::str::uuid7()",
+                    other => return Err(Gap::Untyped(format!("unique id column {column} of {other}"))),
+                };
+                if info.key == *column {
+                    continue;
+                }
+                out.creating.push(format!(
+                    "if draft.get(Self::{field}).is_none() {{\n    draft.set(Self::{field}, {make});\n}}"
+                ));
+            }
+            Ok("creating hook fills the unique ids".into())
+        }
+        "booted" => {
+            let mut done = Vec::new();
+            for stmt in &method.body {
+                let Stmt::Expr(Expr::Static(class, event, args)) = stmt else {
+                    return Err(Gap::Unsupported("booted() statement that is not a model event".into()));
+                };
+                if !matches!(class.as_str(), "static" | "self") {
+                    return Err(Gap::Unsupported("booted() statement that is not a model event".into()));
+                }
+                let [ast::Arg { value: Expr::Closure(closure), .. }] = args.as_slice() else {
+                    return Err(Gap::Unsupported(format!("{event}() without a closure")));
+                };
+                let Body::Block(body) = &closure.body else {
+                    return Err(Gap::Unsupported(format!("{event}() arrow closure")));
+                };
+                match event.as_str() {
+                    "creating" => {
+                        let var = closure.params.first().map(|p| p.name.clone()).unwrap_or_default();
+                        for stmt in body {
+                            out.creating.push(draft_write(schema, info, signatures, &var, stmt)?);
+                        }
+                    }
+                    "created" | "saved" | "updated" | "deleted" => {
+                        let mut ctx = Ctx::new(schema, info, signatures, true, Vec::new(), Some(Ty::Unit), body);
+                        ctx.is_async = true;
+                        let lines = ctx.body(body)?;
+                        out.uses.extend(ctx.uses);
+                        let events: &[&str] = match event.as_str() {
+                            "saved" => &["Created", "Updated"],
+                            "created" => &["Created"],
+                            "updated" => &["Updated"],
+                            _ => &["Deleted"],
+                        };
+                        for e in events {
+                            let name = format!("on_{}_{}_{}", snake(&info.name), snake(event), snake(e));
+                            let name = if *event == snake(e) { format!("on_{}_{}", snake(&info.name), snake(e)) } else { name };
+                            let mut code = format!(
+                                "#[laravel::event::listener]\npub async fn {name}(_event: laravel::event::Event<laravel::model::{e}<{}>>) -> laravel::Result<()> {{\n",
+                                info.name
+                            );
+                            for line in &lines {
+                                code.push_str(&indent(line, 1));
+                                code.push('\n');
+                            }
+                            code.push_str("    Ok(())\n}");
+                            out.listeners.push(code);
+                        }
+                    }
+                    other => return Err(Gap::Unsupported(format!("model event {other}"))),
+                }
+                done.push(event.clone());
+            }
+            Ok(format!("{} as model hooks and listeners", done.join(", ")))
+        }
+        "getRouteKey" => Err(Gap::Hook("getRouteKey(): laravel-rust's route_key names one column, not a computed key".into())),
+        "resolveRouteBinding" => Err(Gap::Hook("resolveRouteBinding(): laravel-rust has no custom route binding resolver".into())),
+        "newQuery" => Err(Gap::Hook("newQuery(): laravel-rust models have no global scope".into())),
+        "newEloquentBuilder" => Err(Gap::Hook("newEloquentBuilder(): custom query builder class".into())),
+        "getAttributeModifiers" => Err(Gap::Hook("getAttributeModifiers(): audit package attribute modifiers".into())),
+        other => Err(Gap::Hook(format!("{other}()"))),
+    }
+}
+
+fn draft_write(
+    schema: &Schema,
+    info: &ModelInfo,
+    signatures: &BTreeMap<String, Signature>,
+    var: &str,
+    stmt: &Stmt,
+) -> Result<String, Gap> {
+    let Stmt::Expr(Expr::Assign(target, value)) = stmt else {
+        return Err(Gap::Unsupported("creating() statement that is not an attribute write".into()));
+    };
+    let Expr::Prop(recv, column, _) = &**target else {
+        return Err(Gap::Unsupported("creating() assignment target".into()));
+    };
+    if !matches!(&**recv, Expr::Var(v) if v == var) {
+        return Err(Gap::Unsupported("creating() assignment target".into()));
+    }
+    let (field, ty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{}::${column}", info.name)))?;
+    let body = [stmt.clone()];
+    let mut ctx = Ctx::new(schema, info, signatures, true, Vec::new(), None, &body);
+    let value = match ctx.expr(value, Some(&ty)) {
+        Ok(v) if v.ty == ty => v,
+        first => match &**value {
+            Expr::Cast(_, inner) => {
+                let v = ctx.expr(inner, Some(&ty))?;
+                if v.ty != ty {
+                    return Err(Gap::Untyped(format!("{} where {ty} is expected", v.ty)));
+                }
+                v
+            }
+            _ => ctx.coerce(first?, &ty)?,
+        },
+    };
+    if ctx.is_async {
+        return Err(Gap::Unsupported("awaiting inside creating()".into()));
+    }
+    Ok(format!("draft.set(Self::{field}, {});", value.code))
+}
+
 fn model_impl(
     schema: &Schema,
     info: &ModelInfo,
     class: &Class,
     rust_app: &Path,
     report: &mut Report,
-) -> (Vec<String>, BTreeSet<String>) {
+) -> Generated {
     let mut items = Vec::new();
     let mut uses = BTreeSet::new();
+    let mut out = Hooks::default();
     let mut pending: Vec<(&Method, Option<String>)> = Vec::new();
     for method in &class.methods {
         report.total += 1;
@@ -261,11 +406,10 @@ fn model_impl(
                     ));
                 }
             }
-            Kind::Hook => report.skipped.push((
-                info.name.clone(),
-                method.name.clone(),
-                Gap::Hook(format!("{}()", method.name)),
-            )),
+            Kind::Hook => match hook(schema, info, method, signatures_empty(), &mut out) {
+                Ok(how) => report.hooks.push((info.name.clone(), method.name.clone(), how)),
+                Err(gap) => report.skipped.push((info.name.clone(), method.name.clone(), gap)),
+            },
             Kind::Accessor(attr) => pending.push((method, Some(attr))),
             Kind::Plain => pending.push((method, None)),
         }
@@ -333,10 +477,49 @@ fn model_impl(
     if !consts.is_empty() {
         items.insert(0, consts.join("\n"));
     }
-    (items, uses)
+    uses.extend(out.uses);
+    let mut extra = Vec::new();
+    if !out.creating.is_empty() {
+        let mut code = format!(
+            "impl laravel::model::Hooks for {} {{\n    async fn creating(draft: &mut laravel::model::Draft<Self>) -> laravel::Result<()> {{\n",
+            info.name
+        );
+        for line in &out.creating {
+            code.push_str(&indent(line, 2));
+            code.push('\n');
+        }
+        code.push_str("        Ok(())\n    }\n}");
+        extra.push(code);
+    }
+    extra.extend(out.listeners);
+    let extra = extra.iter().map(|e| rustfmt_item(e, rust_app)).collect();
+    Generated { items, uses, extra, hooks: !out.creating.is_empty() }
+}
+
+struct Generated {
+    items: Vec<String>,
+    uses: BTreeSet<String>,
+    extra: Vec<String>,
+    hooks: bool,
+}
+
+fn rustfmt_item(code: &str, rust_app: &Path) -> String {
+    rustfmt_source(&format!("{code}\n"), rust_app).map_or_else(|| code.to_owned(), |c| c.trim_end().to_owned())
 }
 
 fn rustfmt(code: &str, rust_app: &Path) -> Option<String> {
+    let text = rustfmt_source(&format!("impl Formatted {{\n{}\n}}\n", indent(code, 1)), rust_app)?;
+    let body = text.trim_end().strip_prefix("impl Formatted {\n")?.strip_suffix('}')?;
+    Some(
+        body.trim_end()
+            .lines()
+            .map(|l| l.strip_prefix("    ").unwrap_or(l))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+fn rustfmt_source(source: &str, rust_app: &Path) -> Option<String> {
     use std::io::Write as _;
     use std::process::{Command, Stdio};
     let mut command = Command::new("rustfmt");
@@ -353,21 +536,13 @@ fn rustfmt(code: &str, rust_app: &Path) -> Option<String> {
     child
         .stdin
         .take()?
-        .write_all(format!("impl Formatted {{\n{}\n}}\n", indent(code, 1)).as_bytes())
+        .write_all(source.as_bytes())
         .ok()?;
     let output = child.wait_with_output().ok()?;
     if !output.status.success() {
         return None;
     }
-    let text = String::from_utf8(output.stdout).ok()?;
-    let body = text.trim_end().strip_prefix("impl Formatted {\n")?.strip_suffix('}')?;
-    Some(
-        body.trim_end()
-            .lines()
-            .map(|l| l.strip_prefix("    ").unwrap_or(l))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
+    String::from_utf8(output.stdout).ok()
 }
 
 fn relation_kind(method: &Method) -> Option<String> {
@@ -593,8 +768,11 @@ fn signature_ty(ty: &Ty, model: &str) -> String {
     }
 }
 
-fn merge(scaffold: &str, (items, uses): (Vec<String>, BTreeSet<String>)) -> String {
-    if items.is_empty() {
+fn merge(scaffold: &str, generated: Generated) -> String {
+    let Generated { items, uses, extra, hooks } = generated;
+    let scaffold = if hooks { with_hooks(scaffold) } else { scaffold.to_owned() };
+    let scaffold = scaffold.as_str();
+    if items.is_empty() && extra.is_empty() {
         return scaffold.to_owned();
     }
     let name = scaffold
@@ -608,19 +786,39 @@ fn merge(scaffold: &str, (items, uses): (Vec<String>, BTreeSet<String>)) -> Stri
         .filter_map(|l| l.strip_prefix("use ").and_then(|l| l.strip_suffix(';')))
         .map(str::to_owned)
         .collect();
-    let mut extra = String::new();
-    for u in &uses {
-        if u == &format!("super::{name}") || existing.contains(u) {
-            continue;
-        }
-        let _ = writeln!(extra, "use {u};");
-    }
     let (head, rest) = match scaffold.find("\n\n#[model") {
         Some(i) => scaffold.split_at(i + 1),
         None => ("", scaffold),
     };
     let body: Vec<String> = items.iter().map(|i| indent(i, 1)).collect();
-    format!("{head}{extra}{rest}\nimpl {name} {{\n{}\n}}\n", body.join("\n\n"))
+    let mut code = format!("{head}{extra_uses}{rest}", extra_uses = extra_uses(&extra_lines(&uses, &existing, &name)));
+    if !body.is_empty() {
+        let _ = write!(code, "\nimpl {name} {{\n{}\n}}\n", body.join("\n\n"));
+    }
+    for item in &extra {
+        let _ = write!(code, "\n{item}\n");
+    }
+    code
+}
+
+fn extra_lines(uses: &BTreeSet<String>, existing: &BTreeSet<String>, name: &str) -> Vec<String> {
+    uses.iter()
+        .filter(|u| **u != format!("super::{name}") && !existing.contains(*u))
+        .map(|u| format!("use {u};\n"))
+        .collect()
+}
+
+fn extra_uses(lines: &[String]) -> String {
+    lines.concat()
+}
+
+fn with_hooks(scaffold: &str) -> String {
+    if let Some(i) = scaffold.find("#[model(") {
+        let mut code = scaffold.to_owned();
+        code.insert_str(i + "#[model(".len(), "hooks, ");
+        return code;
+    }
+    scaffold.replacen("#[model]", "#[model(hooks)]", 1)
 }
 
 pub fn print(report: &Report) {
@@ -632,6 +830,7 @@ pub fn print(report: &Report) {
     println!("Methods: {}", report.total);
     println!("  relationships covered by scaffold fields: {}", report.relations);
     println!("  emitted as typed Rust: {emitted}");
+    println!("  framework hooks mapped to laravel-rust: {}", report.hooks.len());
     println!("  skipped: {skipped}");
     println!("Constants emitted: {}", report.consts);
     println!("Enums emitted: {}", report.enums);
@@ -663,6 +862,12 @@ pub fn print(report: &Report) {
     println!("\nEmitted:");
     for (model, method, php, rust) in &report.emitted {
         println!("  {model}::{method}  ({php} PHP -> {rust} Rust lines)");
+    }
+    if !report.hooks.is_empty() {
+        println!("\nFramework hooks mapped:");
+        for (model, method, how) in &report.hooks {
+            println!("  {model}::{method}: {how}");
+        }
     }
     if !report.notes.is_empty() {
         println!("\nNotes:");
