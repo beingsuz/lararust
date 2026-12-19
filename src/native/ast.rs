@@ -477,6 +477,11 @@ impl Reader<'_> {
                         text.push_str(&content);
                     }
                 }
+                "escape_sequence" if single => match self.text(child).as_str() {
+                    "\\'" => text.push('\''),
+                    "\\\\" => text.push('\\'),
+                    other => text.push_str(other),
+                },
                 "escape_sequence" => match self.text(child).as_str() {
                     "\\n" => text.push('\n'),
                     "\\t" => text.push('\t'),
