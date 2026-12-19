@@ -2090,5 +2090,170 @@
   "name": "DashboardPeriod start of a week",
   "rust": "app::enums::DashboardPeriod::Week.start(Some(\"2026-03-04T23:59:00+00:00[UTC]\".parse().unwrap()))?.strftime(\"%Y-%m-%d %H:%M:%S\").to_string()",
   "php": "\\App\\Enums\\DashboardPeriod::Week->start(\\Carbon\\Carbon::parse('2026-03-04 23:59:00', 'UTC'))->format('Y-m-d H:i:s')"
+ },
+ {
+  "name": "ExtensionHelper::getBillingAgreementGateways through the registry",
+  "rows": [
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "IPN",
+     "extension": "PayPal_IPN",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 2,
+     "name": "Stripe",
+     "extension": "Stripe",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 3,
+     "name": "PayPal",
+     "extension": "PayPal",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 4,
+     "name": "PayPal off",
+     "extension": "PayPal",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 5,
+     "name": "VF",
+     "extension": "Virtfusion",
+     "type": "server",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "settings",
+    "values": {
+     "id": 1,
+     "key": "email",
+     "value": "shop@example.com",
+     "type": "string",
+     "encrypted": false,
+     "settingable_type": "App\\Models\\Gateway",
+     "settingable_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "settings",
+    "values": {
+     "id": 2,
+     "key": "paypal_support_billing_agreements",
+     "value": "1",
+     "type": "boolean",
+     "encrypted": false,
+     "settingable_type": "App\\Models\\Gateway",
+     "settingable_id": 3,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "settings",
+    "values": {
+     "id": 3,
+     "key": "paypal_support_billing_agreements",
+     "value": "0",
+     "type": "boolean",
+     "encrypted": false,
+     "settingable_type": "App\\Models\\Gateway",
+     "settingable_id": 4,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "array_map(fn ($g) => $g->id, \\App\\Helpers\\ExtensionHelper::getBillingAgreementGateways())",
+  "rust": "app::classes::ExtensionHelper::get_billing_agreement_gateways().await?.iter().map(|g| g.id).collect::<Vec<_>>()"
+ },
+ {
+  "name": "ExtensionHelper::cancelSubscription without a supporting gateway",
+  "rows": [
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "IPN",
+     "extension": "PayPal_IPN",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 2,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "\\App\\Helpers\\ExtensionHelper::cancelSubscription(\\App\\Models\\Service::find(1))",
+  "rust": "app::classes::ExtensionHelper::cancel_subscription(&app::models::Service::find(1u64).await?.unwrap()).await?"
  }
 ]
