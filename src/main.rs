@@ -160,6 +160,8 @@ enum Cmd {
     },
     #[command(about = "Convert the PHP app's Blade templates into Jinja views with typed contexts")]
     NativeViews { php_app: PathBuf, rust_app: PathBuf },
+    #[command(about = "Generate typed Livewire components, their views and page routes from the PHP app's components")]
+    NativeLivewire { php_app: PathBuf, rust_app: PathBuf },
     #[command(about = "Render converted views in PHP and in the generated app with the same fixtures and compare")]
     NativeViewsCheck {
         php_app: PathBuf,
@@ -488,6 +490,9 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::NativeExtCheck { php_app, rust_app, scenarios } => {
             native::ext_check::print(&native::ext_check::run(&existing(&php_app)?, &existing(&rust_app)?, &scenarios)?)
+        }
+        Cmd::NativeLivewire { php_app, rust_app } => {
+            native::livewire::print(&native::livewire::run(&existing(&php_app)?, &existing(&rust_app)?)?)
         }
         Cmd::NativeViews { php_app, rust_app } => {
             native::views::print(&native::views::run(&existing(&php_app)?, &existing(&rust_app)?)?)

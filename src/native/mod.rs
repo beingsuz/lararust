@@ -6,6 +6,7 @@ mod events;
 pub mod ext_check;
 mod extensions;
 pub mod http;
+pub mod livewire;
 mod lower;
 mod schema;
 mod ty;
