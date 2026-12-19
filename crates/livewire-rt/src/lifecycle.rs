@@ -225,7 +225,7 @@ fn memo(cx: &Cx<'_>, base: &Map<String, Value>) -> Map<String, Value> {
     memo.insert("scripts".into(), json!(cx.scripts));
     memo.insert("assets".into(), json!([]));
     memo.insert("errors".into(), errors_value(&cx.errors));
-    memo.insert("locale".into(), Value::String(config::get().locale.clone()));
+    memo.insert("locale".into(), Value::String(laravel::context::get_hidden::<String>("locale").unwrap_or_else(|| config::get().locale.clone())));
     memo.insert("islands".into(), json!([]));
     memo
 }
