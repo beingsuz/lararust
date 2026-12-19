@@ -1446,6 +1446,21 @@ pub async fn record_audit(
     Ok(())
 }
 
+pub fn php_int(text: &str) -> i64 {
+    let text = text.trim_start();
+    let end = text.char_indices().find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && (c == '-' || c == '+')))).map_or(text.len(), |(i, _)| i);
+    text[..end].parse().unwrap_or(0)
+}
+
+pub fn is_numeric(text: &str) -> bool {
+    let text = text.trim();
+    !text.is_empty() && text.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
+pub fn char_at(text: &str, index: usize) -> laravel::Result<String> {
+    text.get(index..index + 1).map(str::to_owned).ok_or_else(|| laravel::Error::msg(format!(\"Uninitialized string offset {index}\")))
+}
+
 pub fn rawurlencode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {

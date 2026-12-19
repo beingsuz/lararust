@@ -51,6 +51,23 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
             Some(v)
         }
         Expr::Call(name, args) => call(ctx, name, args),
+        Expr::Static(class, name, args) if class.trim_start_matches('\\').rsplit('\\').next() == Some("Str") && matches!(name.as_str(), "random" | "password") => {
+            let length = match args.first().map(|a| &a.value) {
+                None => if name == "random" { 16 } else { 32 },
+                Some(Expr::Int(n)) => *n,
+                Some(_) => return Some(Err(Gap::Untyped(format!("Str::{name} with a computed length")))),
+            };
+            Some(Ok(value(format!("laravel::str::{name}({length})"), Ty::Str)))
+        }
+        Expr::Cast(kind, inner) if matches!(kind.as_str(), "int" | "integer") => {
+            let v = ctx.expr(inner, None).ok()?;
+            let code = match &v.ty {
+                Ty::Str | Ty::StrRef => format!("crate::extensions::php_int(&{})", wrap(&v)),
+                Ty::Opt(i) if i.is_str() => format!("{}.as_deref().map_or(0, crate::extensions::php_int)", wrap(&v)),
+                _ => return None,
+            };
+            Some(Ok(value(code, Ty::Int("i64"))))
+        }
         Expr::Method(recv, name, args) => {
             if let Some(calls) = flatten(e) {
                 return Some(chain(ctx, &calls));
@@ -66,6 +83,10 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
         Expr::Index(base, Some(key)) if matches!(&**key, Expr::Int(_)) && LENIENT_DEPTH.with(|d| d.get()) == 0 => {
             let Expr::Int(n) = &**key else { return None };
             let base = ctx.expr(base, None).ok()?;
+            if base.ty.is_str() {
+                ctx.fallible = true;
+                return Some(Ok(value(format!("crate::extensions::char_at(&{}, {n})?", wrap(&base)), Ty::Str)));
+            }
             let Ty::List(inner) = &base.ty else { return None };
             let Ty::Model(m) = &**inner else { return None };
             ctx.schema.model(m).filter(|i| i.dir == super::JSON_DIR)?;
@@ -260,6 +281,19 @@ fn shape_field(ctx: &mut Ctx<'_>, base: V, key: &str) -> Option<Result<V, Gap>> 
 
 fn call(ctx: &mut Ctx<'_>, name: &str, args: &[Arg]) -> Option<Result<V, Gap>> {
     match (name, args) {
+        ("is_numeric", [subject]) => Some(ctx.expr(&subject.value, Some(&Ty::Str)).and_then(|v| match &v.ty {
+            Ty::Str => Ok(value(format!("crate::extensions::is_numeric(&{})", wrap(&v)), Ty::Bool)),
+            Ty::StrRef => Ok(value(format!("crate::extensions::is_numeric({})", v.code), Ty::Bool)),
+            other => Err(Gap::Untyped(format!("is_numeric of {other}"))),
+        })),
+        ("substr", [subject, Arg { value: Expr::Int(start), .. }, rest @ ..]) if *start > 0 => {
+            let take = match rest.first().map(|a| &a.value) {
+                None => String::new(),
+                Some(Expr::Int(n)) if *n >= 0 => format!(".take({n})"),
+                Some(_) => return Some(Err(Gap::Untyped("substr with a computed length".into()))),
+            };
+            Some(text(ctx, &subject.value).map(|s| value(format!("{}.chars().skip({start}){take}.collect::<String>()", s.trim_start_matches('&')), Ty::Str)))
+        }
         ("number_format", [subject, rest @ ..]) => Some(number_format(ctx, &subject.value, rest)),
         ("route", [Arg { value: Expr::Str(route), .. }, rest @ ..]) => Some(route_url(ctx, route, rest)),
         ("urlencode", [subject]) => Some(text(ctx, &subject.value).map(|s| {
