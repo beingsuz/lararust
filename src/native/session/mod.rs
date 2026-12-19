@@ -9,6 +9,7 @@ const STORE: &str = include_str!("store.rs.in");
 const CRATE: &[(&str, &str)] = &[
     ("Cargo.toml", include_str!("../../../crates/php-serial/Cargo.toml")),
     ("src/lib.rs", include_str!("../../../crates/php-serial/src/lib.rs")),
+    ("src/crypt.rs", include_str!("../../../crates/php-serial/src/crypt.rs")),
     ("src/de.rs", include_str!("../../../crates/php-serial/src/de.rs")),
     ("src/json.rs", include_str!("../../../crates/php-serial/src/json.rs")),
     ("src/laravel.rs", include_str!("../../../crates/php-serial/src/laravel.rs")),

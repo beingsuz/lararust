@@ -6,7 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use laravel::crypt::Encrypter;
+use laravel::crypt::{Cipher, Encrypter};
 use laravel::db::{col, values};
 use laravel::http::{Next, Request, Response};
 use laravel::session::{Identity, SessionStore, Write};
@@ -40,6 +40,7 @@ pub struct PhpSessions {
 struct Codec {
     encrypter: Encrypter,
     encrypt: bool,
+    gcm: bool,
     bridge: Bridge,
 }
 
@@ -56,8 +57,9 @@ pub fn register(app: &mut laravel::container::Registrar) {
             other => return Err(laravel::Error::msg(format!("PHP_SESSION_DRIVER {other:?} isn't shared with PHP: use file or database"))),
         };
         let encrypt = std::env::var("PHP_SESSION_ENCRYPT").is_ok_and(|value| matches!(value.as_str(), "true" | "1" | "(true)"));
+        let gcm = matches!(encrypter.cipher(), Cipher::Aes128Gcm | Cipher::Aes256Gcm);
         let bridge = Bridge::new(encrypter.key());
-        Ok(PhpSessions { backend, codec: Arc::new(Codec { encrypter, encrypt, bridge }) })
+        Ok(PhpSessions { backend, codec: Arc::new(Codec { encrypter, encrypt, gcm, bridge }) })
     });
 }
 
@@ -86,8 +88,11 @@ impl Codec {
     fn decode(&self, stored: &[u8]) -> Option<Snapshot> {
         let serialized = if self.encrypt {
             let payload = std::str::from_utf8(stored).ok()?;
-            let plaintext = self.encrypter.decrypt_string(payload).ok()?;
-            match php_serial::unserialize(plaintext.as_bytes()).ok()? {
+            let plaintext = match self.encrypter.decrypt_string(payload) {
+                Ok(plaintext) => plaintext.into_bytes(),
+                Err(_) => php_serial::decrypt_bytes(self.encrypter.keys(), payload)?,
+            };
+            match php_serial::unserialize(&plaintext).ok()? {
                 Value::Str(bytes) => bytes,
                 _ => return None,
             }
@@ -104,9 +109,12 @@ impl Codec {
         if !self.encrypt {
             return Ok(serialized);
         }
-        let plaintext = String::from_utf8(php_serial::serialize_string(&serialized))
-            .map_err(|_| laravel::Error::msg("an encrypted session can only hold UTF-8 text"))?;
-        Ok(self.encrypter.encrypt_string(&plaintext).map_err(|error| laravel::Error::msg(error.to_string()))?.into_bytes())
+        let encrypted = match String::from_utf8(php_serial::serialize_string(&serialized)) {
+            Ok(plaintext) => self.encrypter.encrypt_string(&plaintext).map_err(|error| laravel::Error::msg(error.to_string()))?,
+            Err(binary) => php_serial::encrypt_bytes(self.encrypter.key(), self.gcm, binary.as_bytes())
+                .ok_or_else(|| laravel::Error::msg("the session couldn't be encrypted"))?,
+        };
+        Ok(encrypted.into_bytes())
     }
 
     fn settle(&self, read: Option<&Snapshot>, mine: &Map<String, Json>, current: Option<&[u8]>) -> laravel::Result<(Map<String, Json>, Vec<u8>)> {
