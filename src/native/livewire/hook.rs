@@ -534,9 +534,12 @@ impl Hook for Livewire<'_> {
                 Some(self.this_method(cx, name, args))
             }
             Expr::Call(f, fargs) if f == "session" && fargs.is_empty() => self.session(cx, name, args),
-            Expr::Call(f, fargs) if f == "app" && fargs.is_empty() && name == "setLocale" => {
-                Some(Err(Gap::Unsupported("app()->setLocale(): the generated app reads one process-wide APP_LOCALE and has no per-request locale".into())))
-            }
+            Expr::Call(f, fargs) if f == "app" && fargs.is_empty() && name == "setLocale" => Some((|| {
+                let [locale] = args else { return Err(Gap::Unsupported("app()->setLocale() arity".into())) };
+                let locale = cx.text(&locale.value)?;
+                Ok(V::new(format!("crate::support::set_locale({})", str_ref(&locale)), Ty::Unit))
+            })()),
+            Expr::Call(f, fargs) if f == "app" && fargs.is_empty() && name == "getLocale" && args.is_empty() => Some(Ok(V::new("crate::support::locale()", Ty::Str))),
             Expr::Call(f, fargs) if f == "redirect" && fargs.is_empty() && name == "route" => Some((|| {
                 let url = self.route(cx, args)?;
                 Ok(V::new(format!("cx.redirect({})", url.owned()), Ty::Unit))

@@ -126,9 +126,20 @@ pub const SUPPORT: &str = "#[derive(Debug, thiserror::Error)]
 #[error(\"{0}\")]
 pub struct DisplayException(pub String);
 
-pub fn trans(key: &str, replace: &[(&str, String)]) -> String {
-    static LINES: std::sync::OnceLock<std::collections::BTreeMap<String, String>> = std::sync::OnceLock::new();
-    let lines = LINES.get_or_init(|| {
+pub fn locale() -> String {
+    laravel::context::get_hidden(\"locale\").unwrap_or_else(|| std::env::var(\"APP_LOCALE\").unwrap_or_else(|_| \"en\".to_owned()))
+}
+
+pub fn set_locale(locale: &str) {
+    laravel::context::add_hidden(\"locale\", locale);
+}
+
+pub fn lines(locale: &str) -> std::sync::Arc<std::collections::BTreeMap<String, String>> {
+    type Lines = std::sync::Arc<std::collections::BTreeMap<String, String>>;
+    static LOADED: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<String, Lines>>> = std::sync::OnceLock::new();
+    let locale = if locale.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { locale } else { \"en\" };
+    let mut loaded = LOADED.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let lines = loaded.entry(locale.to_owned()).or_insert_with(|| {
         let dir = laravel::config::config().app.base_path.join(\"lang\");
         let read = |name: &str| -> std::collections::BTreeMap<String, String> {
             std::fs::read_to_string(dir.join(format!(\"{name}.json\")))
@@ -137,9 +148,14 @@ pub fn trans(key: &str, replace: &[(&str, String)]) -> String {
                 .unwrap_or_default()
         };
         let mut lines = read(\"en\");
-        lines.extend(read(&std::env::var(\"APP_LOCALE\").unwrap_or_else(|_| \"en\".to_owned())));
-        lines
+        lines.extend(read(locale));
+        std::sync::Arc::new(lines)
     });
+    std::sync::Arc::clone(lines)
+}
+
+pub fn trans(key: &str, replace: &[(&str, String)]) -> String {
+    let lines = lines(&locale());
     let mut line = lines.get(key).cloned().unwrap_or_else(|| key.to_owned());
     let mut pairs: Vec<&(&str, String)> = replace.iter().collect();
     pairs.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));

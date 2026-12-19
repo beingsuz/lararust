@@ -110,6 +110,7 @@ impl<'a> Lower<'a> {
 
     fn lower(&mut self, name: &str, entry: bool) -> Lowered<Lowering> {
         (self.is_async, self.fallible) = self.preset;
+        self.is_async |= entry && self.unit.kind == Kind::Middleware;
         let method = self.unit.method;
         self.bind_params(entry)?;
         let mut stmts: &[Stmt] = &method.body;

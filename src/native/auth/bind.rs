@@ -247,6 +247,14 @@ impl Lower<'_> {
                 self.session_call(&session, name, args)
             }
             ("Auth", _, _) => self.auth_call(name, args),
+            ("App", "setLocale", [locale]) => {
+                let locale = self.expr(&locale.value)?;
+                match locale.ty {
+                    Ty::Str | Ty::StrRef => Ok(Val::new(format!("crate::support::set_locale(&{})", locale.code), Ty::Unit)),
+                    Ty::Opt(inner) if *inner == Ty::Str => Ok(Val::new(format!("crate::support::set_locale({}.as_deref().unwrap_or_default())", locale.code), Ty::Unit)),
+                    other => Err(Gap::Untyped(format!("{other:?} passed to App::setLocale()"))),
+                }
+            }
             ("Cookie", "get", [Arg { value: Expr::Str(n), .. }]) => Ok(Val::new(format!("request.cookie({})", rust_string(n)), Ty::Opt(Box::new(Ty::Str)))),
             ("Cookie", "queue", [Arg { value: Expr::Static(c, forget, fargs), .. }]) if c == "Cookie" && forget == "forget" => {
                 let [Arg { value: Expr::Str(n), .. }] = fargs.as_slice() else { return Err(Gap::Unsupported("Cookie::forget".into())) };

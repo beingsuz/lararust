@@ -2477,6 +2477,9 @@ impl<'a> Ctx<'a> {
                 if let Some(name) = key.strip_prefix("settings.") {
                     return self.setting(name, args.get(1).map(|a| &a.value));
                 }
+                if key == "app.locale" {
+                    return Ok(V::new("crate::support::locale()", Ty::Str));
+                }
                 let (code, ty) = bind::config(key).ok_or_else(|| Gap::Unbound(format!("config('{key}')")))?;
                 Ok(V::op(code, ty))
             }

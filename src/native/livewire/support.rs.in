@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
 
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
@@ -96,30 +94,8 @@ pub fn request_has(request: &Request, key: &str) -> bool {
     form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes()).any(|(k, _)| k == key)
 }
 
-fn lines() -> &'static BTreeMap<String, String> {
-    static LINES: OnceLock<BTreeMap<String, String>> = OnceLock::new();
-    LINES.get_or_init(|| {
-        let dir = laravel::config().app.base_path.join("lang");
-        let read = |name: &str| -> BTreeMap<String, String> {
-            std::fs::read_to_string(dir.join(format!("{name}.json"))).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
-        };
-        let mut lines = read("en");
-        lines.extend(read(&std::env::var("APP_LOCALE").unwrap_or_else(|_| "en".to_owned())));
-        lines
-    })
-}
-
 pub fn trans(key: &str, replace: &[(&str, String)]) -> String {
-    let mut line = lines().get(key).cloned().unwrap_or_else(|| key.to_owned());
-    let mut replace = replace.to_vec();
-    replace.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
-    for (name, value) in replace {
-        line = line
-            .replace(&format!(":{}", crate::support::ucfirst(name)), &crate::support::ucfirst(&value))
-            .replace(&format!(":{}", name.to_uppercase()), &value.to_uppercase())
-            .replace(&format!(":{name}"), &value);
-    }
-    line
+    crate::support::trans(key, replace)
 }
 
 pub fn route(name: &str) -> String {

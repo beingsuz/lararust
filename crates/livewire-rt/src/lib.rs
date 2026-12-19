@@ -8,7 +8,7 @@ mod html;
 mod http;
 mod lifecycle;
 pub mod pagination;
-mod php_json;
+pub mod php_json;
 mod record;
 mod upload;
 pub mod synth;

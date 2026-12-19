@@ -4,17 +4,12 @@ pub mod notifications;
 pub mod notify;
 pub mod stored;
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
 use laravel::config::Config;
 use laravel::view::ViewConfig;
 use laravel::view::minijinja::value::{Kwargs, Object, Rest, Value, ValueKind};
 use laravel::view::minijinja::{Error, ErrorKind, State};
 
 pub fn configure(views: &mut ViewConfig, config: &Config) {
-    let locale = std::env::var("APP_LOCALE").unwrap_or_else(|_| "en".to_owned());
-    let translations = Arc::new(Translations::load(&config.app.base_path.join("lang"), &locale));
     let root = config.app.url.trim_end_matches('/').to_owned();
     let public = config.app.base_path.join("public");
     let stored = stored::directory(&config.app.base_path);
@@ -22,12 +17,11 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
     views.namespace("stored", stored);
     views.minijinja(move |environment| {
         environment.set_keep_trailing_newline(true);
-        let lang = Arc::clone(&translations);
-        environment.add_function("trans", move |key: &str, replace: Kwargs| lang.get(key, &replace));
+        environment.add_function("trans", |key: &str, replace: Kwargs| translate(key, &replace));
         environment.add_function("trans_choice", trans_choice);
+        environment.add_filter("json_encode", |value: Value| livewire::php_json::encode(&serde_json::to_value(&value).unwrap_or_default()));
         environment.add_filter("absolute_for_humans", absolute_for_humans);
-        let locale = locale.clone();
-        environment.add_function("locale", move || locale.clone());
+        environment.add_function("locale", crate::support::locale);
         let base = root.clone();
         environment.add_function("url_to", move |path: &str| url_to(&base, path));
         environment.add_function("storage_url", |path: &str| format!("/storage/{}", path.trim_start_matches('/').trim_start_matches("public/")));
@@ -116,37 +110,13 @@ fn trans_choice(line: &str, count: Value) -> String {
     chosen.replace(":count", &number.to_string())
 }
 
-pub struct Translations {
-    lines: BTreeMap<String, String>,
-}
-
-impl Translations {
-    pub fn load(dir: &std::path::Path, locale: &str) -> Self {
-        let read = |name: &str| -> BTreeMap<String, String> {
-            std::fs::read_to_string(dir.join(format!("{name}.json")))
-                .ok()
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_default()
-        };
-        let mut lines = read("en");
-        lines.extend(read(locale));
-        Self { lines }
+fn translate(key: &str, replace: &Kwargs) -> Result<String, Error> {
+    let mut pairs = Vec::new();
+    for name in replace.args() {
+        let value: Value = replace.get(name)?;
+        pairs.push((name, if value.is_none() { String::new() } else { value.to_string() }));
     }
-
-    pub fn get(&self, key: &str, replace: &Kwargs) -> Result<String, Error> {
-        let mut line = self.lines.get(key).cloned().unwrap_or_else(|| key.to_owned());
-        let mut names: Vec<&str> = replace.args().collect();
-        names.sort_by_key(|name| std::cmp::Reverse(name.len()));
-        for name in names {
-            let value: Value = replace.get(name)?;
-            let value = if value.is_none() { String::new() } else { value.to_string() };
-            line = line
-                .replace(&format!(":{}", crate::support::ucfirst(name)), &crate::support::ucfirst(&value))
-                .replace(&format!(":{}", name.to_uppercase()), &value.to_uppercase())
-                .replace(&format!(":{name}"), &value);
-        }
-        Ok(line)
-    }
+    Ok(crate::support::trans(key, &pairs))
 }
 
 fn url_to(root: &str, path: &str) -> String {
@@ -411,6 +381,16 @@ impl Object for Bag {
             "except" => {
                 let drop = names();
                 Value::from_object(Bag(self.0.iter().filter(|(k, _)| !drop.contains(k)).cloned().collect()))
+            }
+            "wire" => {
+                let prefix = format!("wire:{}", args.first().map(|a| a.to_string()).unwrap_or_default());
+                let found = self.0.iter().find(|(k, _)| k.starts_with(&prefix));
+                let value = match found.map(|(_, item)| item) {
+                    Some(Item::Text(t)) => t.clone(),
+                    _ => String::new(),
+                };
+                let modifiers: Vec<String> = found.map(|(k, _)| k[prefix.len()..].split('.').filter(|m| !m.is_empty()).map(str::to_owned).collect()).unwrap_or_default();
+                Value::from_serialize(serde_json::json!({ "value": value, "modifiers": modifiers }))
             }
             "has" => Value::from(args.iter().all(|a| self.get(&a.to_string()).is_some())),
             "get" => match self.get(&args.first().map(|a| a.to_string()).unwrap_or_default()) {
