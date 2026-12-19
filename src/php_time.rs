@@ -40,9 +40,16 @@ const EDITS: &[(&str, &str, &str)] = &[
     (
         "src/db.rs",
         "mod temporal;\n",
-        "mod temporal;\npub use self::temporal::{set_storage_time_zone, storage_time_zone};\n",
+        "mod php_json;\nmod temporal;\npub use self::temporal::{set_storage_time_zone, storage_time_zone};\n",
+    ),
+    (
+        "src/db/value.rs",
+        "            Self::Value(value) => value.to_string(),\n",
+        "            Self::Value(value) => super::php_json::encode(value),\n",
     ),
 ];
+
+const PHP_JSON: &str = include_str!("../crates/livewire-rt/src/php_json.rs");
 
 pub fn apply(php_app: &Path, rust_app: &Path) -> Result<()> {
     precision_zero(rust_app)?;
@@ -61,6 +68,7 @@ pub fn apply(php_app: &Path, rust_app: &Path) -> Result<()> {
         std::fs::remove_dir_all(&target)?;
     }
     copy(&source, &target)?;
+    std::fs::write(target.join("src/db/php_json.rs"), PHP_JSON)?;
     for (file, from, to) in EDITS {
         let path = target.join(file);
         let code = std::fs::read_to_string(&path)?;
