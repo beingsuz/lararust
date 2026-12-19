@@ -151,7 +151,7 @@ fn app_classes(php_app: &Path) -> BTreeMap<String, String> {
         let Ok(source) = std::fs::read_to_string(entry.path()) else { continue };
         let Some(class) = ast::parse_class(&source) else { continue };
         let Some(name) = entry.path().file_stem().map(|s| s.to_string_lossy().into_owned()) else { continue };
-        let untyped: Vec<String> = class.props.iter().filter(|(_, t)| t.is_none()).map(|(p, _)| format!("${p}")).collect();
+        let untyped: Vec<String> = class.props.iter().filter(|(_, t, _)| t.is_none()).map(|(p, _, _)| format!("${p}")).collect();
         let magic: Vec<&str> = class
             .methods
             .iter()

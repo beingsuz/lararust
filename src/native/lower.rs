@@ -235,6 +235,8 @@ impl<'a> Ctx<'a> {
                 }
                 self.if_stmt(arms, otherwise.as_deref())
             }
+            Stmt::Try(..) => Err(Gap::Unsupported("try statement".into())),
+            Stmt::Foreach(..) => Err(Gap::Unsupported("foreach statement".into())),
             Stmt::Unsupported(kind) => Err(Gap::Unsupported(kind.clone())),
         }
     }
@@ -510,7 +512,8 @@ impl<'a> Ctx<'a> {
             }),
             Expr::Name(name) => Err(Gap::Unbound(format!("constant {name}"))),
             Expr::Array(_) => Err(Gap::Untyped("array literal".into())),
-            Expr::Assign(..) => Err(Gap::Unsupported("assignment inside an expression".into())),
+            Expr::Assign(..) | Expr::AssignOp(..) => Err(Gap::Unsupported("assignment inside an expression".into())),
+            Expr::Throw(_) => Err(Gap::Unsupported("throw expression".into())),
             Expr::Match(subject, arms, default) => self.match_expr(subject, arms, default.as_deref(), want),
             Expr::Unsupported(kind) => Err(Gap::Unsupported(kind.clone())),
         }

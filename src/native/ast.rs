@@ -23,6 +23,8 @@ pub enum Expr {
     Closure(Closure),
     New(String, Vec<Arg>),
     Assign(Box<Expr>, Box<Expr>),
+    AssignOp(String, Box<Expr>, Box<Expr>),
+    Throw(Box<Expr>),
     Match(Box<Expr>, Vec<(Vec<Expr>, Expr)>, Option<Box<Expr>>),
     Unsupported(String),
 }
@@ -56,6 +58,8 @@ pub enum Stmt {
     Return(Option<Expr>),
     Expr(Expr),
     If(Vec<(Expr, Vec<Stmt>)>, Option<Vec<Stmt>>),
+    Try(Vec<Stmt>, Vec<(Vec<String>, Option<String>, Vec<Stmt>)>),
+    Foreach(Expr, Option<String>, String, Vec<Stmt>),
     Unsupported(String),
 }
 
@@ -86,7 +90,11 @@ pub struct Const {
 
 #[derive(Debug, Clone, Default)]
 pub struct Class {
-    pub props: Vec<(String, Option<String>)>,
+    pub name: String,
+    pub namespace: String,
+    pub extends: Option<String>,
+    pub uses: Vec<(String, String)>,
+    pub props: Vec<(String, Option<String>, Option<Expr>)>,
     pub methods: Vec<Method>,
     pub consts: Vec<Const>,
 }
@@ -127,6 +135,32 @@ pub fn parse_class(source: &str) -> Option<Class> {
     let reader = Reader { src: source.as_bytes() };
     let class = find_kind(tree.root_node(), "class_declaration")?;
     let mut out = Class::default();
+    out.name = class.child_by_field_name("name").map(|n| reader.text(n)).unwrap_or_default();
+    out.extends = named(class)
+        .find(|c| c.kind() == "base_clause")
+        .and_then(|b| named(b).next())
+        .map(|n| reader.text(n).trim_start_matches('\\').to_owned());
+    for top in named(tree.root_node()) {
+        match top.kind() {
+            "namespace_definition" => {
+                if let Some(name) = top.child_by_field_name("name") {
+                    out.namespace = reader.text(name);
+                }
+            }
+            "namespace_use_declaration" => {
+                for clause in named(top).filter(|c| c.kind() == "namespace_use_clause") {
+                    let Some(path) = named(clause).find(|c| matches!(c.kind(), "qualified_name" | "name")) else { continue };
+                    let fqcn = reader.text(path).trim_start_matches('\\').to_owned();
+                    let alias = clause
+                        .child_by_field_name("alias")
+                        .map(|a| reader.text(a))
+                        .unwrap_or_else(|| fqcn.rsplit('\\').next().unwrap_or(&fqcn).to_owned());
+                    out.uses.push((alias, fqcn));
+                }
+            }
+            _ => {}
+        }
+    }
     let body = class.child_by_field_name("body")?;
     for member in named(body) {
         match member.kind() {
@@ -139,7 +173,8 @@ pub fn parse_class(source: &str) -> Option<Class> {
                 let ty = member.child_by_field_name("type").map(|t| reader.text(t));
                 for element in named(member).filter(|c| c.kind() == "property_element") {
                     if let Some(name) = element.child_by_field_name("name") {
-                        out.props.push((reader.var_name(name), ty.clone()));
+                        let default = element.child_by_field_name("default_value").map(|d| reader.expr(d));
+                        out.props.push((reader.var_name(name), ty.clone(), default));
                     }
                 }
             }
@@ -266,6 +301,105 @@ impl Reader<'_> {
                 Stmt::If(arms, otherwise)
             }
             "compound_statement" => Stmt::Unsupported("nested block".into()),
+            "switch_statement" => {
+                let (Some(subject), Some(body)) = (node.child_by_field_name("condition"), node.child_by_field_name("body")) else {
+                    return Stmt::Unsupported("switch".into());
+                };
+                let subject = self.expr(subject);
+                let mut arms: Vec<(Expr, Vec<Stmt>)> = Vec::new();
+                let mut pending: Option<Expr> = None;
+                let mut otherwise = None;
+                for case in named(body) {
+                    let value = case.child_by_field_name("value");
+                    let mut stmts: Vec<Stmt> = named(case)
+                        .filter(|c| Some(c.id()) != value.map(|v| v.id()))
+                        .map(|c| if c.kind() == "break_statement" { Stmt::Unsupported("break".into()) } else { self.stmt(c) })
+                        .collect();
+                    let ends_with_break = matches!(stmts.last(), Some(Stmt::Unsupported(k)) if k == "break");
+                    if ends_with_break {
+                        stmts.pop();
+                    }
+                    if stmts.iter().any(|s| matches!(s, Stmt::Unsupported(k) if k == "break")) {
+                        return Stmt::Unsupported("break inside a switch case".into());
+                    }
+                    let terminated = ends_with_break || matches!(stmts.last(), Some(Stmt::Return(_)));
+                    match (case.kind(), value) {
+                        ("case_statement", Some(v)) => {
+                            let test = Expr::Binary("==".into(), Box::new(subject.clone()), Box::new(self.expr(v)));
+                            let cond = match pending.take() {
+                                Some(prev) => Expr::Binary("||".into(), Box::new(prev), Box::new(test)),
+                                None => test,
+                            };
+                            if stmts.is_empty() && !terminated {
+                                pending = Some(cond);
+                                continue;
+                            }
+                            if !terminated {
+                                return Stmt::Unsupported("switch case falling through".into());
+                            }
+                            arms.push((cond, stmts));
+                        }
+                        ("default_statement", _) => {
+                            if pending.is_some() {
+                                return Stmt::Unsupported("switch case falling into default".into());
+                            }
+                            otherwise = Some(stmts);
+                        }
+                        _ => return Stmt::Unsupported("switch".into()),
+                    }
+                }
+                if arms.is_empty() {
+                    return Stmt::Unsupported("empty switch".into());
+                }
+                Stmt::If(arms, otherwise)
+            }
+            "try_statement" => {
+                let Some(body) = node.child_by_field_name("body") else { return Stmt::Unsupported("try".into()) };
+                let mut catches = Vec::new();
+                for clause in named(node) {
+                    match clause.kind() {
+                        "catch_clause" => {
+                            let types = clause
+                                .child_by_field_name("type")
+                                .map(|t| {
+                                    named(t)
+                                        .map(|n| self.text(n).trim_start_matches('\\').to_owned())
+                                        .chain(std::iter::once(self.text(t).trim_start_matches('\\').to_owned()).filter(|_| t.named_child_count() == 0))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            let var = clause.child_by_field_name("name").map(|n| self.var_name(n));
+                            let body = clause.child_by_field_name("body").map(|b| self.block(b)).unwrap_or_default();
+                            catches.push((types, var, body));
+                        }
+                        "finally_clause" => return Stmt::Unsupported("finally".into()),
+                        _ => {}
+                    }
+                }
+                Stmt::Try(self.block(body), catches)
+            }
+            "foreach_statement" => {
+                let items: Vec<Node> = named(node).collect();
+                let Some(body) = node.child_by_field_name("body") else { return Stmt::Unsupported("foreach".into()) };
+                match items.as_slice() {
+                    [subject, value, ..] if value.kind() == "variable_name" => {
+                        Stmt::Foreach(self.expr(*subject), None, self.var_name(*value), self.block(body))
+                    }
+                    [subject, pair, ..] if pair.kind() == "pair" => {
+                        let parts: Vec<Node> = named(*pair).collect();
+                        match parts.as_slice() {
+                            [k, v] if k.kind() == "variable_name" && v.kind() == "variable_name" => Stmt::Foreach(
+                                self.expr(*subject),
+                                Some(self.var_name(*k)),
+                                self.var_name(*v),
+                                self.block(body),
+                            ),
+                            _ => Stmt::Unsupported("foreach by reference".into()),
+                        }
+                    }
+                    _ => Stmt::Unsupported("foreach".into()),
+                }
+            }
             other => Stmt::Unsupported(other.replace('_', " ")),
         }
     }
@@ -418,6 +552,14 @@ impl Reader<'_> {
                 sub("value"),
             ),
             "assignment_expression" => Expr::Assign(sub("left"), sub("right")),
+            "augmented_assignment_expression" => Expr::AssignOp(
+                field("operator").map(|o| self.text(o).trim_end_matches('=').to_owned()).unwrap_or_default(),
+                sub("left"),
+                sub("right"),
+            ),
+            "throw_expression" => Expr::Throw(Box::new(
+                named(node).next().map(|e| self.expr(e)).unwrap_or(Expr::Unsupported("throw".into())),
+            )),
             "arrow_function" => Expr::Closure(Closure {
                 params: field("parameters").map(|p| self.params(p)).unwrap_or_default(),
                 body: Body::Expr(sub("body")),
