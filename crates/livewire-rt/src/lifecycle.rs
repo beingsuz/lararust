@@ -5,7 +5,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
-use laravel::view::minijinja::value::{Object, Value as JinjaValue, from_args};
+use laravel::view::minijinja::value::{Kwargs, Object, Value as JinjaValue, from_args};
 use laravel::view::minijinja::{Error as JinjaError, ErrorKind, State as JinjaState};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -64,6 +64,23 @@ impl Object for Children {
         (key.as_str() == Some("id")).then(|| JinjaValue::from(self.2.clone()))
     }
 
+    fn call(self: &Arc<Self>, _state: &JinjaState<'_, '_>, args: &[JinjaValue]) -> Result<JinjaValue, JinjaError> {
+        let (name, kwargs): (String, Kwargs) = from_args(args)?;
+        let mut params = Map::new();
+        let mut key = None;
+        for arg in kwargs.args() {
+            let value: JinjaValue = kwargs.get(arg)?;
+            match arg {
+                "wire_key" | "key" => key = Some(value.to_string()),
+                _ => {
+                    let value = serde_json::to_value(&value).map_err(|e| JinjaError::new(ErrorKind::BadSerialization, e.to_string()))?;
+                    params.insert(camel(arg), value);
+                }
+            }
+        }
+        Ok(self.push(name, Value::Object(params), key))
+    }
+
     fn call_method(
         self: &Arc<Self>,
         _state: &JinjaState<'_, '_>,
@@ -78,6 +95,28 @@ impl Object for Children {
             Some(params) => serde_json::to_value(&params).map_err(|e| JinjaError::new(ErrorKind::BadSerialization, e.to_string()))?,
             None => Value::Null,
         };
+        Ok(self.push(name, params, key))
+    }
+}
+
+fn camel(name: &str) -> String {
+    let mut out = String::new();
+    let mut upper = false;
+    for c in name.chars() {
+        if c == '_' {
+            upper = true;
+        } else if upper {
+            out.extend(c.to_uppercase());
+            upper = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+impl Children {
+    fn push(&self, name: String, params: Value, key: Option<String>) -> JinjaValue {
         let mut pending = self.0.lock().expect("child list lock");
         let index = pending.len();
         let key = key.unwrap_or_else(|| format!("lw-{}-{index}", crc32(&format!("{}{name}", self.1))));
@@ -89,7 +128,7 @@ impl Object for Children {
             },
             key,
         });
-        Ok(JinjaValue::from_safe_string(format!("<!--livewire-child:{index}-->")))
+        JinjaValue::from_safe_string(format!("<!--livewire-child:{index}-->"))
     }
 }
 

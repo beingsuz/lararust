@@ -5,7 +5,7 @@ use super::super::schema::Schema;
 use super::super::views::blade::balanced;
 use super::super::views::component::Library;
 use super::super::views::context::{self, Source, T};
-use super::super::views::expr::Sigs;
+use super::super::views::expr::{Facts, Sigs};
 
 pub const PAGINATION: &str = "components.pagination";
 pub const PREFIX: &str = "livewire.";
@@ -36,11 +36,11 @@ pub struct Views<'a> {
     pub marked: BTreeMap<String, String>,
     pub schema: &'a Schema,
     pub sigs: &'a Sigs,
-    pub decimals: &'a BTreeMap<(String, String), i64>,
+    pub facts: &'a Facts,
 }
 
 impl<'a> Views<'a> {
-    pub fn new(lib: &'a Library, schema: &'a Schema, sigs: &'a Sigs, decimals: &'a BTreeMap<(String, String), i64>) -> Self {
+    pub fn new(lib: &'a Library, schema: &'a Schema, sigs: &'a Sigs, facts: &'a Facts) -> Self {
         let mut marked = BTreeMap::new();
         for view in lib.files.keys().chain(lib.sources.keys()) {
             if let Some(source) = lib.source(view) {
@@ -48,7 +48,7 @@ impl<'a> Views<'a> {
                 marked.insert(view.clone(), markers(&source));
             }
         }
-        Views { lib, marked, schema, sigs, decimals }
+        Views { lib, marked, schema, sigs, facts }
     }
 
     pub fn convert(&self, view: &str, roots: &[Root], this_names: &BTreeSet<String>, paginated: &BTreeSet<String>) -> Result<Converted, Gap> {
@@ -58,7 +58,7 @@ impl<'a> Views<'a> {
         sources.insert(view.to_owned(), source);
         let lib = Library { files: self.lib.files.clone(), sources, jinja: self.lib.jinja.clone(), classes: self.lib.classes.clone() };
         let typed: BTreeMap<String, T> = roots.iter().map(|r| (crate::naming::snake(&r.php), r.ty.clone())).collect();
-        let closure = super::super::views::convert_root(&lib, self.schema, self.sigs, &[view.to_owned()], &typed, &BTreeMap::new(), BTreeMap::new(), false, self.decimals)?;
+        let closure = super::super::views::convert_root(&lib, self.schema, self.sigs, &[view.to_owned()], &typed, &BTreeSet::new(), BTreeMap::new(), false, self.facts)?;
         let name = format!("{PREFIX}{view}");
         let emitted = context::emit(&name, &closure.tree, self.schema)?;
         let mut args = Vec::new();
@@ -68,7 +68,7 @@ impl<'a> Views<'a> {
             if !closure.tree.used.contains(key) && !matches!(node.source, Source::Settings) {
                 continue;
             }
-            if matches!(node.source, Source::Fixed(_) | Source::Settings) {
+            if matches!(node.source, Source::Fixed | Source::Settings | Source::Ambient) {
                 continue;
             }
             needs_user |= uses_user(&closure.tree, id);
@@ -135,8 +135,8 @@ fn component_source(source: &str, this_names: &BTreeSet<String>, paginated: &BTr
     let mut text = out;
     for var in paginated {
         for (from, to) in [
-            (format!("{{{{ ${var}->links() }}}}"), format!("@livewire('{}', ${var})", super::blade::LINKS)),
-            (format!("{{{{ ${var}->links(data: ['scrollTo' => false]) }}}}"), format!("@livewire('{}', ${var})", super::blade::LINKS)),
+            (format!("{{{{ ${var}->links() }}}}"), format!("@island('{}', ${var})", super::blade::LINKS)),
+            (format!("{{{{ ${var}->links(data: ['scrollTo' => false]) }}}}"), format!("@island('{}', ${var})", super::blade::LINKS)),
         ] {
             text = text.replace(&from, &to);
         }
@@ -296,6 +296,6 @@ mod tests {
     fn this_reads_become_variables() {
         let names = BTreeSet::from(["email".to_owned()]);
         let paged = BTreeSet::from(["items".to_owned()]);
-        assert_eq!(component_source("{{ $this->email }} {{ $this->go() }} {{ $items->links() }}", &names, &paged), "{{ $email }} {{ $this->go() }} @livewire('__links', $items)");
+        assert_eq!(component_source("{{ $this->email }} {{ $this->go() }} {{ $items->links() }}", &names, &paged), "{{ $email }} {{ $this->go() }} @island('__links', $items)");
     }
 }

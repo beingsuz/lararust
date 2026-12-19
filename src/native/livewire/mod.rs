@@ -50,8 +50,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let models = super::run(php_app, rust_app)?;
     let probe: Probe = serde_json::from_str(&std::fs::read_to_string(rust_app.join(".lararust/probe.json"))?)?;
     let found = super::views::discover(php_app);
-    let decimals = super::views::decimal_casts(&probe);
-    let views = view::Views::new(&found.lib, &models.schema, &models.signatures, &decimals);
+    let facts = super::views::facts(&probe, php_app);
+    let views = view::Views::new(&found.lib, &models.schema, &models.signatures, &facts);
     let listened = listened(php_app);
     let numbers = number_settings(php_app);
     let env = emit::Env { numbers: &numbers, schema: &models.schema, views: &views, listened: &listened };
