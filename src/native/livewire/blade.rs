@@ -32,7 +32,11 @@ pub fn directive(conv: &mut Converter, c: &mut Cursor, name: &str, args: Option<
                 _ => Err(Gap::Unsupported("@island".into())),
             }
         }
-        "script" | "assets" => {
+        "script" => Ok(format!("{{% set livewire_script_key = {} %}}{{% set livewire_script %}}", string(&block_key(conv, c)))),
+        "endscript" => Ok("{% endset %}{{ livewire.script(livewire_script_key, livewire_script) }}".into()),
+        "once" => Ok(format!("{{% if livewire.once({}) %}}", string(&block_key(conv, c)))),
+        "endonce" => Ok("{% endif %}".into()),
+        "assets" => {
             let end = format!("end{name}");
             while let Some(token) = c.toks.get(c.i) {
                 c.i += 1;
@@ -42,7 +46,6 @@ pub fn directive(conv: &mut Converter, c: &mut Cursor, name: &str, args: Option<
             }
             Err(Gap::Unsupported(format!("@{name} without @{end}")))
         }
-        "once" => Err(Gap::Unsupported("@once inside a Livewire view".into())),
         other => Err(Gap::Unsupported(format!("unbalanced @{other}"))),
     }
 }
@@ -65,4 +68,8 @@ fn call_args(args: &str) -> Result<Vec<Arg>, Gap> {
         Expr::Call(_, args) => Ok(args),
         _ => Err(Gap::Unsupported(format!("arguments `{args}`"))),
     }
+}
+
+fn block_key(conv: &Converter, c: &Cursor) -> String {
+    format!("{}-{}", conv.stack.last().map_or("", String::as_str), c.i)
 }

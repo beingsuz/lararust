@@ -334,8 +334,9 @@ impl Converter<'_, '_> {
             "vite" => {
                 let call = call_args(args.unwrap_or_default())?;
                 let mut parts = Vec::new();
-                for a in &call {
-                    parts.push(self.env.expr(&a.value)?.code);
+                for (i, a) in call.iter().enumerate() {
+                    let code = self.env.expr(&a.value)?.code;
+                    parts.push(if i == 0 && !matches!(a.value, Expr::Array(_)) { format!("[{code}]") } else { code });
                 }
                 Ok(format!("{{{{ theme_vite({}) }}}}", parts.join(", ")))
             }
