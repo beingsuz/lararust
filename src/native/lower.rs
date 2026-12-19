@@ -2151,9 +2151,11 @@ impl<'a> Ctx<'a> {
 
     fn date_method(&mut self, receiver: V, name: &str, args: &[Arg]) -> Lowered<V> {
         if let Some((sign, unit)) = month_shift(name) {
-            if receiver.ty != Ty::Zoned {
-                return Err(Gap::Unbound(format!("{}::{name}()", receiver.ty)));
-            }
+            let receiver = match receiver.ty {
+                Ty::Zoned => receiver,
+                Ty::Timestamp => V::new(format!("{}.to_zoned_datetime(crate::clock::time_zone())", receiver.wrapped()), Ty::Zoned),
+                _ => return Err(Gap::Unbound(format!("{}::{name}()", receiver.ty))),
+            };
             let amount = match args {
                 [] => "1".to_owned(),
                 [arg] => {
@@ -3171,6 +3173,9 @@ impl<'a> Ctx<'a> {
                 }
                 let want_inner = if *inner == Ty::Str { Ty::StrRef } else { (*inner).clone() };
                 let b = self.expr(r, Some(&want_inner))?;
+                if *inner == Ty::Timestamp && b.ty == Ty::Zoned {
+                    return Ok(V::new(format!("match {} {{\n    Some(value) => value.to_zoned_datetime(crate::clock::time_zone()),\n    None => {},\n}}", a.wrapped(), b.code), Ty::Zoned));
+                }
                 if *inner == Ty::Str && b.ty == Ty::StrRef {
                     return Ok(V::new(format!("{}.as_deref().unwrap_or({})", a.wrapped(), b.code), Ty::StrRef));
                 }
