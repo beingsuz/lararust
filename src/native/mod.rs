@@ -1650,10 +1650,13 @@ pub fn print(report: &Report) {
         }
         let skipped: usize = cats.values().sum();
         let cats: Vec<String> = cats.iter().map(|(c, n)| format!("{c} {n}")).collect();
+        let hooks = report.hooks.iter().filter(|h| dir_of(&h.0) == *dir).count();
         let extra = if dir == "app/Enums" {
             format!(", enums emitted {}", report.enums)
         } else if dir == "app/Models" {
-            format!(", relationships {}, hooks mapped {}", report.relations, report.hooks.len())
+            format!(", relationships {}, hooks mapped {hooks}", report.relations)
+        } else if hooks > 0 {
+            format!(", mapped to model events {hooks}")
         } else {
             String::new()
         };
