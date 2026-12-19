@@ -377,7 +377,10 @@ impl Livewire<'_> {
                 }
                 Ok(format!("serde_json::json!({{{}}})", pairs.join(", ")))
             }
-            other => Ok(cx.expr(other, None)?.code),
+            other => {
+                let v = cx.expr(other, None)?;
+                Ok(if v.place && !v.ty.is_copy() { format!("&{}", v.code) } else { v.code })
+            }
         }
     }
 
@@ -747,7 +750,7 @@ pub fn rewrite(stmts: &[Stmt], silent: &dyn Fn(&str) -> bool, notes: &mut BTreeS
                 }
             }
             Stmt::If(arms, otherwise) => out.push(Stmt::If(
-                arms.iter().map(|(c, b)| (rewrite_expr(c, silent, notes), rewrite(b, silent, notes))).collect(),
+                arms.iter().map(|(c, b)| (rewrite_expr(&exists_test(c), silent, notes), rewrite(b, silent, notes))).collect(),
                 otherwise.as_ref().map(|b| rewrite(b, silent, notes)),
             )),
             Stmt::Foreach(subject, key, value, body) => out.push(Stmt::Foreach(subject.clone(), key.clone(), value.clone(), rewrite(body, silent, notes))),
@@ -761,6 +764,13 @@ pub fn rewrite(stmts: &[Stmt], silent: &dyn Fn(&str) -> bool, notes: &mut BTreeS
         }
     }
     out
+}
+
+fn exists_test(cond: &Expr) -> Expr {
+    match cond {
+        Expr::Prop(owner, name, false) if name == "exists" && matches!(&**owner, Expr::Var(_)) => (**owner).clone(),
+        other => other.clone(),
+    }
 }
 
 fn saved_later(stmts: &[Stmt], at: &Stmt, body: &[Stmt]) -> bool {

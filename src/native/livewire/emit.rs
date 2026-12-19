@@ -132,7 +132,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
                 }
                 typed
             }
-            Err(gap) if assigned && gap.detail().starts_with("untyped property") => {
+            Err(gap) if assigned && (gap.detail().starts_with("untyped property") || gap.detail().starts_with("array property")) => {
                 to_infer.push(prop.name.clone());
                 types::Typed { ty: Ty::Infer, rust: String::new(), view: None, default: None }
             }
@@ -244,7 +244,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
             concrete.dedup();
             let prop = class.props.iter().find(|p| p.name == *php).ok_or_else(|| Gap::Untyped(format!("untyped property ${php}")))?;
             let [ty] = concrete.as_slice() else { return Err(Gap::Untyped(format!("untyped property ${php}, assigned {} types", concrete.len()))) };
-            let collection = matches!(ty, Ty::List(_) | Ty::Map(..));
+            let collection = matches!(ty, Ty::List(_) | Ty::Map(..) | Ty::Models(_));
             let ty = if collection || ty.is_opt() || (!null && !matches!(prop.default, None | Some(Expr::Null))) { ty.clone() } else { Ty::Opt(Box::new(ty.clone())) };
             notes.insert(format!("{name}: untyped ${php} is typed {ty} from its assignments"));
             let field = fields.iter_mut().find(|f| f.php == *php).ok_or_else(|| Gap::Untyped(format!("untyped property ${php}")))?;
@@ -293,7 +293,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     let (prefix_stmts, view_name, data, layout) = render_parts(&render.method)?;
     let mut roots: Vec<Root> = Vec::new();
     let mut this_names = BTreeSet::new();
-    for f in fields.iter().filter(|f| f.public) {
+    for f in &fields {
         if let Some(view_ty) = &f.typed.view {
             let arg = match &f.typed.ty {
                 Ty::Model(_) => format!("self.{}.get().ok_or_else(|| laravel::abort(404))?", f.rust),
@@ -306,6 +306,9 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         }
     }
     roots.push(Root { php: "authUser".into(), ty: T::Opt(Box::new(T::Model("User".into(), 0))), arg: "auth_user".into() });
+    if env.views.uses_cart_items(&view_name) {
+        roots.push(Root { php: "cartItems".into(), ty: T::List(Box::new(T::Model("CartItem".into(), 0))), arg: "&crate::classes::CartClass::items(cx.request()).await?".into() });
+    }
     for func in class.funcs.iter().filter(|f| computed(f)) {
         let Some(callable) = callables.get(&func.method.name) else { continue };
         let call = format!("self.{}(cx).await?", callable.rust);
@@ -698,6 +701,14 @@ fn render_parts(method: &Method) -> Result<RenderParts, Gap> {
                 let Some(Expr::Str(view)) = args.first().map(|a| &a.value) else { return Err(Gap::Untyped("render() of a computed view".into())) };
                 let data = match args.get(1).map(|a| &a.value) {
                     None => Vec::new(),
+                    Some(Expr::Call(f, names)) if f == "compact" => {
+                        let mut out = Vec::new();
+                        for name in names {
+                            let Expr::Str(name) = &name.value else { return Err(Gap::Untyped("compact() of a computed name".into())) };
+                            out.push((name.clone(), Expr::Var(name.clone())));
+                        }
+                        out
+                    }
                     Some(Expr::Array(items)) => {
                         let mut out = Vec::new();
                         for (k, v) in items {

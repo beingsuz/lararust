@@ -138,6 +138,7 @@ pub const REQUEST_METHODS: &[Binding] = &[
     bind!("ip", [], "{r}.ip()", Ip),
     bind!("userAgent", [], "{r}.header(\"user-agent\")", OptStrRef),
     bind!("header", [Text], "{r}.header({0})", OptStrRef),
+    bind!("header", [Text, Text], "{r}.header({0}).unwrap_or({1})", StrRef),
     bind!("bearerToken", [], "{r}.bearer_token()", OptStrRef),
     bind!("path", [], "{r}.path()", StrRef),
     bind!("url", [], "{r}.url()", Str),

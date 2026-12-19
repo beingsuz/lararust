@@ -46,6 +46,11 @@ pub fn attribute(field: &str, ty: &Ty, rules: &[String], fields: &[String]) -> R
             ("min", Some(n)) if text => format!("min_length({})", count(n, rule)?),
             ("max", Some(n)) if number => format!("max_value({})", count(n, rule)?),
             ("min", Some(n)) if number => format!("min_value({})", count(n, rule)?),
+            ("exists", Some(target)) => match target.split(',').map(str::trim).collect::<Vec<_>>().as_slice() {
+                [table, column] => format!("exists({}, {})", crate::naming::rust_string(table), crate::naming::rust_string(column)),
+                [table] => format!("exists({}, {})", crate::naming::rust_string(table), crate::naming::rust_string(field)),
+                _ => return Err(Gap::Unsupported(format!("validation rule `{rule}` on {field}"))),
+            },
             ("in", Some(list)) if text => {
                 let choices: Vec<String> = list.split(',').map(|c| crate::naming::rust_string(c.trim())).collect();
                 format!("one_of([{}])", choices.join(", "))
@@ -70,6 +75,7 @@ mod tests {
         let rules = parse(&Expr::Str("required|string|min:8|confirmed".into())).unwrap();
         let fields = vec!["password".to_owned(), "password_confirmation".to_owned()];
         assert_eq!(attribute("password", &Ty::Str, &rules, &fields).unwrap(), ["required", "min_length(8)", "confirmed"]);
-        assert!(attribute("x", &Ty::Str, &["exists:users,id".to_owned()], &fields).is_err());
+        assert_eq!(attribute("x", &Ty::Str, &["exists:users,id".to_owned()], &fields).unwrap(), [r#"exists("users", "id")"#]);
+        assert!(attribute("x", &Ty::Str, &["exists:users,id,deleted_at,NULL".to_owned()], &fields).is_err());
     }
 }

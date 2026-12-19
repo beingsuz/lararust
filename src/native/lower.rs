@@ -1476,6 +1476,15 @@ impl<'a> Ctx<'a> {
                 }
                 Ok(V::new(format!("vec![{}]", codes.join(", ")), Ty::List(Box::new(ty.owned()))))
             }
+            Expr::Array(items) if !items.is_empty() && items.iter().all(|(k, _)| matches!(k, Some(Expr::Str(_)))) && matches!(want, None | Some(Ty::Map(..))) => {
+                let mut pairs = Vec::new();
+                for (k, v) in items {
+                    let Some(Expr::Str(k)) = k else { unreachable!() };
+                    let v = self.text(v)?;
+                    pairs.push(format!("({}.to_owned(), {})", rust_string(k), v.owned()));
+                }
+                Ok(V::new(format!("indexmap::IndexMap::from([{}])", pairs.join(", ")), Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str))))
+            }
             Expr::Array(_) => Err(Gap::Untyped("array literal".into())),
             Expr::Assign(..) | Expr::AssignOp(..) => Err(Gap::Unsupported("assignment inside an expression".into())),
             Expr::Index(base, key) => self.index(base, key.as_deref()),
@@ -1920,7 +1929,8 @@ impl<'a> Ctx<'a> {
             Ty::Other(t) if t == bind::REQUEST => {
                 let binding = bind::REQUEST_METHODS
                     .iter()
-                    .find(|b| b.php == name)
+                    .filter(|b| b.php == name)
+                    .min_by_key(|b| b.args.len() != args.len())
                     .ok_or_else(|| Gap::Unbound(format!("Request::{name}()")))?;
                 if args.len() != binding.args.len() {
                     return Err(Gap::Unsupported(format!("Request::{name}() arity")));
@@ -2031,7 +2041,7 @@ impl<'a> Ctx<'a> {
                     "map" => {
                         let ty = match &value.ty {
                             Ty::Model(m) => Ty::Models(m.clone()),
-                            other => Ty::Other(format!("Vec<{}>", other.owned())),
+                            other => Ty::List(Box::new(other.owned())),
                         };
                         Ok(V::new(format!("{list}.iter().map(|{item}| {}).collect::<Vec<_>>()", value.owned()), ty))
                     }
@@ -2717,6 +2727,7 @@ impl<'a> Ctx<'a> {
         let (accessor, inner) = match kind.as_str() {
             "boolean" => ("flag", Ty::Bool),
             "" | "string" | "text" => ("text", Ty::Str),
+            "array" => ("list", Ty::List(Box::new(Ty::Str))),
             other => return Err(Gap::Unbound(format!("setting {name} of database type {other}"))),
         };
         self.is_async = true;
@@ -2765,7 +2776,15 @@ impl<'a> Ctx<'a> {
     }
 
     fn in_array(&mut self, needle: &Expr, list: &Expr) -> Lowered<V> {
-        let Expr::Array(items) = list else { return Err(Gap::Untyped("in_array over a computed list".into())) };
+        let Expr::Array(items) = list else {
+            let haystack = self.expr(list, None)?;
+            let v = self.expr(needle, None)?;
+            return match (&haystack.ty, &v.ty) {
+                (Ty::List(item), Ty::Str | Ty::StrRef) if **item == Ty::Str => Ok(V::new(format!("{}.iter().any(|item| *item == {})", haystack.wrapped(), v.code), Ty::Bool)),
+                (Ty::List(item), Ty::Int(_)) if matches!(**item, Ty::Int(_)) => Ok(V::new(format!("{}.contains(&{})", haystack.wrapped(), v.code), Ty::Bool)),
+                (list, needle) => Err(Gap::Untyped(format!("in_array of {needle} in {list}"))),
+            };
+        };
         let v = self.expr(needle, None)?;
         let mut lits = Vec::new();
         for (_, item) in items {

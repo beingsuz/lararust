@@ -52,6 +52,10 @@ impl<'a> Views<'a> {
         Views { lib, marked, schema, sigs, facts }
     }
 
+    pub fn uses_cart_items(&self, view: &str) -> bool {
+        self.marked.get(view).is_some_and(|source| source.contains("Cart::items()"))
+    }
+
     pub fn convert(&self, view: &str, roots: &[Root], this_names: &BTreeSet<String>, paginated: &BTreeSet<String>) -> Result<Converted, Gap> {
         let source = self.marked.get(view).ok_or_else(|| Gap::Unbound(format!("view {view}")))?;
         let source = component_source(source, this_names, paginated);
@@ -177,6 +181,9 @@ fn component_source(source: &str, this_names: &BTreeSet<String>, paginated: &BTr
     let mut text = out;
     for user in ["\\Illuminate\\Support\\Facades\\Auth::user()", "\\Auth::user()", "Auth::user()", "auth()->user()"] {
         text = text.replace(user, "$authUser");
+    }
+    for items in ["\\App\\Classes\\Cart::items()", "Cart::items()"] {
+        text = text.replace(items, "$cartItems");
     }
     for var in paginated {
         for (from, to) in [

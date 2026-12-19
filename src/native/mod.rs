@@ -482,6 +482,10 @@ pub async fn text(key: &str) -> laravel::Result<Option<String>> {
 pub async fn flag(key: &str) -> laravel::Result<Option<bool>> {
     Ok(value(key).await?.map(|v| !v.is_empty() && v != \"0\"))
 }
+
+pub async fn list(key: &str) -> laravel::Result<Option<Vec<String>>> {
+    Ok(value(key).await?.and_then(|v| serde_json::from_str(&v).ok()))
+}
 ";
 
 const SUPPORT_RS: &str = "pub fn add_months_with_overflow(
