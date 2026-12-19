@@ -185,9 +185,6 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     rule_sources.retain(|(key, _)| !super::uploads::is_upload_rule(key, env.uploads));
     for (key, rule) in &rule_sources {
         let field = fields.iter_mut().find(|f| f.php == *key).ok_or_else(|| Gap::Unsupported(format!("validation rules for {key}, which is not a property")))?;
-        if field.rust.trim_start_matches("r#") != field.php {
-            return Err(Gap::Unsupported(format!("validation of the camelCase property ${key}")));
-        }
         let parsed = rules::parse(rule)?;
         field.rules.extend(rules::attribute(key, &field.typed.ty, &parsed, &names)?);
     }
@@ -424,7 +421,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     if !custom_default {
         derives.insert(0, "Default");
     }
-    let separate = validatable && (ruleset.dynamic() || !env.uploads.is_empty() || fields.iter().any(|f| matches!(f.typed.ty, Ty::Model(_))));
+    let separate = validatable && (ruleset.dynamic() || !env.uploads.is_empty() || fields.iter().any(|f| matches!(f.typed.ty, Ty::Model(_)) || (!f.rules.is_empty() && f.rust.trim_start_matches("r#") != f.php)));
     if validatable && !separate {
         derives.push("laravel::validation::Validate");
     }
@@ -460,7 +457,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         let validated: Vec<&Field> = fields.iter().filter(|f| !f.rules.is_empty() || confirmed.contains(&f.php)).collect();
         let decls: Vec<String> = validated
             .iter()
-            .map(|f| if f.rules.is_empty() { format!("    {}: {},", f.rust, f.typed.rust) } else { format!("    #[validate({})]\n    {}: {},", f.rules.join(", "), f.rust, f.typed.rust) })
+            .map(|f| format!("{}{}    {}: {},", serde_rename(f), if f.rules.is_empty() { String::new() } else { format!("    #[validate({})]\n", f.rules.join(", ")) }, f.rust, f.typed.rust))
             .collect();
         let inits: Vec<String> = validated.iter().map(|f| if f.typed.ty.is_copy() { format!("{0}: self.{0}", f.rust) } else { format!("{0}: self.{0}.clone()", f.rust) }).collect();
         let _ = write!(
@@ -476,7 +473,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
             let Some(Expr::Str(key)) = k else { continue };
             let field = fields.iter().find(|f| f.php == *key).ok_or_else(|| Gap::Unbound(format!("validate() of ${key}")))?;
             let attrs = rules::attribute(key, &field.typed.ty, &rules::parse(v)?, &names)?;
-            lines.push(format!("    #[validate({})]\n    {}: {},", attrs.join(", "), field.rust, field.typed.rust));
+            lines.push(format!("{}    #[validate({})]\n    {}: {},", serde_rename(field), attrs.join(", "), field.rust, field.typed.rust));
         }
         let _ = write!(code, "\n#[derive(laravel::validation::Validate)]\nstruct {struct_name} {{\n{}\n}}\n", lines.join("\n"));
     }
@@ -592,6 +589,10 @@ fn delegate(
     let at = code.rfind("Ok(())").ok_or_else(|| Gap::Unsupported(format!("{}() delegated to crate::auth::{key}()", func.method.name)))?;
     let code = format!("{}let outcome = {call};\n    crate::livewire::outcome(cx, outcome);\n    {}", &code[..at], &code[at..]).replacen("_cx: &mut Cx<'_>", "cx: &mut Cx<'_>", 1);
     Ok((code, callable))
+}
+
+fn serde_rename(field: &Field) -> String {
+    if field.rust.trim_start_matches("r#") == field.php { String::new() } else { format!("    #[serde(rename = {})]\n", rust_string(&field.php)) }
 }
 
 pub struct Rec {
