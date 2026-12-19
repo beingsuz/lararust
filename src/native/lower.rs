@@ -1512,6 +1512,12 @@ impl<'a> Ctx<'a> {
                 if let Some(rel) = info.relation(name).cloned() {
                     return self.loaded_on(&owner.wrapped(), info, &rel);
                 }
+                if info.field(name).is_some()
+                    && let Some(sig) = self.signatures.get(&format!("{model}::attr:{name}")).cloned()
+                    && sig.receiver == Receiver::Ref
+                {
+                    return self.call_on(&sig, Vec::new(), &format!("{}.", owner.wrapped()));
+                }
                 if let Some((rust, ty)) = info.field(name) {
                     return Ok(V::place(format!("{}.{rust}", owner.wrapped()), ty));
                 }
