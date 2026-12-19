@@ -2886,7 +2886,7 @@ impl<'a> Ctx<'a> {
             }
             (Ty::Map(..) | Ty::List(_), Ty::Json) => {
                 self.fallible = true;
-                Ok(V::new(format!("serde_json::to_value(&{})?", v.wrapped()), Ty::Json))
+                Ok(V::new(format!("if {0}.is_empty() {{ serde_json::Value::Array(Vec::new()) }} else {{ serde_json::to_value(&{0})? }}", v.wrapped()), Ty::Json))
             }
             (Ty::Date, Ty::Zoned) => {
                 self.fallible = true;
