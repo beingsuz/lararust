@@ -116,7 +116,10 @@ fn nodes(layout: &[Layout], fields: &[Field], depth: usize, number_columns: &[St
 }
 
 fn section_code(section: &Section, fields: &[Field], depth: usize, number_columns: &[String]) -> String {
-    let mut code = format!("Section::new({})", rust_string(&section.heading));
+    let mut code = match &section.heading {
+        Some(heading) => format!("Section::new({})", rust_string(heading)),
+        None => "Section::untitled()".to_owned(),
+    };
     if let Some(description) = &section.description {
         let _ = write!(code, ".description({})", rust_string(description));
     }

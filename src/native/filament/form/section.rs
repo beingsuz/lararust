@@ -14,7 +14,7 @@ pub struct Columns {
 
 #[derive(Debug, Clone)]
 pub struct Section {
-    pub heading: String,
+    pub heading: Option<String>,
     pub description: Option<String>,
     pub columns: Columns,
     pub span_full: bool,
@@ -55,8 +55,9 @@ pub fn columns(args: &[Arg]) -> Result<Columns, Gap> {
 
 pub fn parse(php_app: &Path, chain: &Chain<'_>, fields: &mut Vec<Field>) -> Result<Section, Gap> {
     let heading = match chain.args.first().map(|a| &a.value) {
-        Some(Expr::Str(s)) => s.clone(),
-        _ => return Err(Gap::Unsupported("a Section without a literal heading".into())),
+        Some(Expr::Str(s)) => Some(s.clone()),
+        None => None,
+        Some(_) => return Err(Gap::Unsupported("a Section with a computed heading".into())),
     };
     let mut section = Section { heading, description: None, columns: Columns::default(), span_full: false, collapsible: false, children: Vec::new() };
     for (method, args) in &chain.calls {
@@ -72,8 +73,11 @@ pub fn parse(php_app: &Path, chain: &Chain<'_>, fields: &mut Vec<Field>) -> Resu
             other => return Err(Gap::Unsupported(format!("Section::{other}()"))),
         }
     }
-    if !section.collapsible {
-        return Err(Gap::Unsupported(format!("a Section {} that is not collapsible", section.heading)));
+    match (&section.heading, section.collapsible) {
+        (Some(heading), false) => return Err(Gap::Unsupported(format!("a Section {heading} that is not collapsible"))),
+        (None, true) | (None, false) if section.description.is_some() => return Err(Gap::Unsupported("a described Section without a heading".into())),
+        (None, true) => return Err(Gap::Unsupported("a collapsible Section without a heading".into())),
+        _ => {}
     }
     Ok(section)
 }

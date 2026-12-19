@@ -15,7 +15,13 @@ pub struct Env<'a> {
     pub policies: &'a BTreeMap<String, String>,
     pub audits: &'a BTreeMap<String, Result<Audited, Gap>>,
     pub columns: &'a BTreeMap<String, Vec<(String, String, Ty)>>,
-    pub fillable: &'a BTreeMap<String, (Vec<String>, Vec<String>)>,
+    pub fillable: &'a BTreeMap<String, Assignable>,
+}
+
+pub struct Assignable {
+    pub fillable: Vec<String>,
+    pub guarded: Vec<String>,
+    pub casts: BTreeMap<String, String>,
 }
 
 pub struct Audited {
@@ -341,7 +347,8 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     } else {
         format!("        if let Some(pattern) = query_spec.pattern() {{\n            query = query.filter({});\n        }}\n", search.join(" | "))
     };
-    let fillable = |name: &str| env.fillable.get(&resource.model).is_none_or(|(fillable, guarded)| fillable.iter().any(|f| f == name) || (fillable.is_empty() && !guarded.iter().any(|g| g == "*" || g == name)));
+    let fillable = |name: &str| env.fillable.get(&resource.model).is_none_or(|m| m.fillable.iter().any(|f| f == name) || (m.fillable.is_empty() && !m.guarded.iter().any(|g| g == "*" || g == name)));
+    let bool_cast = |name: &str| env.fillable.get(&resource.model).and_then(|m| m.casts.get(name)).is_some_and(|c| matches!(c.as_str(), "bool" | "boolean"));
     let mut fill = Vec::new();
     let mut create = Vec::new();
     let mut update = Vec::new();
@@ -473,6 +480,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     }
     let find_code = if resource.meta.query.is_empty() { find_code } else { find_code.replace(&format!("{model}::find("), &format!("{base_query}.find(")) };
     let mut create_values = String::new();
+    let mut was = Vec::new();
     let mut number_before = Vec::new();
     let mut update_values = Vec::new();
     for f in &resource.fields {
@@ -487,6 +495,14 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
             if let Some(before) = &before {
                 number_before.push(format!("({field}, {before})"));
             }
+            let record_field = info.field(&f.name).map(|(field, _)| field).unwrap_or_else(|| name.clone());
+            let over = if matches!(f.kind, Kind::Toggle) && bool_cast(&f.name) {
+                was.push(format!("        let {record_field}_was = record.{record_field};\n"));
+                format!("if data.{name} == {record_field}_was {{ serde_json::Value::from(u8::from({record_field}_was)) }} else {{ {over} }}")
+            } else {
+                over.clone()
+            };
+            let over = &over;
             let kept = before.clone().unwrap_or_else(|| format!("serde_json::json!(record.{name})"));
             let value = if dynamic { format!("if Self::field({field}, data, Operation::Edit, Some(&record)).await?.dehydrated(Operation::Edit) {{ {over} }} else {{ {kept} }}") } else { over.clone() };
             if f.disabled_on != Some("Edit") && f.hidden_on != Some("Edit") {
@@ -556,7 +572,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
                     "        let mut record = record;\n        let {}before = audit_values(&record);\n{}{}        laravel::model::update!(record {{ {update_list} }}).await?;\n{update_sync}        let {}after = audit_values(&record);\n{}        let (old, new) = json_api::changes(before, after);\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"updated\", {morph}, {key}, old, new).await?;\n        Ok(record)",
                     if number_before.is_empty() { "" } else { "mut " },
                     override_code("before", &number_before),
-                    prepare.iter().map(|p| format!("{p}\n")).collect::<String>(),
+                    was.concat() + &prepare.iter().map(|p| format!("{p}\n")).collect::<String>(),
                     if update_values.is_empty() { "" } else { "mut " },
                     override_code("after", &update_values)
                 ),

@@ -413,9 +413,9 @@ fn columns(rust_app: &Path, schema: &super::schema::Schema, resources: &[resourc
     out
 }
 
-fn fillable(rust_app: &Path) -> BTreeMap<String, (Vec<String>, Vec<String>)> {
+fn fillable(rust_app: &Path) -> BTreeMap<String, emit::Assignable> {
     let probe: Option<crate::probe::Probe> = std::fs::read_to_string(rust_app.join(".lararust/probe.json")).ok().and_then(|text| serde_json::from_str(&text).ok());
-    probe.map(|p| p.models.into_iter().map(|m| (m.short, (m.fillable, m.guarded))).collect()).unwrap_or_default()
+    probe.map(|p| p.models.into_iter().map(|m| (m.short, emit::Assignable { fillable: m.fillable, guarded: m.guarded, casts: m.casts })).collect()).unwrap_or_default()
 }
 
 fn filament_title(label: &str) -> String {

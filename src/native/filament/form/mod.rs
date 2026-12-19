@@ -109,6 +109,9 @@ fn named<'a>(args: &'a [super::super::ast::Arg], name: &str, index: usize) -> Op
 
 pub fn field(php_app: &Path, expr: &Expr) -> Result<Field, Gap> {
     let Chain { class, args, calls } = chain(expr).ok_or_else(|| Gap::Untyped("a form component that is not a make() chain".into()))?;
+    if !matches!(class.as_str(), "TextInput" | "Textarea" | "RichEditor" | "MarkdownEditor" | "Toggle" | "DatePicker" | "TagsInput" | "Select" | "FileUpload") {
+        return Err(Gap::Unsupported(format!("form component {class}")));
+    }
     let name = string(args.first())?;
     let mut field = Field {
         label: super::resource::label_of(&name),

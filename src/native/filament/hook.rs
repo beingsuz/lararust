@@ -49,6 +49,14 @@ impl Hook for Filament<'_> {
             "in_array" => {
                 let [needle, list] = args else { return None };
                 Some((|| {
+                    if let Expr::Array(items) = &list.value {
+                        let literals: Vec<String> = items.iter().map(|(key, item)| match (key, item) {
+                            (None, Expr::Str(s)) => Ok(rust_string(s)),
+                            _ => Err(Gap::Untyped("in_array over a computed list".into())),
+                        }).collect::<Lowered<_>>()?;
+                        let needle = cx.text(&needle.value)?;
+                        return Ok(V::op(format!("[{}].contains(&{})", literals.join(", "), needle.borrowed()), Ty::Bool));
+                    }
                     let list = cx.expr(&list.value, None)?;
                     if list.ty.base() != &Ty::Json {
                         return Err(Gap::Untyped(format!("in_array over {}", list.ty)));
