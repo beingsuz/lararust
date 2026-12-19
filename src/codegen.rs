@@ -549,8 +549,7 @@ fn inputs(probe: &Probe, tables: &BTreeMap<String, TableDef>, notes: &mut Vec<St
         };
         let _ = write!(
             structs,
-            "\n/// Ported from {}.\n{input}\n#[validate({authorization})]\npub struct {name} {{\n{fields}}}\n",
-            request.class
+            "\n{input}\n#[validate({authorization})]\npub struct {name} {{\n{fields}}}\n"
         );
     }
     if !uses.is_empty() {
