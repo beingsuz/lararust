@@ -1,4 +1,5 @@
 mod bind;
+mod jobs;
 mod listeners;
 mod passes;
 
@@ -371,8 +372,9 @@ pub fn emit(
     let mut queued_events = BTreeSet::new();
     let mut items = listeners::listeners(schema, inv, signatures, &mut queued_events);
     items.extend(listeners::observers(schema, inv, signatures, report));
+    let jobs = jobs::jobs(schema, inv, signatures);
     let mut files: BTreeMap<(String, String), (Vec<String>, BTreeSet<String>)> = BTreeMap::new();
-    for item in items {
+    for item in items.into_iter().chain(jobs) {
         report.total += 1;
         *report.dir_totals.entry(item.dir.into()).or_default() += 1;
         report.dirs.insert(item.unit.clone(), item.dir.into());
