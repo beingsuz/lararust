@@ -1,7 +1,7 @@
 mod passes;
 mod specialize;
 
-pub use passes::{OPTIONAL, rewrite};
+pub use passes::{OBJECT_PROP, OPTIONAL, rewrite};
 pub use specialize::specialize;
 
 use std::collections::BTreeSet;

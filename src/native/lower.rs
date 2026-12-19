@@ -2051,6 +2051,14 @@ impl<'a> Ctx<'a> {
                 let info = self.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
                 let (field, fty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
                 let v = self.enum_value(&value.value, fty.base())?;
+                if v.code.contains('?') {
+                    self.scopes.push(BTreeMap::new());
+                    self.declare("__wanted", V { code: "wanted".into(), atom: true, place: true, ty: v.ty.clone() });
+                    let done = self.collection_method(receiver.clone(), model, name, &[Arg { name: None, value: Expr::Str(column.clone()) }, Arg { name: None, value: Expr::Var("__wanted".into()) }]);
+                    self.scopes.pop();
+                    let done = done?;
+                    return Ok(V { code: format!("{{\n    let wanted = {};\n    {}\n}}", v.code, done.code), atom: true, ..done });
+                }
                 let test = match (&fty, &v.ty) {
                     (Ty::Str, Ty::StrRef) | (Ty::Str, Ty::Str) => format!("m.{field} == {}", v.code),
                     (Ty::Opt(i), Ty::StrRef) if **i == Ty::Str => format!("m.{field}.as_deref() == Some({})", v.code),

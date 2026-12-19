@@ -245,7 +245,14 @@ fn run_rust(rust_app: &Path, calls: &[String]) -> Result<Vec<Value>> {
     }
     code.push_str("    ];\n    println!(\"NATIVE_DIFF {}\", serde_json::Value::Array(outputs));\n    Ok(())\n}\n");
     std::fs::create_dir_all(rust_app.join("tests"))?;
-    std::fs::write(rust_app.join("tests/native_diff.rs"), code)?;
+    std::fs::write(rust_app.join("tests/native_diff.rs"), &code)?;
+    if code.contains("http::Request::builder") {
+        let manifest = rust_app.join("Cargo.toml");
+        let text = std::fs::read_to_string(&manifest)?;
+        if !text.contains("[dev-dependencies]") {
+            std::fs::write(&manifest, format!("{text}\n[dev-dependencies]\naxum = \"0.8\"\nhttp = \"1\"\n"))?;
+        }
+    }
     let output = Command::new("cargo")
         .args(["test", "--test", "native_diff", "--", "--nocapture"])
         .env("RUST_MIN_STACK", "268435456")

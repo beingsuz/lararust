@@ -92,7 +92,7 @@ fn auth_logout(session: &Session) {
 }
 
 #[derive(Clone, Default)]
-struct QueuedCookies(Arc<Mutex<Vec<Cookie>>>);
+pub struct QueuedCookies(pub Arc<Mutex<Vec<Cookie>>>);
 
 pub(crate) fn queue_cookie(request: &Request, cookie: impl Into<Cookie>) -> laravel::Result<()> {
     let queued = request

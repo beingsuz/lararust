@@ -88,12 +88,11 @@ pub fn infer(php_app: &Path, schema: &Schema) -> Vec<Shape> {
                     keys.extend(c.iter().skip(1).flatten().map(|m| m.as_str().to_owned()));
                 }
             }
-            let literal = re(r"\(object\)\s*\[([^\]]*)\]");
             let named = re(r"'(\w+)'\s*=>");
             let read: Vec<String> = keys.clone();
             for text in &files {
-                for block in literal.captures_iter(text) {
-                    let inner: Vec<String> = named.captures_iter(&block[1]).map(|k| k[1].to_owned()).collect();
+                for block in object_literals(text) {
+                    let inner: Vec<String> = named.captures_iter(block).map(|k| k[1].to_owned()).collect();
                     if !read.is_empty() && read.iter().all(|k| inner.contains(k)) {
                         keys.extend(inner);
                     }
@@ -168,4 +167,31 @@ pub fn shaped_column_anywhere(column: &str) -> Option<String> {
     let mut found = known.iter().filter(|((_, c), _)| c == column).map(|(_, s)| s.clone());
     let first = found.next()?;
     found.next().is_none().then_some(first)
+}
+
+fn object_literals(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("(object) [") {
+        let body = &rest[at + "(object) [".len()..];
+        let mut depth = 1;
+        let mut end = None;
+        for (i, c) in body.char_indices() {
+            match c {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else { break };
+        out.push(&body[..end]);
+        rest = &body[end..];
+    }
+    out
 }

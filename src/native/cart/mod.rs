@@ -57,6 +57,10 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
             super::events::intercept(ctx, e, want).or_else(|| super::extensions::payments::transaction(ctx, e))
         }
         Expr::Call(f, args) if f == guards::INSERT => insert(ctx, args),
+        Expr::Call(f, args) if f == super::pricing::OBJECT_PROP => match args.as_slice() {
+            [owner, Arg { value: Expr::Str(name), .. }] => object_prop(ctx, &owner.value, name),
+            _ => None,
+        },
         Expr::Call(f, args) if f == super::events::EACH_SOURCE && args.len() == 1 => Some(ctx.expr(&args[0].value, want).map(|v| match v.ty.clone() {
             Ty::Opt(inner) => {
                 ctx.fallible = true;
@@ -360,6 +364,22 @@ fn required_read(ctx: &mut Ctx<'_>, recv: &Expr, name: &str, want: Option<&Ty>) 
             Some(w) => ctx.coerce(v, w),
             None => Ok(v),
         }
+    })())
+}
+
+fn object_prop(ctx: &mut Ctx<'_>, owner: &Expr, name: &str) -> Option<Result<V, Gap>> {
+    let ty = probe(ctx, owner)?;
+    let Ty::Model(model) = ty.base().clone() else { return None };
+    let (field, field_ty) = ctx.schema.model(&model)?.field(name)?;
+    Some((|| {
+        let v = ctx.expr(owner, None)?;
+        if !v.ty.is_opt() {
+            return Ok(V::place(format!("{}.{field}", v.wrapped()), field_ty));
+        }
+        ctx.fallible = true;
+        let source = if v.place { format!("{}.as_ref()", v.code) } else { v.wrapped() };
+        let message = crate::naming::rust_string(&format!("Undefined property: stdClass::${name}"));
+        Ok(V::new(format!("{source}.ok_or_else(|| laravel::Error::msg({message}))?.{field}.clone()"), field_ty))
     })())
 }
 

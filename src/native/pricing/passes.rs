@@ -3,7 +3,7 @@ use super::super::events::{map_expr, map_stmts};
 
 pub fn rewrite(mut class: Class) -> Class {
     for method in &mut class.methods {
-        method.body = optional_reads(&hoist_conditions(&split_arrays(&map_stmts(&method.body, &mut fold))));
+        method.body = object_casts(&optional_reads(&hoist_conditions(&split_arrays(&map_stmts(&method.body, &mut fold)))));
     }
     class
 }
@@ -162,4 +162,34 @@ fn null_tests(body: &[Stmt], out: &mut std::collections::BTreeSet<String>) {
             }
         }
     }
+}
+
+pub const OBJECT_PROP: &str = "__object_prop";
+
+fn object_casts(body: &[Stmt]) -> Vec<Stmt> {
+    let mut cast = Vec::new();
+    map_stmts(body, &mut |e| {
+        if let Expr::Assign(l, r) = e
+            && let (Expr::Var(v), Expr::Cast(kind, inner)) = (&**l, &**r)
+            && kind == "object"
+            && !matches!(&**inner, Expr::Array(_))
+        {
+            cast.push(v.clone());
+        }
+        None
+    });
+    if cast.is_empty() {
+        return body.to_vec();
+    }
+    fn rewrite(e: &Expr, cast: &[String]) -> Option<Expr> {
+        match e {
+            Expr::Call(f, _) if f == "isset" => Some(e.clone()),
+            Expr::Unary(op, inner) if op == "!" && matches!(&**inner, Expr::Var(v) if cast.contains(v)) => Some(Expr::Bool(false)),
+            Expr::Prop(owner, name, _) if matches!(&**owner, Expr::Var(v) if cast.contains(v)) => {
+                Some(Expr::Call(OBJECT_PROP.into(), vec![Arg { name: None, value: (**owner).clone() }, Arg { name: None, value: Expr::Str(name.clone()) }]))
+            }
+            _ => None,
+        }
+    }
+    map_stmts(body, &mut |e| rewrite(e, &cast))
 }
