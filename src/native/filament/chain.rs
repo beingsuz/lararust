@@ -32,7 +32,20 @@ pub fn short(class: &str) -> &str {
 pub fn string(arg: Option<&Arg>) -> Result<String, Gap> {
     match arg.map(|a| &a.value) {
         Some(Expr::Str(s)) => Ok(s.clone()),
-        other => Err(Gap::Untyped(format!("a non-literal string argument {other:?}"))),
+        None => Err(Gap::Untyped("a missing string argument".into())),
+        Some(other) => Err(Gap::Untyped(format!("a {} where a literal string is expected", kind(other)))),
+    }
+}
+
+pub fn kind(expr: &Expr) -> &'static str {
+    match expr {
+        Expr::Closure(_) => "closure",
+        Expr::Method(..) | Expr::Static(..) | Expr::Call(..) => "computed call",
+        Expr::Var(_) => "variable",
+        Expr::Interp(_) | Expr::Binary(..) => "computed string",
+        Expr::Array(_) => "array",
+        Expr::ClassConst(..) => "class constant",
+        _ => "non-literal expression",
     }
 }
 
