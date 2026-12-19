@@ -1,0 +1,1723 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::ast::{Arg, Body, Expr, Part, Stmt};
+use super::bind::{self, Binding};
+use super::schema::{ModelInfo, Rel, Schema};
+use super::ty::Ty;
+use crate::naming::{ident, rust_string, snake};
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Gap {
+    Unbound(String),
+    Untyped(String),
+    Unsupported(String),
+    Pending(String),
+    Hook(String),
+}
+
+impl Gap {
+    pub fn category(&self) -> &'static str {
+        match self {
+            Gap::Unbound(_) => "unbound symbol",
+            Gap::Untyped(_) => "untyped expression",
+            Gap::Unsupported(_) => "unsupported construct",
+            Gap::Pending(_) => "calls a skipped method",
+            Gap::Hook(_) => "framework hook",
+        }
+    }
+
+    pub fn detail(&self) -> &str {
+        match self {
+            Gap::Unbound(s) | Gap::Untyped(s) | Gap::Unsupported(s) | Gap::Pending(s) | Gap::Hook(s) => s,
+        }
+    }
+}
+
+type Lowered<T> = Result<T, Gap>;
+
+#[derive(Debug, Clone)]
+pub struct V {
+    pub code: String,
+    pub ty: Ty,
+    pub atom: bool,
+    pub place: bool,
+}
+
+impl V {
+    fn new(code: impl Into<String>, ty: Ty) -> V {
+        V { code: code.into(), ty, atom: true, place: false }
+    }
+
+    fn op(code: impl Into<String>, ty: Ty) -> V {
+        V { code: code.into(), ty, atom: false, place: false }
+    }
+
+    fn place(code: impl Into<String>, ty: Ty) -> V {
+        V { code: code.into(), ty, atom: true, place: true }
+    }
+
+    fn wrapped(&self) -> String {
+        if self.atom { self.code.clone() } else { format!("({})", self.code) }
+    }
+
+    fn borrowed(&self) -> String {
+        if self.place && !self.ty.is_copy() { format!("&{}", self.code) } else { self.code.clone() }
+    }
+
+    fn owned(&self) -> String {
+        match &self.ty {
+            Ty::StrRef => format!("{}.to_owned()", self.wrapped()),
+            Ty::Opt(inner) if **inner == Ty::StrRef => format!("{}.map(str::to_owned)", self.wrapped()),
+            ty if self.place && !ty.is_copy() => format!("{}.clone()", self.code),
+            _ => self.code.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Signature {
+    pub name: String,
+    pub is_async: bool,
+    pub receiver: Receiver,
+    pub params: Vec<(String, Ty)>,
+    pub ret: Ty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Receiver {
+    None,
+    Ref,
+    Mut,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParamInfo {
+    pub php: String,
+    pub rust: String,
+    pub ty: Ty,
+    pub refined: bool,
+}
+
+pub struct Ctx<'a> {
+    pub schema: &'a Schema,
+    pub model: &'a ModelInfo,
+    pub signatures: &'a BTreeMap<String, Signature>,
+    pub is_static: bool,
+    pub is_async: bool,
+    pub mut_self: bool,
+    pub params: Vec<ParamInfo>,
+    pub uses: BTreeSet<String>,
+    pub notes: BTreeSet<String>,
+    pub returns: Vec<Ty>,
+    pub ret: Option<Ty>,
+    pub hoisted: Vec<(String, String)>,
+    scopes: Vec<BTreeMap<String, V>>,
+    narrowed: BTreeMap<String, V>,
+    writes: Vec<(String, String)>,
+    assigned: BTreeMap<String, usize>,
+    written: BTreeMap<String, bool>,
+    depth: usize,
+}
+
+impl<'a> Ctx<'a> {
+    pub fn new(
+        schema: &'a Schema,
+        model: &'a ModelInfo,
+        signatures: &'a BTreeMap<String, Signature>,
+        is_static: bool,
+        params: Vec<ParamInfo>,
+        ret: Option<Ty>,
+        body: &[Stmt],
+    ) -> Self {
+        let mut assigned = BTreeMap::new();
+        count_assignments(body, &mut assigned);
+        let mut written = BTreeMap::new();
+        count_writes(body, 0, &mut written);
+        Ctx {
+            schema,
+            model,
+            signatures,
+            is_static,
+            is_async: false,
+            mut_self: false,
+            params,
+            uses: BTreeSet::new(),
+            notes: BTreeSet::new(),
+            returns: Vec::new(),
+            ret,
+            hoisted: Vec::new(),
+            scopes: vec![BTreeMap::new()],
+            narrowed: BTreeMap::new(),
+            writes: Vec::new(),
+            assigned,
+            written,
+            depth: 0,
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<V> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(v) = scope.get(name) {
+                return Some(v.clone());
+            }
+        }
+        self.params
+            .iter()
+            .find(|p| p.php == name)
+            .map(|p| V::place(p.rust.clone(), p.ty.clone()))
+    }
+
+    fn declare(&mut self, name: &str, v: V) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_owned(), v);
+        }
+    }
+
+    fn this(&self) -> Lowered<()> {
+        if self.is_static {
+            Err(Gap::Unsupported("$this in a static method".into()))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn model_named(&self, class: &str) -> Option<&'a ModelInfo> {
+        match class {
+            "self" | "static" => Some(self.model),
+            other => self.schema.model(other.trim_start_matches('\\').rsplit('\\').next()?),
+        }
+    }
+
+    fn model_path(&mut self, model: &ModelInfo) -> String {
+        if model.name == self.model.name {
+            "Self".into()
+        } else {
+            self.uses.insert(format!("super::{}", model.name));
+            model.name.clone()
+        }
+    }
+
+    pub fn body(&mut self, stmts: &[Stmt]) -> Lowered<Vec<String>> {
+        let mut out = Vec::new();
+        if self.depth == 0 {
+            out.extend(self.write_prelude()?);
+        }
+        let last = stmts.len().saturating_sub(1);
+        for (i, stmt) in stmts.iter().enumerate() {
+            let tail = i == last && self.depth == 0;
+            if let Some(guard) = self.guard(stmt, &stmts[i + 1..])? {
+                out.push(guard);
+                continue;
+            }
+            out.extend(self.stmt(stmt, tail)?);
+        }
+        Ok(out)
+    }
+
+    fn stmt(&mut self, stmt: &Stmt, tail: bool) -> Lowered<Vec<String>> {
+        match stmt {
+            Stmt::Return(value) => self.ret_stmt(value.as_ref(), tail),
+            Stmt::Expr(Expr::Assign(target, value)) => self.assign(target, value),
+            Stmt::Expr(Expr::Method(recv, name, args))
+                if matches!(&**recv, Expr::Var(v) if v == "this") && name == "save" && args.is_empty() =>
+            {
+                self.save().map(|s| vec![s])
+            }
+            Stmt::Expr(e) => {
+                let v = self.expr(e, None)?;
+                Ok(vec![format!("{};", v.code)])
+            }
+            Stmt::If(arms, otherwise) => {
+                if let Some(code) = self.assign_chain(arms, otherwise.as_deref())? {
+                    return Ok(vec![code]);
+                }
+                self.if_stmt(arms, otherwise.as_deref())
+            }
+            Stmt::Unsupported(kind) => Err(Gap::Unsupported(kind.clone())),
+        }
+    }
+
+    fn ret_stmt(&mut self, value: Option<&Expr>, tail: bool) -> Lowered<Vec<String>> {
+        if let Some(Expr::Method(recv, name, args)) = value
+            && matches!(&**recv, Expr::Var(v) if v == "this")
+            && name == "save"
+            && args.is_empty()
+        {
+            let save = self.save()?;
+            self.returns.push(Ty::Bool);
+            return Ok(vec![save, self.wrap_return("true".into(), tail)]);
+        }
+        let v = match value {
+            Some(e) => self.expr(e, self.ret.clone().as_ref())?,
+            None => V::new("()", Ty::Unit),
+        };
+        let v = match self.ret.clone() {
+            Some(ret) => self.coerce(v, &ret)?,
+            None => v,
+        };
+        self.returns.push(v.ty.clone());
+        let code = if self.ret.as_ref().is_some_and(|r| !r.is_copy()) || v.ty == Ty::StrRef {
+            v.owned()
+        } else {
+            v.code.clone()
+        };
+        Ok(vec![self.wrap_return(code, tail)])
+    }
+
+    fn wrap_return(&self, code: String, tail: bool) -> String {
+        let code = if self.is_async { format!("Ok({code})") } else { code };
+        if tail { code } else { format!("return {code};") }
+    }
+
+    fn assign(&mut self, target: &Expr, value: &Expr) -> Lowered<Vec<String>> {
+        match target {
+            Expr::Var(name) if name != "this" => {
+                let existing = self.lookup(name);
+                let v = self.expr(value, existing.as_ref().map(|e| &e.ty))?;
+                match existing {
+                    Some(local) => {
+                        let v = self.coerce(v, &local.ty)?;
+                        Ok(vec![format!("{} = {};", local.code, v.owned())])
+                    }
+                    None => {
+                        let rust = ident(name);
+                        let mutable = self.assigned.get(name).copied().unwrap_or(0) > 1;
+                        let ty = v.ty.owned();
+                        let code = if v.ty == Ty::StrRef && mutable { v.owned() } else if v.place && !v.ty.is_copy() { v.owned() } else { v.code.clone() };
+                        let kw = if mutable { "let mut" } else { "let" };
+                        let ty = if v.ty == Ty::StrRef && !mutable { Ty::StrRef } else { ty };
+                        self.declare(name, V::place(rust.clone(), ty));
+                        Ok(vec![format!("{kw} {rust} = {code};")])
+                    }
+                }
+            }
+            Expr::Prop(recv, field, _) if matches!(&**recv, Expr::Var(v) if v == "this") => {
+                self.this()?;
+                let (rust, ty) = self
+                    .model
+                    .field(field)
+                    .ok_or_else(|| Gap::Unbound(format!("{}::${field}", self.model.name)))?;
+                let v = self.expr(value, Some(&ty))?;
+                let v = self.coerce(v, &ty)?;
+                let local = self.write_local(field);
+                if self.written.get(field).copied().unwrap_or(false) {
+                    return Ok(vec![format!("{local} = {};", v.owned())]);
+                }
+                self.narrowed.insert(field.clone(), V::place(local.clone(), ty));
+                self.writes.push((rust, local.clone()));
+                Ok(vec![format!("let {local} = {};", v.owned())])
+            }
+            _ => Err(Gap::Unsupported("assignment target".into())),
+        }
+    }
+
+    fn write_local(&self, field: &str) -> String {
+        let local = ident(field);
+        if self.assigned.contains_key(field) { format!("{local}_value") } else { local }
+    }
+
+    fn write_prelude(&mut self) -> Lowered<Vec<String>> {
+        let mut out = Vec::new();
+        let fields: Vec<String> = self.written.iter().filter(|(_, c)| **c).map(|(f, _)| f.clone()).collect();
+        for field in fields {
+            self.this()?;
+            let (rust, ty) = self
+                .model
+                .field(&field)
+                .ok_or_else(|| Gap::Unbound(format!("{}::${field}", self.model.name)))?;
+            let local = self.write_local(&field);
+            let read = if ty.is_copy() { format!("self.{rust}") } else { format!("self.{rust}.clone()") };
+            out.push(format!("let mut {local} = {read};"));
+            self.narrowed.insert(field.clone(), V::place(local.clone(), ty));
+            self.writes.push((rust, local));
+        }
+        Ok(out)
+    }
+
+    fn save(&mut self) -> Lowered<String> {
+        self.this()?;
+        if self.writes.is_empty() {
+            return Err(Gap::Unsupported("save() without attribute writes".into()));
+        }
+        self.is_async = true;
+        self.mut_self = true;
+        let fields: Vec<String> = self
+            .writes
+            .drain(..)
+            .map(|(field, value)| if field == value { field } else { format!("{field}: {value}") })
+            .collect();
+        Ok(format!("laravel::model::update!(self {{ {} }}).await?;", fields.join(", ")))
+    }
+
+    fn block(&mut self, stmts: &[Stmt]) -> Lowered<String> {
+        self.depth += 1;
+        self.scopes.push(BTreeMap::new());
+        let result = self.body(stmts);
+        self.scopes.pop();
+        self.depth -= 1;
+        let lines = result?;
+        if lines.is_empty() {
+            return Ok("{}".into());
+        }
+        let inner: Vec<String> = lines.iter().map(|l| indent(l, 1)).collect();
+        Ok(format!("{{\n{}\n}}", inner.join("\n")))
+    }
+
+    fn if_stmt(&mut self, arms: &[(Expr, Vec<Stmt>)], otherwise: Option<&[Stmt]>) -> Lowered<Vec<String>> {
+        let mut code = String::new();
+        for (i, (cond, body)) in arms.iter().enumerate() {
+            let c = self.expr(cond, Some(&Ty::Bool))?;
+            let c = self.truthy(&c)?;
+            if i > 0 {
+                code.push_str(" else ");
+            }
+            code.push_str(&format!("if {c} {}", self.block(body)?));
+        }
+        if let Some(body) = otherwise {
+            code.push_str(&format!(" else {}", self.block(body)?));
+        }
+        Ok(vec![code])
+    }
+
+    fn assign_chain(&mut self, arms: &[(Expr, Vec<Stmt>)], otherwise: Option<&[Stmt]>) -> Lowered<Option<String>> {
+        let Some(otherwise) = otherwise else { return Ok(None) };
+        let single = |stmts: &[Stmt]| match stmts {
+            [Stmt::Expr(Expr::Assign(target, value))] => match &**target {
+                Expr::Var(name) if name != "this" => Some((name.clone(), (**value).clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((name, _)) = single(otherwise) else { return Ok(None) };
+        if self.lookup(&name).is_some() || self.assigned.get(&name).copied().unwrap_or(0) != arms.len() + 1 {
+            return Ok(None);
+        }
+        let mut values = Vec::new();
+        for (cond, body) in arms {
+            match single(body) {
+                Some((n, value)) if n == name => values.push((Some(cond), value)),
+                _ => return Ok(None),
+            }
+        }
+        if let Some((_, value)) = single(otherwise) {
+            values.push((None, value));
+        }
+        let mut lowered = Vec::new();
+        for (cond, value) in &values {
+            let c = match cond {
+                Some(c) => {
+                    let v = self.expr(c, Some(&Ty::Bool))?;
+                    Some(self.truthy(&v)?)
+                }
+                None => None,
+            };
+            lowered.push((c, self.expr(value, None)?));
+        }
+        let ty = lowered[0].1.ty.clone();
+        if lowered.iter().any(|(_, v)| v.ty != ty) {
+            return Err(Gap::Untyped(format!("${name} takes values of different types")));
+        }
+        let mut code = String::new();
+        for (i, (c, v)) in lowered.iter().enumerate() {
+            match c {
+                Some(c) if i == 0 => code.push_str(&format!("if {c} {{\n    {}\n}}", v.code)),
+                Some(c) => code.push_str(&format!(" else if {c} {{\n    {}\n}}", v.code)),
+                None => code.push_str(&format!(" else {{\n    {}\n}}", v.code)),
+            }
+        }
+        let rust = ident(&name);
+        self.declare(&name, V::place(rust.clone(), ty));
+        Ok(Some(format!("let {rust} = {code};")))
+    }
+
+    fn guard(&mut self, stmt: &Stmt, rest: &[Stmt]) -> Lowered<Option<String>> {
+        let Stmt::If(arms, None) = stmt else { return Ok(None) };
+        let [(cond, body)] = arms.as_slice() else { return Ok(None) };
+        let [Stmt::Return(_)] = body.as_slice() else { return Ok(None) };
+        let (field, zero) = match cond {
+            Expr::Call(f, args) if f == "empty" || f == "is_null" => match args.as_slice() {
+                [Arg { value: Expr::Prop(recv, field, _), .. }] if matches!(&**recv, Expr::Var(v) if v == "this") => {
+                    (field.clone(), f == "empty")
+                }
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        if self.is_static || rest.is_empty() {
+            return Ok(None);
+        }
+        let Some((rust, Ty::Opt(inner))) = self.model.field(&field) else { return Ok(None) };
+        let inner = *inner;
+        let filter = match (&inner, zero) {
+            (_, false) => String::new(),
+            (Ty::Int(_), true) => ".filter(|v| *v != 0)".into(),
+            (Ty::Str, true) => ".filter(|v| !v.is_empty() && *v != \"0\")".into(),
+            (Ty::Bool, true) => ".filter(|v| *v)".into(),
+            (Ty::Timestamp | Ty::Date, true) => String::new(),
+            _ => return Ok(None),
+        };
+        let source = match &inner {
+            Ty::Str => format!("self.{rust}.as_deref()"),
+            ty if ty.is_copy() => format!("self.{rust}"),
+            _ => format!("self.{rust}.as_ref()"),
+        };
+        self.depth += 1;
+        let ret = self.stmt(&body[0], false);
+        self.depth -= 1;
+        let ret = ret?.join(" ");
+        let local = ident(&field);
+        let ty = if inner == Ty::Str { Ty::StrRef } else { inner };
+        self.narrowed.insert(field, V::new(local.clone(), ty));
+        Ok(Some(format!("let Some({local}) = {source}{filter} else {{\n    {ret}\n}};")))
+    }
+
+    pub fn expr(&mut self, e: &Expr, want: Option<&Ty>) -> Lowered<V> {
+        match e {
+            Expr::Int(n) => Ok(match want.map(Ty::base) {
+                Some(Ty::Float) => V::new(format!("{n}.0"), Ty::Float),
+                Some(Ty::Int(k)) => V::new(n.to_string(), Ty::Int(k)),
+                Some(Ty::Decimal) => V::new(format!("laravel::numeric::Decimal::from({n})"), Ty::Decimal),
+                _ => V::new(n.to_string(), Ty::Int("i64")),
+            }),
+            Expr::Float(f) => Ok(V::new(format!("{f:?}"), Ty::Float)),
+            Expr::Bool(b) => Ok(V::new(b.to_string(), Ty::Bool)),
+            Expr::Str(s) => Ok(V::new(rust_string(s), Ty::StrRef)),
+            Expr::Null => match want {
+                Some(ty @ Ty::Opt(_)) => Ok(V::new("None", ty.clone())),
+                _ => Err(Gap::Untyped("null".into())),
+            },
+            Expr::Interp(parts) => self.interp(parts),
+            Expr::Var(name) if name == "this" => Err(Gap::Unsupported("$this as a value".into())),
+            Expr::Var(name) => self
+                .lookup(name)
+                .ok_or_else(|| Gap::Untyped(format!("${name}"))),
+            Expr::Prop(recv, name, nullsafe) => self.prop(recv, name, *nullsafe),
+            Expr::Method(recv, name, args) => self.method(recv, name, args),
+            Expr::Static(class, method, args) => self.static_call(class, method, args),
+            Expr::ClassConst(class, name) => self.class_const(class, name),
+            Expr::Call(name, args) => self.call(name, args, want),
+            Expr::Binary(op, l, r) => self.binary(op, l, r, want),
+            Expr::Unary(op, inner) => self.unary(op, inner),
+            Expr::Ternary(c, Some(then), otherwise) => self.ternary(c, then, otherwise, want),
+            Expr::Ternary(c, None, otherwise) => self.elvis(c, otherwise, want),
+            Expr::Cast(ty, inner) => self.cast(ty, inner),
+            Expr::Closure(_) => Err(Gap::Unsupported("closure outside a query".into())),
+            Expr::New(class, _) => Err(Gap::Unbound(format!("new {class}"))),
+            Expr::Name(name) => Err(Gap::Unbound(format!("constant {name}"))),
+            Expr::Array(_) => Err(Gap::Untyped("array literal".into())),
+            Expr::Assign(..) => Err(Gap::Unsupported("assignment inside an expression".into())),
+            Expr::Match(subject, arms, default) => self.match_expr(subject, arms, default.as_deref(), want),
+            Expr::Unsupported(kind) => Err(Gap::Unsupported(kind.clone())),
+        }
+    }
+
+    fn interp(&mut self, parts: &[Part]) -> Lowered<V> {
+        let mut format = String::new();
+        let mut args = Vec::new();
+        for part in parts {
+            match part {
+                Part::Text(t) => format.push_str(&t.replace('{', "{{").replace('}', "}}")),
+                Part::Expr(e) => {
+                    let v = self.expr(e, None)?;
+                    let shown = self.display(&v)?;
+                    if shown.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                        format.push_str(&format!("{{{shown}}}"));
+                    } else {
+                        format.push_str("{}");
+                        args.push(shown);
+                    }
+                }
+            }
+        }
+        Ok(V::new(format_call(&format, &args), Ty::Str))
+    }
+
+    fn display(&mut self, v: &V) -> Lowered<String> {
+        match &v.ty {
+            Ty::Str | Ty::StrRef | Ty::Int(_) | Ty::Decimal | Ty::Ulid | Ty::Uuid | Ty::Ip => Ok(v.code.clone()),
+            Ty::Opt(inner) if **inner == Ty::StrRef => Ok(format!("{}.unwrap_or_default()", v.wrapped())),
+            Ty::Opt(inner) if **inner == Ty::Str => Ok(format!("{}.as_deref().unwrap_or_default()", v.wrapped())),
+            Ty::Opt(inner) if matches!(**inner, Ty::Int(_) | Ty::Decimal) => Ok(format!(
+                "{}.as_ref().map(ToString::to_string).unwrap_or_default()",
+                v.wrapped()
+            )),
+            Ty::Bool => Ok(format!("if {} {{ \"1\" }} else {{ \"\" }}", v.code)),
+            other => Err(Gap::Untyped(format!("{other} in a string"))),
+        }
+    }
+
+    fn text(&mut self, e: &Expr) -> Lowered<V> {
+        let v = self.expr(e, Some(&Ty::Str))?;
+        match &v.ty {
+            Ty::Str | Ty::StrRef => Ok(v),
+            Ty::Opt(inner) if matches!(**inner, Ty::Str | Ty::StrRef) => Ok(V {
+                code: if **inner == Ty::StrRef {
+                    format!("{}.unwrap_or_default()", v.wrapped())
+                } else {
+                    format!("{}.as_deref().unwrap_or_default()", v.wrapped())
+                },
+                ty: Ty::StrRef,
+                atom: true,
+                place: false,
+            }),
+            Ty::Int(_) | Ty::Decimal | Ty::Ulid | Ty::Uuid => {
+                Ok(V::new(format!("{}.to_string()", v.wrapped()), Ty::Str))
+            }
+            other => Err(Gap::Untyped(format!("{other} used as a string"))),
+        }
+    }
+
+    fn prop(&mut self, recv: &Expr, name: &str, nullsafe: bool) -> Lowered<V> {
+        if matches!(recv, Expr::Var(v) if v == "this") {
+            self.this()?;
+            if let Some(v) = self.narrowed.get(name) {
+                return Ok(v.clone());
+            }
+            if let Some((rust, ty)) = self.model.field(name) {
+                return Ok(V::place(format!("self.{rust}"), ty));
+            }
+            if let Some(rel) = self.model.relation(name) {
+                return self.loaded(rel);
+            }
+            if let Some(sig) = self.signatures.get(&format!("attr:{name}")) {
+                return self.call_signature(sig, Vec::new());
+            }
+            return Err(Gap::Unbound(format!("{}::${name}", self.model.name)));
+        }
+        let _ = nullsafe;
+        let owner = self.expr(recv, None)?;
+        match owner.ty.clone() {
+            Ty::Model(model) => {
+                let info = self.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
+                if let Some(rel) = info.relation(name).cloned() {
+                    return self.loaded_on(&owner.wrapped(), info, &rel);
+                }
+                let (rust, ty) = info
+                    .field(name)
+                    .ok_or_else(|| Gap::Unbound(format!("{model}::${name}")))?;
+                Ok(V::place(format!("{}.{rust}", owner.wrapped()), ty))
+            }
+            Ty::Opt(inner) if matches!(*inner, Ty::Model(_)) => {
+                let Ty::Model(model) = *inner else { unreachable!() };
+                let info = self.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
+                let (rust, ty) = info
+                    .field(name)
+                    .ok_or_else(|| Gap::Unbound(format!("{model}::${name}")))?;
+                if ty == Ty::Str {
+                    return Ok(V::new(format!("{}.as_ref().map(|m| m.{rust}.as_str())", owner.wrapped()), Ty::Opt(Box::new(Ty::StrRef))));
+                }
+                let read = if ty.is_copy() { format!("m.{rust}") } else { format!("m.{rust}.clone()") };
+                let (method, ty) = match ty {
+                    Ty::Opt(_) => ("and_then", ty),
+                    other => ("map", Ty::Opt(Box::new(other))),
+                };
+                Ok(V::new(format!("{}.as_ref().{method}(|m| {read})", owner.wrapped()), ty))
+            }
+            other => Err(Gap::Untyped(format!("property ->{name} of {other}"))),
+        }
+    }
+
+    fn loaded(&mut self, rel: &Rel) -> Lowered<V> {
+        let model = self.model;
+        self.loaded_on("self", model, rel)
+    }
+
+    fn loaded_on(&mut self, owner: &str, model: &ModelInfo, rel: &Rel) -> Lowered<V> {
+        self.notes.insert(format!("reads {}::{} loaded", model.name, rel.field));
+        let ty = match rel.kind.as_str() {
+            "BelongsTo" if rel.nullable => Ty::Opt(Box::new(Ty::Model(rel.related.clone()))),
+            "BelongsTo" => Ty::Model(rel.related.clone()),
+            "HasOne" => Ty::Opt(Box::new(Ty::Model(rel.related.clone()))),
+            "HasMany" | "BelongsToMany" => Ty::Models(rel.related.clone()),
+            _ => return Err(Gap::Unsupported(format!("reading loaded {} relation", rel.kind))),
+        };
+        if rel.related != self.model.name {
+            self.uses.insert(format!("super::{}", rel.related));
+        }
+        let code = if ty.is_opt() { format!("(*{owner}.{})", rel.field) } else { format!("{owner}.{}", rel.field) };
+        Ok(V::place(code, ty))
+    }
+
+    fn call_signature(&mut self, sig: &Signature, args: Vec<V>) -> Lowered<V> {
+        if sig.receiver == Receiver::Mut {
+            return Err(Gap::Unsupported("call to a mutating method".into()));
+        }
+        let mut lowered = Vec::new();
+        for (v, (_, ty)) in args.into_iter().zip(&sig.params) {
+            let v = self.coerce(v, ty)?;
+            lowered.push(if *ty == Ty::StrRef || !ty.is_copy() { v.borrowed() } else { v.code.clone() });
+        }
+        let recv = if sig.receiver == Receiver::None { "Self::".to_string() } else { "self.".to_string() };
+        let mut code = format!("{recv}{}({})", sig.name, lowered.join(", "));
+        if sig.is_async {
+            self.is_async = true;
+            code.push_str(".await?");
+        }
+        Ok(V::new(code, sig.ret.clone()))
+    }
+
+    fn method(&mut self, recv: &Expr, name: &str, args: &[Arg]) -> Lowered<V> {
+        if matches!(recv, Expr::Var(v) if v == "this") {
+            self.this()?;
+            if let Some(rel) = self.model.relation(name) {
+                let related = self.schema.model(&rel.related).ok_or_else(|| Gap::Unbound(rel.related.clone()))?;
+                if !args.is_empty() {
+                    return Err(Gap::Unsupported("relation call with arguments".into()));
+                }
+                self.uses.insert(format!("super::{}", related.name));
+                return Ok(V::new(format!("self.{}()", rel.field), Ty::Query(related.name.clone())));
+            }
+            if self.model.is_raw_relation(name) {
+                return Err(Gap::Unbound(format!("{}::{name}() relation without a scaffold field", self.model.name)));
+            }
+            let Some(sig) = self.signatures.get(name).cloned() else {
+                return Err(Gap::Pending(format!("{}::{name}", self.model.name)));
+            };
+            let mut values = Vec::new();
+            for (arg, (_, ty)) in args.iter().zip(&sig.params) {
+                values.push(self.expr(&arg.value, Some(ty))?);
+            }
+            if args.len() != sig.params.len() {
+                return Err(Gap::Unsupported(format!("{name}() with default arguments")));
+            }
+            return self.call_signature(&sig, values);
+        }
+        let receiver = self.expr(recv, None)?;
+        match receiver.ty.clone() {
+            Ty::Query(model) => self.query_method(receiver, &model, name, args),
+            Ty::Zoned | Ty::Timestamp | Ty::Date => self.date_method(receiver, name, args),
+            Ty::Models(model) => self.collection_method(receiver, &model, name, args),
+            Ty::Other(t) if t == bind::REQUEST => {
+                let binding = bind::REQUEST_METHODS
+                    .iter()
+                    .find(|b| b.php == name)
+                    .ok_or_else(|| Gap::Unbound(format!("Request::{name}()")))?;
+                if args.len() != binding.args.len() {
+                    return Err(Gap::Unsupported(format!("Request::{name}() arity")));
+                }
+                let mut values = Vec::new();
+                for (arg, kind) in args.iter().zip(binding.args) {
+                    values.push(self.arg(&arg.value, *kind)?);
+                }
+                Ok(self.apply(binding, Some(&receiver), &values))
+            }
+            other => Err(Gap::Unbound(format!("{other}::{name}()"))),
+        }
+    }
+
+    fn collection_method(&mut self, receiver: V, model: &str, name: &str, args: &[Arg]) -> Lowered<V> {
+        let list = receiver.wrapped();
+        match (name, args) {
+            ("count", []) => Ok(V::new(format!("{list}.len()"), Ty::Int("usize"))),
+            ("isEmpty", []) => Ok(V::new(format!("{list}.is_empty()"), Ty::Bool)),
+            ("isNotEmpty", []) => Ok(V::op(format!("!{list}.is_empty()"), Ty::Bool)),
+            ("sum", [Arg { value: Expr::Closure(closure), .. }]) => {
+                let [param] = closure.params.as_slice() else {
+                    return Err(Gap::Unsupported("sum closure parameters".into()));
+                };
+                let Body::Expr(body) = &closure.body else {
+                    return Err(Gap::Unsupported("sum closure with statements".into()));
+                };
+                let item = ident(&param.name);
+                self.scopes.push(BTreeMap::new());
+                self.declare(&param.name, V::place(item.clone(), Ty::Model(model.to_owned())));
+                let value = self.expr(body, None);
+                self.scopes.pop();
+                let value = value?;
+                if !value.ty.is_number() {
+                    return Err(Gap::Untyped(format!("sum of {}", value.ty)));
+                }
+                let ty = value.ty.clone();
+                Ok(V::new(format!("{list}.iter().map(|{item}| {}).sum::<{ty}>()", value.code), ty))
+            }
+            ("sum", [Arg { value: Expr::Str(column), .. }]) => {
+                let info = self.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
+                let (field, ty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
+                if !ty.is_number() {
+                    return Err(Gap::Untyped(format!("sum of {ty}")));
+                }
+                let read = if ty.is_copy() { format!("m.{field}") } else { format!("&m.{field}") };
+                Ok(V::new(format!("{list}.iter().map(|m| {read}).sum::<{ty}>()"), ty))
+            }
+            _ => Err(Gap::Unbound(format!("Collection::{name}()"))),
+        }
+    }
+
+    fn date_method(&mut self, receiver: V, name: &str, args: &[Arg]) -> Lowered<V> {
+        if name == "format" {
+            let [Arg { value: Expr::Str(php), .. }] = args else {
+                return Err(Gap::Untyped("date format".into()));
+            };
+            let format = bind::date_format(php).ok_or_else(|| Gap::Unbound(format!("date format '{php}'")))?;
+            self.uses.insert("laravel::time::Dates as _".into());
+            return Ok(V::new(format!("{}.format({})", receiver.wrapped(), rust_string(&format)), Ty::Str));
+        }
+        if name.starts_with("sub") || name.starts_with("add") {
+            if let [arg] = args {
+                let amount = self.expr(&arg.value, Some(&Ty::Int("i64")))?;
+                if amount.ty == Ty::Duration && name.ends_with("Minutes") {
+                    let op = if name.starts_with("sub") { "-" } else { "+" };
+                    let base = if receiver.ty == Ty::Zoned && receiver.place {
+                        format!("&{}", receiver.code)
+                    } else {
+                        receiver.wrapped()
+                    };
+                    return Ok(V::op(format!("{base} {op} {}", amount.code), receiver.ty.clone()));
+                }
+            }
+        }
+        let binding = bind::DATE_METHODS
+            .iter()
+            .find(|b| b.php == name)
+            .ok_or_else(|| Gap::Unbound(format!("Carbon::{name}()")))?;
+        let receiver_ty = receiver.ty.clone();
+        let mut values = Vec::new();
+        for (arg, kind) in args.iter().zip(binding.args) {
+            let v = match kind {
+                bind::Arg::Same => {
+                    let v = self.expr(&arg.value, Some(&receiver_ty))?;
+                    self.coerce(v, &receiver_ty)?
+                }
+                _ => self.arg(&arg.value, *kind)?,
+            };
+            values.push(v);
+        }
+        if values.len() != binding.args.len() {
+            return Err(Gap::Unsupported(format!("Carbon::{name}() arity")));
+        }
+        Ok(self.apply(binding, Some(&receiver), &values))
+    }
+
+    fn apply(&mut self, binding: &Binding, receiver: Option<&V>, values: &[V]) -> V {
+        let mut code = binding.rust.to_owned();
+        if let Some(r) = receiver {
+            code = code.replace("{r}", &r.wrapped());
+        }
+        for (i, v) in values.iter().enumerate() {
+            let rendered = if binding.rust.contains(&format!("{{{i}}}.")) { v.wrapped() } else { v.code.clone() };
+            code = code.replace(&format!("{{{i}}}"), &rendered);
+        }
+        for u in binding.uses {
+            self.uses.insert((*u).to_owned());
+        }
+        let ty = binding.ret.ty(receiver.map(|r| &r.ty), values.first().map(|v| &v.ty));
+        let mut v = V::new(code, ty);
+        if binding.rust == "{r}" {
+            if let Some(r) = receiver {
+                v = r.clone();
+            }
+        }
+        if v.ty == Ty::StrRef && receiver.is_none() && values.first().is_some_and(|f| !f.place && f.ty == Ty::Str) {
+            v = V::new(format!("{}.to_owned()", v.code), Ty::Str);
+        }
+        v
+    }
+
+    fn arg(&mut self, e: &Expr, kind: bind::Arg) -> Lowered<V> {
+        match kind {
+            bind::Arg::Text => self.text(e),
+            bind::Arg::Int => {
+                let v = self.expr(e, Some(&Ty::Int("i64")))?;
+                match v.ty {
+                    Ty::Int(_) => Ok(v),
+                    other => Err(Gap::Untyped(format!("{other} where an integer is expected"))),
+                }
+            }
+            bind::Arg::Num => {
+                let v = self.expr(e, None)?;
+                if v.ty.is_number() { Ok(v) } else { Err(Gap::Untyped(format!("{} where a number is expected", v.ty))) }
+            }
+            bind::Arg::Same => self.expr(e, None),
+        }
+    }
+
+    fn static_call(&mut self, class: &str, method: &str, args: &[Arg]) -> Lowered<V> {
+        let short = class.trim_start_matches('\\').rsplit('\\').next().unwrap_or(class);
+        if let Some(binding) = bind::STATICS.iter().find(|b| b.php == format!("{short}::{method}")) {
+            if args.len() != binding.args.len() {
+                return Err(Gap::Unsupported(format!("{short}::{method}() arity")));
+            }
+            let mut values = Vec::new();
+            for (arg, kind) in args.iter().zip(binding.args) {
+                values.push(self.arg(&arg.value, *kind)?);
+            }
+            return Ok(self.apply(binding, None, &values));
+        }
+        if short == "Str" && method == "startsWith" {
+            let [subject, prefixes] = args else { return Err(Gap::Unsupported("Str::startsWith arity".into())) };
+            let subject = self.text(&subject.value)?;
+            return self.any_of(&subject, &prefixes.value, "starts_with");
+        }
+        if let Some(model) = self.model_named(class) {
+            if matches!(class, "self" | "static") || model.name != self.model.name || short == self.model.name {
+                if let Some(sig) = self.signatures.get(method).filter(|s| s.receiver == Receiver::None && model.name == self.model.name).cloned() {
+                    let mut values = Vec::new();
+                    for (arg, (_, ty)) in args.iter().zip(&sig.params) {
+                        values.push(self.expr(&arg.value, Some(ty))?);
+                    }
+                    return self.call_signature(&sig, values);
+                }
+                let path = self.model_path(model);
+                let base = V::new(format!("{path}::query()"), Ty::Query(model.name.clone()));
+                if method == "query" && args.is_empty() {
+                    return Ok(base);
+                }
+                if method == "find" {
+                    let [arg] = args else { return Err(Gap::Unsupported("find() arity".into())) };
+                    let key_ty = model.key_ty();
+                    let key = self.expr(&arg.value, Some(&key_ty))?;
+                    let key = self.coerce(key, &key_ty)?;
+                    self.is_async = true;
+                    return Ok(V::new(format!("{path}::find({}).await?", key.code), Ty::Opt(Box::new(Ty::Model(model.name.clone())))));
+                }
+                return self.query_method(base, &model.name, method, args);
+            }
+        }
+        Err(Gap::Unbound(format!("{short}::{method}()")))
+    }
+
+    fn any_of(&mut self, subject: &V, list: &Expr, method: &str) -> Lowered<V> {
+        let items = match list {
+            Expr::Array(items) => items.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>(),
+            other => vec![other.clone()],
+        };
+        let mut lits = Vec::new();
+        for item in &items {
+            match item {
+                Expr::Str(s) => lits.push(rust_string(s)),
+                _ => return Err(Gap::Untyped("non-literal needle list".into())),
+            }
+        }
+        if let [single] = lits.as_slice() {
+            return Ok(V::new(format!("{}.{method}({single})", subject.wrapped()), Ty::Bool));
+        }
+        Ok(V::new(
+            format!("[{}].iter().any(|p| {}.{method}(p))", lits.join(", "), subject.wrapped()),
+            Ty::Bool,
+        ))
+    }
+
+    fn class_const(&mut self, class: &str, name: &str) -> Lowered<V> {
+        let model = self.model_named(class).ok_or_else(|| Gap::Unbound(format!("{class}::{name}")))?;
+        let (ty, _) = model
+            .consts
+            .get(name)
+            .cloned()
+            .ok_or_else(|| Gap::Unbound(format!("{class}::{name}")))?;
+        let path = self.model_path(model);
+        Ok(V::new(format!("{path}::{name}"), ty))
+    }
+
+    fn call(&mut self, name: &str, args: &[Arg], want: Option<&Ty>) -> Lowered<V> {
+        let lower = name.to_ascii_lowercase();
+        if let Some(binding) = bind::FUNCTIONS.iter().find(|b| b.php == lower) {
+            if args.len() != binding.args.len() {
+                return Err(Gap::Unsupported(format!("{name}() arity")));
+            }
+            let mut values = Vec::new();
+            for (arg, kind) in args.iter().zip(binding.args) {
+                values.push(self.arg(&arg.value, *kind)?);
+            }
+            return Ok(self.apply(binding, None, &values));
+        }
+        match lower.as_str() {
+            "config" => {
+                let Some(Arg { value: Expr::Str(key), .. }) = args.first() else {
+                    return Err(Gap::Untyped("config() with a computed key".into()));
+                };
+                let (code, ty) = bind::config(key).ok_or_else(|| Gap::Unbound(format!("config('{key}')")))?;
+                Ok(V::op(code, ty))
+            }
+            "is_null" => {
+                let [arg] = args else { return Err(Gap::Unsupported("is_null arity".into())) };
+                let v = self.expr(&arg.value, None)?;
+                match v.ty {
+                    Ty::Opt(_) => Ok(V::new(format!("{}.is_none()", v.wrapped()), Ty::Bool)),
+                    other => Err(Gap::Untyped(format!("is_null on {other}"))),
+                }
+            }
+            "empty" => {
+                let [arg] = args else { return Err(Gap::Unsupported("empty arity".into())) };
+                let v = self.expr(&arg.value, None)?;
+                let t = self.truthy(&v)?;
+                Ok(V::op(format!("!{}", paren(&t)), Ty::Bool))
+            }
+            "in_array" => {
+                let [needle, list, ..] = args else { return Err(Gap::Unsupported("in_array arity".into())) };
+                self.in_array(&needle.value, &list.value)
+            }
+            "substr" | "mb_substr" => {
+                let (subject, start, len) = match args {
+                    [s, b, l] => (s, b, Some(l)),
+                    [s, b] => (s, b, None),
+                    _ => return Err(Gap::Unsupported("substr arity".into())),
+                };
+                if !matches!(start.value, Expr::Int(0)) {
+                    return Err(Gap::Unsupported("substr with a non-zero start".into()));
+                }
+                let s = self.text(&subject.value)?;
+                let Some(len) = len else { return Ok(s) };
+                let n = self.arg(&len.value, bind::Arg::Int)?;
+                self.uses.insert("laravel::str::Str as _".into());
+                let code = format!("{}.take({})", s.wrapped(), n.code);
+                Ok(if s.place || s.ty == Ty::StrRef && s.atom { V::new(code, Ty::StrRef) } else { V::new(format!("{code}.to_owned()"), Ty::Str) })
+            }
+            "str_replace" => {
+                let [search, replace, subject] = args else { return Err(Gap::Unsupported("str_replace arity".into())) };
+                let subject = self.text(&subject.value)?;
+                let replace = self.text(&replace.value)?;
+                let searches = match &search.value {
+                    Expr::Array(items) => items.iter().map(|(_, v)| v.clone()).collect(),
+                    other => vec![other.clone()],
+                };
+                let mut chars = Vec::new();
+                for s in &searches {
+                    match s {
+                        Expr::Str(s) if s.chars().count() == 1 => chars.push(format!("{:?}", s.chars().next().unwrap_or_default())),
+                        _ => return Err(Gap::Untyped("str_replace search list".into())),
+                    }
+                }
+                let pattern = if let [one] = chars.as_slice() { one.clone() } else { format!("[{}]", chars.join(", ")) };
+                Ok(V::new(format!("{}.replace({pattern}, {})", subject.wrapped(), replace.code), Ty::Str))
+            }
+            "preg_match" => {
+                let [pattern, subject] = args else { return Err(Gap::Unsupported("preg_match with matches".into())) };
+                let Expr::Str(pattern) = &pattern.value else { return Err(Gap::Untyped("computed regex".into())) };
+                let (words, insensitive) = literal_alternatives(pattern)
+                    .ok_or_else(|| Gap::Unbound(format!("preg_match('{pattern}')")))?;
+                let subject = self.text(&subject.value)?;
+                let mut haystack = if insensitive { format!("{}.to_lowercase()", subject.wrapped()) } else { subject.code.clone() };
+                if insensitive && self.written.is_empty() {
+                    if let Some(field) = subject.code.strip_prefix("self.").and_then(|f| f.split('.').next()) {
+                        let local = format!("{field}_lowercase");
+                        if !self.hoisted.iter().any(|(l, _)| *l == local) {
+                            self.hoisted.push((local.clone(), haystack.clone()));
+                        }
+                        haystack = local;
+                    }
+                }
+                let words: Vec<String> = words.iter().map(|w| rust_string(&if insensitive { w.to_lowercase() } else { w.clone() })).collect();
+                if let [word] = words.as_slice() {
+                    return Ok(V::new(format!("{haystack}.contains({word})"), Ty::Bool));
+                }
+                Ok(V::new(format!("[{}].iter().any(|w| {haystack}.contains(w))", words.join(", ")), Ty::Bool))
+            }
+            "round" => {
+                let v = self.expr(&args.first().ok_or_else(|| Gap::Unsupported("round arity".into()))?.value, Some(&Ty::Float))?;
+                let v = self.coerce(v, &Ty::Float)?;
+                match args.get(1).map(|a| &a.value) {
+                    None | Some(Expr::Int(0)) => Ok(V::new(format!("{}.round()", v.wrapped()), Ty::Float)),
+                    Some(Expr::Int(n)) => {
+                        let scale = format!("1e{n}");
+                        Ok(V::op(format!("({} * {scale}).round() / {scale}", v.wrapped()), Ty::Float))
+                    }
+                    _ => Err(Gap::Untyped("round precision".into())),
+                }
+            }
+            "max" | "min" => {
+                let [a, b] = args else { return Err(Gap::Unsupported(format!("{name} arity"))) };
+                let a = self.expr(&a.value, want)?;
+                let b = self.expr(&b.value, Some(&a.ty))?;
+                let (a, b) = self.unify_numbers(a, b)?;
+                Ok(V::new(format!("{}.{lower}({})", a.wrapped(), b.code), a.ty))
+            }
+            _ => Err(Gap::Unbound(format!("{name}()"))),
+        }
+    }
+
+    fn in_array(&mut self, needle: &Expr, list: &Expr) -> Lowered<V> {
+        let Expr::Array(items) = list else { return Err(Gap::Untyped("in_array over a computed list".into())) };
+        let v = self.expr(needle, None)?;
+        let mut lits = Vec::new();
+        for (_, item) in items {
+            let lit = self.expr(item, Some(v.ty.base()))?;
+            if !matches!(item, Expr::Str(_) | Expr::Int(_) | Expr::Float(_) | Expr::Bool(_)) {
+                let lit = self.coerce(lit, v.ty.base())?;
+                lits.push(lit.code);
+                continue;
+            }
+            lits.push(lit.code);
+        }
+        let list = format!("[{}]", lits.join(", "));
+        match &v.ty {
+            Ty::Str => Ok(V::new(format!("{list}.contains(&{}.as_str())", v.wrapped()), Ty::Bool)),
+            Ty::StrRef => Ok(V::new(format!("{list}.contains(&{})", v.code), Ty::Bool)),
+            Ty::Opt(inner) if **inner == Ty::Str => Ok(V::new(
+                format!("{}.as_deref().is_some_and(|v| {list}.contains(&v))", v.wrapped()),
+                Ty::Bool,
+            )),
+            Ty::Int(_) | Ty::Bool => Ok(V::new(format!("{list}.contains(&{})", v.code), Ty::Bool)),
+            other => Err(Gap::Untyped(format!("in_array on {other}"))),
+        }
+    }
+
+    fn query_method(&mut self, builder: V, model: &str, name: &str, args: &[Arg]) -> Lowered<V> {
+        let info = self.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
+        if let Some((_, rust)) = bind::ELOQUENT_TERMINALS.iter().find(|(php, _)| *php == name) {
+            if !args.is_empty() {
+                return Err(Gap::Unsupported(format!("{name}() with arguments")));
+            }
+            self.is_async = true;
+            let ty = match *rust {
+                "first" => Ty::Opt(Box::new(Ty::Model(model.to_owned()))),
+                "first_or_fail" => Ty::Model(model.to_owned()),
+                "get" => Ty::Models(model.to_owned()),
+                "count" => Ty::Int("u64"),
+                _ => Ty::Bool,
+            };
+            let sep = if builder.code.contains('\n') { "\n    ." } else { "." };
+            let code = format!("{}{sep}{rust}().await?", builder.code);
+            return Ok(if name == "doesntExist" { V::op(format!("!{code}"), ty) } else { V::new(code, ty) });
+        }
+        let path = self.model_path(info);
+        let filter = |cond: String| V::new(format!("{}\n    .filter({})", builder.code, strip_outer(&cond)), Ty::Query(model.to_owned()));
+        match name {
+            "where" | "whereNull" | "whereNotNull" | "whereIn" | "whereNotIn" => {
+                let cond = self.condition(info, &path, name, args)?;
+                Ok(filter(cond))
+            }
+            "orderBy" | "orderByDesc" | "latest" | "oldest" => {
+                let column = match args.first().map(|a| &a.value) {
+                    Some(Expr::Str(c)) => c.clone(),
+                    None if matches!(name, "latest" | "oldest") => "created_at".into(),
+                    _ => return Err(Gap::Untyped(format!("{name} column"))),
+                };
+                let (field, _) = info.field(&column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
+                let desc = match (name, args.get(1).map(|a| &a.value)) {
+                    ("orderByDesc" | "latest", _) => true,
+                    (_, Some(Expr::Str(d))) => d.eq_ignore_ascii_case("desc"),
+                    _ => false,
+                };
+                let order = if desc { format!("{path}::{field}.desc()") } else { format!("{path}::{field}") };
+                Ok(V::new(format!("{}\n    .order_by({order})", builder.code), Ty::Query(model.to_owned())))
+            }
+            _ => Err(Gap::Unbound(format!("Builder::{name}()"))),
+        }
+    }
+
+    fn condition(&mut self, info: &ModelInfo, path: &str, name: &str, args: &[Arg]) -> Lowered<String> {
+        if let ("where", [Arg { value: Expr::Closure(closure), .. }]) = (name, args) {
+            let [param] = closure.params.as_slice() else { return Err(Gap::Unsupported("where closure parameters".into())) };
+            let chain = match &closure.body {
+                Body::Expr(e) => (**e).clone(),
+                Body::Block(stmts) => match stmts.as_slice() {
+                    [Stmt::Expr(e)] | [Stmt::Return(Some(e))] => e.clone(),
+                    _ => return Err(Gap::Unsupported("where closure with statements".into())),
+                },
+            };
+            return self.fold(info, path, &param.name, &chain);
+        }
+        let column = match args.first().map(|a| &a.value) {
+            Some(Expr::Str(c)) => c.clone(),
+            _ => return Err(Gap::Untyped(format!("{name} column"))),
+        };
+        let column = column.rsplit('.').next().unwrap_or(&column).to_owned();
+        let (field, ty) = info
+            .field(&column)
+            .ok_or_else(|| Gap::Unbound(format!("{}::${column}", info.name)))?;
+        let col = format!("{path}::{field}");
+        match name {
+            "whereNull" | "whereNotNull" => {
+                if !ty.is_opt() {
+                    return Err(Gap::Untyped(format!("{name} on non-null column {column}")));
+                }
+                Ok(format!("{col}.{}()", if name == "whereNull" { "is_null" } else { "is_not_null" }))
+            }
+            "whereIn" | "whereNotIn" => {
+                let Some(Arg { value: Expr::Array(items), .. }) = args.get(1) else {
+                    return Err(Gap::Untyped(format!("{name} over a computed list")));
+                };
+                let mut values = Vec::new();
+                for (_, item) in items {
+                    let v = self.expr(item, Some(ty.base()))?;
+                    values.push(self.column_value(v, &ty, &column)?);
+                }
+                Ok(format!("{col}.{}([{}])", if name == "whereIn" { "is_in" } else { "is_not_in" }, values.join(", ")))
+            }
+            _ => {
+                let (op, value) = match args {
+                    [_, value] => ("=".to_owned(), value),
+                    [_, Arg { value: Expr::Str(op), .. }, value] => (op.clone(), value),
+                    _ => return Err(Gap::Untyped("where operator".into())),
+                };
+                let method = match op.as_str() {
+                    "=" | "==" => "eq",
+                    "!=" | "<>" => "ne",
+                    "<" => "lt",
+                    "<=" => "le",
+                    ">" => "gt",
+                    ">=" => "ge",
+                    "like" => "like",
+                    other => return Err(Gap::Unbound(format!("where operator '{other}'"))),
+                };
+                if matches!(value.value, Expr::Null) {
+                    return Ok(format!("{col}.{}()", if method == "eq" { "is_null" } else { "is_not_null" }));
+                }
+                self.refine_param(&value.value, &ty);
+                let v = self.expr(&value.value, Some(ty.base()))?;
+                let v = self.column_value(v, &ty, &column)?;
+                Ok(format!("{col}.{method}({v})"))
+            }
+        }
+    }
+
+    fn refine_param(&mut self, value: &Expr, column: &Ty) {
+        let Expr::Var(name) = value else { return };
+        let Some(param) = self.params.iter_mut().find(|p| &p.php == name) else { return };
+        let base = column.base().clone();
+        match (&param.ty, &base) {
+            (Ty::Infer, _) => {
+                param.ty = base;
+                param.refined = true;
+            }
+            (Ty::StrRef, Ty::Ulid | Ty::Uuid) => {
+                param.ty = base;
+                param.refined = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn column_value(&mut self, v: V, column: &Ty, name: &str) -> Lowered<String> {
+        let base = column.base();
+        let ok = match (&v.ty, base) {
+            (a, b) if a == b => true,
+            (Ty::StrRef, Ty::Str) => true,
+            (Ty::Zoned, Ty::Timestamp) => true,
+            (Ty::Int(_), Ty::Int(_)) => true,
+            (Ty::Opt(inner), b) if &**inner == b && column.is_opt() => true,
+            _ => false,
+        };
+        if !ok {
+            return Err(Gap::Untyped(format!("{} compared with column {name} ({column})", v.ty)));
+        }
+        Ok(v.borrowed())
+    }
+
+    fn fold(&mut self, info: &ModelInfo, path: &str, var: &str, chain: &Expr) -> Lowered<String> {
+        let mut calls = Vec::new();
+        let mut cursor = chain;
+        loop {
+            match cursor {
+                Expr::Method(recv, name, args) => {
+                    calls.push((name.clone(), args.clone()));
+                    cursor = recv;
+                }
+                Expr::Var(v) if v == var => break,
+                _ => return Err(Gap::Unsupported("where closure that is not a condition chain".into())),
+            }
+        }
+        calls.reverse();
+        let mut out = String::new();
+        let terms = calls.len();
+        for (i, (name, args)) in calls.iter().enumerate() {
+            let (or, base) = match name.strip_prefix("orWhere") {
+                Some(rest) => (true, format!("where{rest}")),
+                None => (false, name.clone()),
+            };
+            let term = self.condition(info, path, &base, args)?;
+            let term = if terms > 1 && term.contains(" | ") { format!("({term})") } else { term };
+            if i == 0 {
+                out = term;
+            } else {
+                out = format!("{out} {} {term}", if or { "|" } else { "&" });
+            }
+        }
+        if out.contains(" | ") || out.contains(" & ") {
+            Ok(format!("({out})"))
+        } else {
+            Ok(out)
+        }
+    }
+
+    fn binary(&mut self, op: &str, l: &Expr, r: &Expr, want: Option<&Ty>) -> Lowered<V> {
+        match op {
+            "." => {
+                let mut parts = Vec::new();
+                flatten_concat(l, &mut parts);
+                flatten_concat(r, &mut parts);
+                let mut format = String::new();
+                let mut args = Vec::new();
+                for part in parts {
+                    match part {
+                        Expr::Str(s) => format.push_str(&s.replace('{', "{{").replace('}', "}}")),
+                        other => {
+                            let v = self.expr(&other, Some(&Ty::Str))?;
+                            let shown = self.display(&v)?;
+                            if shown.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                                format.push_str(&format!("{{{shown}}}"));
+                            } else {
+                                format.push_str("{}");
+                                args.push(shown);
+                            }
+                        }
+                    }
+                }
+                Ok(V::new(format_call(&format, &args), Ty::Str))
+            }
+            "&&" | "||" | "and" | "or" => {
+                let a = self.expr(l, Some(&Ty::Bool))?;
+                let b = self.expr(r, Some(&Ty::Bool))?;
+                let and = op == "&&" || op == "and";
+                let (ta, tb) = (self.truthy(&a)?, self.truthy(&b)?);
+                let identity = if and { "true" } else { "false" };
+                if ta == identity {
+                    return Ok(V { code: tb, ty: Ty::Bool, atom: b.atom, place: false });
+                }
+                if tb == identity {
+                    return Ok(V { code: ta, ty: Ty::Bool, atom: a.atom, place: false });
+                }
+                let rust = if and { "&&" } else { "||" };
+                Ok(V::op(format!("{ta} {rust} {tb}"), Ty::Bool))
+            }
+            "===" | "==" | "!==" | "!=" | "<>" | "<" | "<=" | ">" | ">=" => self.compare(op, l, r),
+            "??" => {
+                let a = self.expr(l, None)?;
+                let Ty::Opt(inner) = a.ty.clone() else { return Err(Gap::Untyped(format!("?? on {}", a.ty))) };
+                let want_inner = if *inner == Ty::Str { Ty::StrRef } else { (*inner).clone() };
+                let b = self.expr(r, Some(&want_inner))?;
+                if *inner == Ty::Str && b.ty == Ty::StrRef {
+                    return Ok(V::new(format!("{}.as_deref().unwrap_or({})", a.wrapped(), b.code), Ty::StrRef));
+                }
+                let b = self.coerce(b, &inner)?;
+                let src = if a.place && !a.ty.is_copy() { format!("{}.clone()", a.code) } else { a.wrapped() };
+                let fallback = if inner.is_copy() { b.code.clone() } else { b.owned() };
+                Ok(V::new(format!("{src}.unwrap_or({fallback})"), *inner))
+            }
+            "+" | "-" | "*" | "/" | "%" => {
+                let a = self.expr(l, want)?;
+                let b = self.expr(r, Some(&a.ty.clone()))?;
+                let a = if matches!(l, Expr::Int(_)) { self.expr(l, Some(&b.ty.clone()))? } else { a };
+                let (a, b) = self.unify_numbers(a, b)?;
+                if op == "/" && matches!(a.ty, Ty::Int(_)) {
+                    return Ok(V::op(format!("{} as f64 / {} as f64", a.wrapped(), b.wrapped()), Ty::Float));
+                }
+                let ty = a.ty.clone();
+                let right = if ty == Ty::Decimal { b.borrowed() } else { b.wrapped() };
+                let left = if ty == Ty::Decimal { a.borrowed() } else { a.wrapped() };
+                Ok(V::op(format!("{left} {op} {right}"), ty))
+            }
+            other => Err(Gap::Unsupported(format!("operator {other}"))),
+        }
+    }
+
+    fn unify_numbers(&mut self, a: V, b: V) -> Lowered<(V, V)> {
+        match (&a.ty, &b.ty) {
+            (x, y) if x == y && x.is_number() => Ok((a, b)),
+            (Ty::Int(_), Ty::Int(_)) => {
+                let cast = |v: V| if v.ty == Ty::Int("i64") { v } else { V::op(format!("{} as i64", v.wrapped()), Ty::Int("i64")) };
+                Ok((cast(a), cast(b)))
+            }
+            (Ty::Int(_), Ty::Float) => Ok((V::op(format!("{} as f64", a.wrapped()), Ty::Float), b)),
+            (Ty::Decimal, Ty::Int(_)) => {
+                let b = V::new(format!("laravel::numeric::Decimal::from({})", b.code), Ty::Decimal);
+                Ok((a, b))
+            }
+            (Ty::Int(_), Ty::Decimal) => Ok((V::new(format!("laravel::numeric::Decimal::from({})", a.code), Ty::Decimal), b)),
+            (Ty::Float, Ty::Int(_)) => {
+                let b = V::op(format!("{} as f64", b.wrapped()), Ty::Float);
+                Ok((a, b))
+            }
+            (x, y) => Err(Gap::Untyped(format!("arithmetic on {x} and {y}"))),
+        }
+    }
+
+    fn compare(&mut self, op: &str, l: &Expr, r: &Expr) -> Lowered<V> {
+        let negate = matches!(op, "!==" | "!=" | "<>");
+        if matches!(r, Expr::Null) || matches!(l, Expr::Null) {
+            let side = if matches!(r, Expr::Null) { l } else { r };
+            let v = self.expr(side, None)?;
+            if !v.ty.is_opt() && v.place {
+                return Ok(V::new(if negate { "true" } else { "false" }, Ty::Bool));
+            }
+            if !v.ty.is_opt() {
+                return Err(Gap::Untyped(format!("{} compared with null", v.ty)));
+            }
+            return Ok(V::new(format!("{}.{}()", v.wrapped(), if negate { "is_some" } else { "is_none" }), Ty::Bool));
+        }
+        let a = self.expr(l, None)?;
+        let b = self.expr(r, Some(&a.ty.clone()))?;
+        let a = if matches!(l, Expr::Int(_) | Expr::Str(_)) { self.expr(l, Some(&b.ty.clone()))? } else { a };
+        let rust = match op {
+            "===" | "==" => "==",
+            "!==" | "!=" | "<>" => "!=",
+            other => other,
+        };
+        let ordering = !matches!(rust, "==" | "!=");
+        match (&a.ty, &b.ty) {
+            (Ty::Opt(inner), other) | (other, Ty::Opt(inner)) if !ordering && inner.base() == other.base() || (matches!(**inner, Ty::Str) && *other == Ty::StrRef) => {
+                let (opt, plain) = if a.ty.is_opt() { (&a, &b) } else { (&b, &a) };
+                let opt_code = if matches!(**inner, Ty::Str) { format!("{}.as_deref()", opt.wrapped()) } else { opt.wrapped() };
+                Ok(V::op(format!("{opt_code} {rust} Some({})", plain.code), Ty::Bool))
+            }
+            (x, y) if x == y && !matches!(x, Ty::Opt(_) | Ty::Models(_) | Ty::Query(_) | Ty::Json) => {
+                Ok(V::op(format!("{} {rust} {}", a.wrapped(), b.wrapped()), Ty::Bool))
+            }
+            (x, y) if x.is_str() && y.is_str() => Ok(V::op(format!("{} {rust} {}", a.wrapped(), b.wrapped()), Ty::Bool)),
+            (Ty::Timestamp, Ty::Zoned) => Ok(V::op(format!("{} {rust} {}.timestamp()", a.wrapped(), b.wrapped()), Ty::Bool)),
+            (Ty::Zoned, Ty::Timestamp) => Ok(V::op(format!("{}.timestamp() {rust} {}", a.wrapped(), b.wrapped()), Ty::Bool)),
+            (x, y) if x.is_number() && y.is_number() => {
+                let (a, b) = self.unify_numbers(a, b)?;
+                Ok(V::op(format!("{} {rust} {}", a.wrapped(), b.wrapped()), Ty::Bool))
+            }
+            (x, y) => Err(Gap::Untyped(format!("comparison of {x} with {y}"))),
+        }
+    }
+
+    fn match_expr(&mut self, subject: &Expr, arms: &[(Vec<Expr>, Expr)], default: Option<&Expr>, want: Option<&Ty>) -> Lowered<V> {
+        let Some(default) = default else {
+            return Err(Gap::Unsupported("match without a default arm".into()));
+        };
+        let s = self.expr(subject, None)?;
+        let (scrutinee, wrap) = match &s.ty {
+            Ty::Str => (format!("{}.as_str()", s.wrapped()), false),
+            Ty::StrRef | Ty::Int(_) | Ty::Bool => (s.code.clone(), false),
+            Ty::Opt(inner) if matches!(**inner, Ty::Str) => (format!("{}.as_deref()", s.wrapped()), true),
+            Ty::Opt(inner) if matches!(**inner, Ty::Int(_)) => (s.code.clone(), true),
+            other => return Err(Gap::Untyped(format!("match over {other}"))),
+        };
+        let mut values = Vec::new();
+        let mut patterns = Vec::new();
+        for (conditions, value) in arms {
+            let mut alts = Vec::new();
+            for c in conditions {
+                let lit = match c {
+                    Expr::Str(t) => rust_string(t),
+                    Expr::Int(n) => n.to_string(),
+                    Expr::Bool(b) => b.to_string(),
+                    _ => return Err(Gap::Untyped("match arm that is not a literal".into())),
+                };
+                alts.push(if wrap { format!("Some({lit})") } else { lit });
+            }
+            patterns.push(alts.join(" | "));
+            values.push(self.expr(value, want)?);
+        }
+        let mut fallback = self.expr(default, values.first().map(|v| v.ty.clone()).as_ref().or(want))?;
+        let mut ty = fallback.ty.clone();
+        for v in &values {
+            if v.ty != ty {
+                if v.ty.is_number() && ty.is_number() {
+                    let (_, unified) = self.unify_numbers(v.clone(), fallback.clone())?;
+                    ty = unified.ty.clone();
+                    fallback = unified;
+                } else {
+                    return Err(Gap::Untyped(format!("match arms of {} and {ty}", v.ty)));
+                }
+            }
+        }
+        let mut code = format!("match {scrutinee} {{\n");
+        for (pattern, v) in patterns.iter().zip(&values) {
+            let v = self.coerce(v.clone(), &ty)?;
+            code.push_str(&format!("    {pattern} => {},\n", v.owned()));
+        }
+        code.push_str(&format!("    _ => {},\n}}", fallback.owned()));
+        Ok(V::new(code, ty))
+    }
+
+    fn unary(&mut self, op: &str, inner: &Expr) -> Lowered<V> {
+        match op {
+            "!" => {
+                let v = self.expr(inner, Some(&Ty::Bool))?;
+                let t = self.truthy(&v)?;
+                Ok(V::op(format!("!{}", paren(&t)), Ty::Bool))
+            }
+            "-" => {
+                let v = self.expr(inner, None)?;
+                if !v.ty.is_number() {
+                    return Err(Gap::Untyped(format!("negation of {}", v.ty)));
+                }
+                Ok(V::op(format!("-{}", v.wrapped()), v.ty))
+            }
+            other => Err(Gap::Unsupported(format!("unary {other}"))),
+        }
+    }
+
+    fn ternary(&mut self, c: &Expr, then: &Expr, otherwise: &Expr, want: Option<&Ty>) -> Lowered<V> {
+        let cond = self.expr(c, Some(&Ty::Bool))?;
+        let cond = self.truthy(&cond)?;
+        let a = self.expr(then, want)?;
+        let b = self.expr(otherwise, Some(&a.ty.clone()))?;
+        let (a, b) = if want == Some(&Ty::Str) && a.ty != b.ty {
+            let (sa, sb) = (self.display(&a)?, self.display(&b)?);
+            (V::new(format!("{sa}.to_string()"), Ty::Str), V::new(format!("{sb}.to_string()"), Ty::Str))
+        } else {
+            self.unify(a, b)?
+        };
+        Ok(V::op(format!("if {cond} {{ {} }} else {{ {} }}", a.code, b.code), a.ty))
+    }
+
+    fn elvis(&mut self, c: &Expr, otherwise: &Expr, want: Option<&Ty>) -> Lowered<V> {
+        let a = self.expr(c, want)?;
+        let b = self.expr(otherwise, None)?;
+        let filter = |t: &str| t.to_owned();
+        match (&a.ty, &b.ty) {
+            (Ty::Str, Ty::Str | Ty::StrRef) | (Ty::StrRef, Ty::StrRef) => {
+                let value = if a.place { format!("{}.clone()", a.code) } else { a.code.clone() };
+                let fallback = if a.ty == Ty::Str { b.owned() } else { b.code.clone() };
+                Ok(V::new(
+                    format!("Some({value}).filter(|v| {}).unwrap_or_else(|| {fallback})", filter("!v.is_empty() && v != \"0\"")),
+                    a.ty.clone(),
+                ))
+            }
+            (Ty::Opt(inner), _) if **inner == Ty::Str && b.ty.is_str() => Ok(V::new(
+                format!(
+                    "{}.as_deref().filter(|v| !v.is_empty() && *v != \"0\").unwrap_or({})",
+                    a.wrapped(),
+                    if b.ty == Ty::Str { format!("&{}", b.code) } else { b.code.clone() }
+                ),
+                Ty::StrRef,
+            )),
+            (Ty::Str, Ty::Int(_)) if want == Some(&Ty::Str) => {
+                let value = if a.place { format!("{}.clone()", a.code) } else { a.code.clone() };
+                Ok(V::new(
+                    format!("Some({value}).filter(|v| !v.is_empty() && v != \"0\").unwrap_or_else(|| {}.to_string())", b.wrapped()),
+                    Ty::Str,
+                ))
+            }
+            (Ty::Opt(inner), Ty::Int(_)) if **inner == Ty::Str && want == Some(&Ty::Str) => Ok(V::new(
+                format!(
+                    "{}.clone().filter(|v| !v.is_empty() && v != \"0\").unwrap_or_else(|| {}.to_string())",
+                    a.wrapped(),
+                    b.wrapped()
+                ),
+                Ty::Str,
+            )),
+            (x, y) => Err(Gap::Untyped(format!("?: over {x} and {y}"))),
+        }
+    }
+
+    fn cast(&mut self, ty: &str, inner: &Expr) -> Lowered<V> {
+        let want = match ty {
+            "string" => Ty::Str,
+            "int" | "integer" => Ty::Int("i64"),
+            "float" | "double" => Ty::Float,
+            "bool" | "boolean" => Ty::Bool,
+            other => return Err(Gap::Unsupported(format!("({other}) cast"))),
+        };
+        let v = self.expr(inner, Some(&want))?;
+        match (&want, &v.ty) {
+            (a, b) if a == b => Ok(v),
+            (Ty::Str, _) => {
+                let t = self.text(inner)?;
+                Ok(V::new(t.owned(), Ty::Str))
+            }
+            (Ty::Float, Ty::Int(_)) => Ok(V::op(format!("{} as f64", v.wrapped()), Ty::Float)),
+            (Ty::Float, Ty::Decimal) => Ok(V::new(format!("{}.to_f64().unwrap_or_default()", v.wrapped()), Ty::Float)),
+            (Ty::Int(_), Ty::Float) => Ok(V::op(format!("{} as i64", v.wrapped()), Ty::Int("i64"))),
+            (Ty::Int(_), Ty::Int(_)) => Ok(V::op(format!("{} as i64", v.wrapped()), Ty::Int("i64"))),
+            (Ty::Bool, _) => Ok(V::op(self.truthy(&v)?, Ty::Bool)),
+            (a, b) => Err(Gap::Untyped(format!("({a}) cast of {b}"))),
+        }
+    }
+
+    fn unify(&mut self, a: V, b: V) -> Lowered<(V, V)> {
+        match (&a.ty, &b.ty) {
+            (x, y) if x == y => Ok((a, b)),
+            (Ty::Str, Ty::StrRef) => {
+                let b = V::new(b.owned(), Ty::Str);
+                Ok((a, b))
+            }
+            (Ty::StrRef, Ty::Str) => Ok((V::new(a.owned(), Ty::Str), b)),
+            (x, y) if x.is_number() && y.is_number() => self.unify_numbers(a, b),
+            (x, y) => Err(Gap::Untyped(format!("branches of {x} and {y}"))),
+        }
+    }
+
+    pub fn coerce(&mut self, v: V, to: &Ty) -> Lowered<V> {
+        match (&v.ty, to) {
+            (a, b) if a == b => Ok(v),
+            (Ty::StrRef, Ty::Str) => Ok(V::new(v.owned(), Ty::Str)),
+            (Ty::Str, Ty::StrRef) => Ok(V { ty: Ty::StrRef, code: if v.place { v.code.clone() } else { v.code.clone() }, ..v }),
+            (Ty::Zoned, Ty::Timestamp) => Ok(V::new(format!("{}.timestamp()", v.wrapped()), Ty::Timestamp)),
+            (Ty::Int(_), Ty::Int(k)) => Ok(V::op(format!("{} as {k}", v.wrapped()), Ty::Int(k))),
+            (Ty::Int(_), Ty::Float) => Ok(V::op(format!("{} as f64", v.wrapped()), Ty::Float)),
+            (_, Ty::Opt(inner)) if !v.ty.is_opt() => {
+                let inner_v = self.coerce(v, inner)?;
+                Ok(V::new(format!("Some({})", inner_v.owned()), to.clone()))
+            }
+            (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::StrRef && **b == Ty::Str => Ok(V::new(v.owned(), to.clone())),
+            (_, Ty::Infer) => Ok(v),
+            (a, b) => Err(Gap::Untyped(format!("{a} where {b} is expected"))),
+        }
+    }
+
+    pub fn truthy(&mut self, v: &V) -> Lowered<String> {
+        Ok(match &v.ty {
+            Ty::Bool => v.code.clone(),
+            Ty::Int(_) => format!("{} != 0", v.wrapped()),
+            Ty::Float => format!("{} != 0.0", v.wrapped()),
+            Ty::Decimal => format!("!{}.is_zero()", v.wrapped()),
+            Ty::Str | Ty::StrRef => format!("!{0}.is_empty() && {0} != \"0\"", v.wrapped()),
+            Ty::Opt(inner) => match &**inner {
+                Ty::Str | Ty::StrRef => format!("{}.as_deref().is_some_and(|v| !v.is_empty() && v != \"0\")", v.wrapped()),
+                Ty::Int(_) => format!("{}.is_some_and(|v| v != 0)", v.wrapped()),
+                Ty::Bool => format!("{}.unwrap_or(false)", v.wrapped()),
+                Ty::Model(_) | Ty::Timestamp | Ty::Date | Ty::Ulid | Ty::Uuid | Ty::Ip => format!("{}.is_some()", v.wrapped()),
+                other => return Err(Gap::Untyped(format!("truthiness of Option<{other}>"))),
+            },
+            Ty::Model(_) | Ty::Timestamp | Ty::Zoned | Ty::Date | Ty::Ulid | Ty::Uuid | Ty::Ip => "true".into(),
+            other => return Err(Gap::Untyped(format!("truthiness of {other}"))),
+        })
+    }
+}
+
+fn strip_outer(code: &str) -> &str {
+    let Some(inner) = code.strip_prefix('(').and_then(|c| c.strip_suffix(')')) else { return code };
+    let mut depth = 0i32;
+    for c in inner.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return code;
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth == 0 { inner } else { code }
+}
+
+fn paren(code: &str) -> String {
+    if code.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '(' | ')')) && !code.contains(' ') {
+        code.to_owned()
+    } else {
+        format!("({code})")
+    }
+}
+
+fn format_call(format: &str, args: &[String]) -> String {
+    if args.is_empty() {
+        format!("format!({})", rust_string_raw(format))
+    } else {
+        format!("format!({}, {})", rust_string_raw(format), args.join(", "))
+    }
+}
+
+fn rust_string_raw(format: &str) -> String {
+    let mut out = String::from("\"");
+    for c in format.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn flatten_concat(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+        Expr::Binary(op, l, r) if op == "." => {
+            flatten_concat(l, out);
+            flatten_concat(r, out);
+        }
+        Expr::Interp(parts) => {
+            for part in parts {
+                match part {
+                    Part::Text(t) => out.push(Expr::Str(t.clone())),
+                    Part::Expr(e) => out.push(e.clone()),
+                }
+            }
+        }
+        other => out.push(other.clone()),
+    }
+}
+
+fn literal_alternatives(pattern: &str) -> Option<(Vec<String>, bool)> {
+    let delimiter = pattern.chars().next()?;
+    let end = pattern.rfind(delimiter)?;
+    if end == 0 {
+        return None;
+    }
+    let body = &pattern[1..end];
+    let flags = &pattern[end + 1..];
+    if !flags.chars().all(|f| f == 'i') {
+        return None;
+    }
+    let body = body.strip_prefix('(').and_then(|b| b.strip_suffix(')')).unwrap_or(body);
+    let mut words = Vec::new();
+    for alt in body.split('|') {
+        let mut word = String::new();
+        let mut chars = alt.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => {
+                    let next = chars.next()?;
+                    if next.is_alphanumeric() {
+                        return None;
+                    }
+                    word.push(next);
+                }
+                c if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' || c == '/' => word.push(c),
+                _ => return None,
+            }
+        }
+        if word.is_empty() {
+            return None;
+        }
+        words.push(word);
+    }
+    Some((words, flags.contains('i')))
+}
+
+fn count_writes(stmts: &[Stmt], depth: usize, out: &mut BTreeMap<String, bool>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Expr(Expr::Assign(target, _)) => {
+                if let Expr::Prop(recv, field, _) = &**target
+                    && matches!(&**recv, Expr::Var(v) if v == "this")
+                {
+                    let seen = out.contains_key(field);
+                    out.insert(field.clone(), depth > 0 || seen);
+                }
+            }
+            Stmt::If(arms, otherwise) => {
+                for (_, body) in arms {
+                    count_writes(body, depth + 1, out);
+                }
+                if let Some(body) = otherwise {
+                    count_writes(body, depth + 1, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn count_assignments(stmts: &[Stmt], out: &mut BTreeMap<String, usize>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Expr(Expr::Assign(target, _)) => {
+                if let Expr::Var(name) = &**target {
+                    *out.entry(name.clone()).or_default() += 1;
+                }
+            }
+            Stmt::If(arms, otherwise) => {
+                for (_, body) in arms {
+                    count_assignments(body, out);
+                }
+                if let Some(body) = otherwise {
+                    count_assignments(body, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn indent(code: &str, levels: usize) -> String {
+    let pad = "    ".repeat(levels);
+    code.lines()
+        .map(|l| if l.is_empty() { String::new() } else { format!("{pad}{l}") })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn method_name(php: &str) -> String {
+    ident(&snake(php))
+}
