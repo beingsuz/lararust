@@ -932,5 +932,89 @@
   "name": "component impersonating without a session",
   "blade": "<x-impersonating />",
   "data": {}
+ },
+ {
+  "name": "markdown links (default)",
+  "blade": "{!! Str::markdown($text) !!}",
+  "data": {
+   "text": "[ok](https://example.com) [bad](javascript:alert(1)) [data](data:text/html;base64,xx) <https://auto.example.com> www.example.com and https://bare.example.com"
+  }
+ },
+ {
+  "name": "markdown links (strip and safe links)",
+  "blade": "{!! Str::markdown($text, ['html_input' => 'strip', 'allow_unsafe_links' => false]) !!}",
+  "data": {
+   "text": "[ok](https://example.com) [bad](javascript:alert(1)) [data](data:text/html;base64,xx) <https://auto.example.com> www.example.com and https://bare.example.com"
+  }
+ },
+ {
+  "name": "markdown links (safe links)",
+  "blade": "{!! Str::markdown($text, ['allow_unsafe_links' => false]) !!}",
+  "data": {
+   "text": "[ok](https://example.com) [bad](javascript:alert(1)) [data](data:text/html;base64,xx) <https://auto.example.com> www.example.com and https://bare.example.com"
+  }
+ },
+ {
+  "name": "markdown tagfilter (default)",
+  "blade": "{!! Str::markdown($text) !!}",
+  "data": {
+   "text": "<script>alert(1)</script>\n\n<textarea>x</textarea>\n\n<title>t</title>\n\n<b>bold</b> <iframe src=\"x\"></iframe>"
+  }
+ },
+ {
+  "name": "markdown tagfilter (strip and safe links)",
+  "blade": "{!! Str::markdown($text, ['html_input' => 'strip', 'allow_unsafe_links' => false]) !!}",
+  "data": {
+   "text": "<script>alert(1)</script>\n\n<textarea>x</textarea>\n\n<title>t</title>\n\n<b>bold</b> <iframe src=\"x\"></iframe>"
+  }
+ },
+ {
+  "name": "markdown tagfilter (safe links)",
+  "blade": "{!! Str::markdown($text, ['allow_unsafe_links' => false]) !!}",
+  "data": {
+   "text": "<script>alert(1)</script>\n\n<textarea>x</textarea>\n\n<title>t</title>\n\n<b>bold</b> <iframe src=\"x\"></iframe>"
+  }
+ },
+ {
+  "name": "markdown gfm (default)",
+  "blade": "{!! Str::markdown($text) !!}",
+  "data": {
+   "text": "~one~ ~~two~~\n\n- [ ] todo\n- [x] done\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n\nline  \nbreak\nsoft"
+  }
+ },
+ {
+  "name": "markdown gfm (strip and safe links)",
+  "blade": "{!! Str::markdown($text, ['html_input' => 'strip', 'allow_unsafe_links' => false]) !!}",
+  "data": {
+   "text": "~one~ ~~two~~\n\n- [ ] todo\n- [x] done\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n\nline  \nbreak\nsoft"
+  }
+ },
+ {
+  "name": "markdown gfm (safe links)",
+  "blade": "{!! Str::markdown($text, ['allow_unsafe_links' => false]) !!}",
+  "data": {
+   "text": "~one~ ~~two~~\n\n- [ ] todo\n- [x] done\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n\nline  \nbreak\nsoft"
+  }
+ },
+ {
+  "name": "markdown html blocks (default)",
+  "blade": "{!! Str::markdown($text) !!}",
+  "data": {
+   "text": "<div class=\"action\">\n<a href=\"x\">Go</a>\n</div>\n\n# Title\n\n> quote\n\n```php\necho 1;\n```"
+  }
+ },
+ {
+  "name": "markdown html blocks (strip and safe links)",
+  "blade": "{!! Str::markdown($text, ['html_input' => 'strip', 'allow_unsafe_links' => false]) !!}",
+  "data": {
+   "text": "<div class=\"action\">\n<a href=\"x\">Go</a>\n</div>\n\n# Title\n\n> quote\n\n```php\necho 1;\n```"
+  }
+ },
+ {
+  "name": "markdown html blocks (safe links)",
+  "blade": "{!! Str::markdown($text, ['allow_unsafe_links' => false]) !!}",
+  "data": {
+   "text": "<div class=\"action\">\n<a href=\"x\">Go</a>\n</div>\n\n# Title\n\n> quote\n\n```php\necho 1;\n```"
+  }
  }
 ]
