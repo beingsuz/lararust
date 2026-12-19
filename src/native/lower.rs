@@ -1797,6 +1797,27 @@ impl<'a> Ctx<'a> {
             let values = self.call_args(&sig, args)?;
             return self.call_on(&sig, values, &format!("{}.", receiver.wrapped()));
         }
+        if let Ty::Model(model) = receiver.ty.base()
+            && self.schema.model(model).and_then(|m| m.scope.as_ref()).is_some_and(|s| s.soft_deletes())
+            && matches!(name, "delete" | "forceDelete" | "restore" | "trashed")
+        {
+            if !args.is_empty() {
+                return Err(Gap::Unsupported(format!("{name}() with arguments")));
+            }
+            if name == "trashed" {
+                return Ok(V::new(format!("{}.trashed()", receiver.wrapped()), Ty::Bool));
+            }
+            if !receiver.place || matches!(receiver.ty, Ty::Opt(_)) {
+                return Err(Gap::Unsupported(format!("{name}() on a soft-deleting model that isn't a local")));
+            }
+            self.is_async = true;
+            let call = match name {
+                "delete" => "soft_delete",
+                "forceDelete" => "delete",
+                _ => "restore",
+            };
+            return Ok(V::new(format!("{}.{call}().await?", receiver.code), Ty::Unit));
+        }
         match receiver.ty.clone() {
             Ty::Query(model) => self.query_method(receiver, &model, name, args),
             Ty::Zoned | Ty::Timestamp | Ty::Date => self.date_method(receiver, name, args),
@@ -2259,9 +2280,19 @@ impl<'a> Ctx<'a> {
                 if !model.is_model {
                     return Err(Gap::Unbound(format!("{}::{method}()", model.name)));
                 }
-                let base = V::new(format!("{path}::query()"), Ty::Query(model.name.clone()));
-                if method == "query" && args.is_empty() {
+                let soft = model.scope.as_ref().is_some_and(|s| s.soft_deletes());
+                let entry = match method {
+                    "withTrashed" | "onlyTrashed" if soft && args.is_empty() => snake(method),
+                    _ if model.scope.is_some() => "scoped".to_owned(),
+                    _ => "query".to_owned(),
+                };
+                let base = V::new(format!("{path}::{entry}()"), Ty::Query(model.name.clone()));
+                if matches!(method, "query" | "withTrashed" | "onlyTrashed") && args.is_empty() {
                     return Ok(base);
+                }
+                if method == "all" && args.is_empty() {
+                    self.is_async = true;
+                    return Ok(V::new(format!("{}.get().await?", base.code), Ty::Models(model.name.clone())));
                 }
                 if method == "find" {
                     let [arg] = args else { return Err(Gap::Unsupported("find() arity".into())) };
@@ -2269,7 +2300,8 @@ impl<'a> Ctx<'a> {
                     let key = self.expr(&arg.value, Some(&key_ty))?;
                     let key = self.coerce(key, &key_ty)?;
                     self.is_async = true;
-                    return Ok(V::new(format!("{path}::find({}).await?", key.code), Ty::Opt(Box::new(Ty::Model(model.name.clone())))));
+                    let find = if model.scope.is_some() { format!("{path}::scoped().find({})", key.code) } else { format!("{path}::find({})", key.code) };
+                    return Ok(V::new(format!("{find}.await?"), Ty::Opt(Box::new(Ty::Model(model.name.clone())))));
                 }
                 return self.query_method(base, &model.name, method, args);
             }

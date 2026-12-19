@@ -217,6 +217,9 @@ impl Ctx<'_> {
                     if self.schema.model(&model).is_none_or(|m| !m.is_model) {
                         return Err(Gap::Unbound(format!("bound model {model}")));
                     }
+                    if self.schema.model(&model).is_some_and(|m| m.scope.is_some()) {
+                        return Err(Gap::Unsupported(format!("route binding of {model}, whose global scope laravel-rust's binding skips")));
+                    }
                     bound.insert(param.name.clone(), (snake(&param.name), model));
                 }
                 other => return Err(Gap::Unsupported(format!("{other} handler parameter ${}", param.name))),

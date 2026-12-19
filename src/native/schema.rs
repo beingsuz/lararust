@@ -31,6 +31,7 @@ pub struct ModelInfo {
     pub enum_unit: bool,
     pub defaults: BTreeMap<String, super::ast::Expr>,
     pub param_hints: BTreeMap<String, Ty>,
+    pub scope: Option<crate::scopes::Scope>,
 }
 
 impl ModelInfo {
@@ -97,6 +98,7 @@ impl Schema {
                 key: model.key.clone(),
                 is_model: true,
                 dir: "app/Models".into(),
+                scope: crate::scopes::of(model).ok().flatten(),
                 ..Default::default()
             };
             for column in &table.columns {

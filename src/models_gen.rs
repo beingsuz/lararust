@@ -299,6 +299,14 @@ pub fn generate(model: &Model, probe: &Probe, tables: &BTreeMap<String, TableDef
                 continue;
             }
         };
+        let mut args = args;
+        if let Some(Ok(Some(_))) = probe.model(&relation.related).map(crate::scopes::of) {
+            let scope = format!("{related}::default_scope()");
+            match args.iter().position(|a| a.starts_with("filter = ")) {
+                Some(i) => args[i] = format!("filter = ({}) & {scope}", &args[i]["filter = ".len()..]),
+                None => args.push(format!("filter = {scope}")),
+            }
+        }
         let wrapper_name = wrapper.split('<').next().unwrap_or_default().to_owned();
         uses.insert(format!("laravel::model::{wrapper_name}"));
         if related != name {
@@ -385,8 +393,15 @@ pub fn generate(model: &Model, probe: &Probe, tables: &BTreeMap<String, TableDef
     if model.authenticatable {
         header.push_str("\n#[derive(laravel::auth::Authenticatable)]");
     }
+    let scope = match crate::scopes::of(model) {
+        Ok(scope) => scope.map(|s| format!("\n{}", s.code(&name))).unwrap_or_default(),
+        Err(note) => {
+            notes.push(note);
+            String::new()
+        }
+    };
     let code = format!(
-        "{}\n\n{}{header}\npub struct {name} {{\n{}\n}}\n",
+        "{}\n\n{}{header}\npub struct {name} {{\n{}\n}}\n{scope}",
         model_uses.join("\n"),
         morph_enums.concat(),
         lines.join("\n")

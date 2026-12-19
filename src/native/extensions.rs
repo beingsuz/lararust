@@ -415,21 +415,10 @@ fn load_call(args: &[Arg]) -> Option<Expr> {
     same.then(|| Expr::Static(any.into(), "load".into(), vec![Arg { name: None, value: owner.clone() }]))
 }
 
-fn scoped(class: &str, method: &str, args: &[Arg]) -> Option<Expr> {
+fn eager_settings(class: &str, method: &str, args: &[Arg]) -> Option<Expr> {
     let short = class.trim_start_matches('\\').rsplit('\\').next().unwrap_or(class);
-    let kind = match short {
-        "Gateway" => "gateway",
-        "Server" => "server",
-        _ => return None,
-    };
-    let filter = Expr::Static(short.into(), "where".into(), vec![
-        Arg { name: None, value: Expr::Str("type".into()) },
-        Arg { name: None, value: Expr::Str(kind.into()) },
-    ]);
-    match (method, args) {
-        ("all", []) => Some(Expr::Method(Box::new(filter), "get".into(), Vec::new())),
-        ("with", [Arg { value: Expr::Str(_), .. }]) => Some(filter),
-        ("where" | "first" | "get", _) => Some(Expr::Method(Box::new(filter), method.into(), args.to_vec())),
+    match (short, method, args) {
+        ("Gateway" | "Server", "with", [Arg { value: Expr::Str(_), .. }]) => Some(Expr::Static(short.into(), "query".into(), Vec::new())),
         _ => None,
     }
 }
@@ -438,10 +427,9 @@ fn helper_rewrite(e: &Expr) -> Option<Expr> {
     match e {
         Expr::Static(class, method, args) if class == "self" && method == "getExtension" => load_call(args),
         Expr::Method(recv, method, args) if method == "get" && args.is_empty() => match &**recv {
-            Expr::Static(class, with, wargs) if with == "with" => scoped(class, with, wargs).map(|f| Expr::Method(Box::new(f), "get".into(), Vec::new())),
+            Expr::Static(class, with, wargs) if with == "with" => eager_settings(class, with, wargs).map(|f| Expr::Method(Box::new(f), "get".into(), Vec::new())),
             _ => None,
         },
-        Expr::Static(class, method, args) => scoped(class, method, args),
         _ => None,
     }
 }

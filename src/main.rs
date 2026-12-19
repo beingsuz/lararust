@@ -27,6 +27,7 @@ mod probe;
 mod reach;
 mod record;
 mod rules;
+mod scopes;
 mod state;
 
 use std::path::{Path, PathBuf};
