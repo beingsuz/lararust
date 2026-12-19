@@ -60,12 +60,12 @@ macro_rules! bind {
 }
 
 pub const FUNCTIONS: &[Binding] = &[
-    bind!("strtoupper", [Text], "{0}.to_uppercase()", Str),
-    bind!("strtolower", [Text], "{0}.to_lowercase()", Str),
+    bind!("strtoupper", [Text], "{0}.to_ascii_uppercase()", Str),
+    bind!("strtolower", [Text], "{0}.to_ascii_lowercase()", Str),
     bind!("mb_strtoupper", [Text], "{0}.to_uppercase()", Str),
     bind!("mb_strtolower", [Text], "{0}.to_lowercase()", Str),
-    bind!("ucfirst", [Text], "{0}.upper_first()", Str, STR),
-    bind!("lcfirst", [Text], "{0}.lower_first()", Str, STR),
+    bind!("ucfirst", [Text], "crate::support::ucfirst(&{0})", Str),
+    bind!("lcfirst", [Text], "crate::support::lcfirst(&{0})", Str),
     bind!("ucwords", [Text], "{0}.title()", Str, STR),
     bind!("trim", [Text], "{0}.trim()", StrRef),
     bind!("ltrim", [Text], "{0}.trim_start()", StrRef),

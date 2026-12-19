@@ -73,6 +73,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     schema.classes = app_classes(php_app);
     schema.settings = setting_definitions(php_app);
     write_settings(&schema, rust_app)?;
+    write_support(rust_app)?;
     let mut report = Report::default();
     write_enums(&schema, rust_app, &mut report)?;
     let mut classes = BTreeMap::new();
@@ -235,6 +236,28 @@ pub async fn flag(key: &str) -> laravel::Result<Option<bool>> {
     Ok(value(key).await?.map(|v| !v.is_empty() && v != \"0\"))
 }
 ";
+
+const SUPPORT_RS: &str = "pub fn ucfirst(text: &str) -> String {
+    let mut text = text.to_owned();
+    if let Some(first) = text.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    text
+}
+
+pub fn lcfirst(text: &str) -> String {
+    let mut text = text.to_owned();
+    if let Some(first) = text.get_mut(..1) {
+        first.make_ascii_lowercase();
+    }
+    text
+}
+";
+
+fn write_support(rust_app: &Path) -> Result<()> {
+    std::fs::write(rust_app.join("src/support.rs"), SUPPORT_RS)?;
+    add_module(rust_app, "support")
+}
 
 fn write_settings(schema: &Schema, rust_app: &Path) -> Result<()> {
     if schema.settings.is_empty() || !schema.models.contains_key("Setting") {

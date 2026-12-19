@@ -1063,7 +1063,7 @@ impl<'a> Ctx<'a> {
                 let (words, insensitive) = literal_alternatives(pattern)
                     .ok_or_else(|| Gap::Unbound(format!("preg_match('{pattern}')")))?;
                 let subject = self.text(&subject.value)?;
-                let mut haystack = if insensitive { format!("{}.to_lowercase()", subject.wrapped()) } else { subject.code.clone() };
+                let mut haystack = if insensitive { format!("{}.to_ascii_lowercase()", subject.wrapped()) } else { subject.code.clone() };
                 if insensitive && self.written.is_empty() {
                     if let Some(field) = subject.code.strip_prefix("self.").and_then(|f| f.split('.').next()) {
                         let local = format!("{field}_lowercase");
@@ -1073,7 +1073,7 @@ impl<'a> Ctx<'a> {
                         haystack = local;
                     }
                 }
-                let words: Vec<String> = words.iter().map(|w| rust_string(&if insensitive { w.to_lowercase() } else { w.clone() })).collect();
+                let words: Vec<String> = words.iter().map(|w| rust_string(&if insensitive { w.to_ascii_lowercase() } else { w.clone() })).collect();
                 if let [word] = words.as_slice() {
                     return Ok(V::new(format!("{haystack}.contains({word})"), Ty::Bool));
                 }
