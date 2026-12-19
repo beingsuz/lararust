@@ -1,0 +1,140 @@
+@@ head
+use std::sync::{Arc, Mutex, PoisonError};
+
+use laravel::auth::{Authenticatable, RequestGuard};
+use laravel::context;
+use laravel::cookie::Cookie;
+use laravel::hash::PasswordHash;
+use laravel::http::{Next, Request, Response};
+use laravel::session::Session;
+
+use crate::models::User;
+
+const LOGIN_KEY: &str = "login_web_59ba36addc2b2f9401580f014c7f58ea4e30989d";
+const SIGNED_IN_KEY: &str = "auth.user_id";
+
+impl Authenticatable for User {
+    type Id = u64;
+
+    fn auth_id(&self) -> u64 {
+        self.id
+    }
+
+    fn auth_password(&self) -> Option<&PasswordHash> {
+        Some(&self.password)
+    }
+
+    fn remember_token(&self) -> Option<&str> {
+        None
+    }
+}
+
+#[laravel::container::singleton]
+pub struct UserSessions;
+
+impl RequestGuard for UserSessions {
+    type User = User;
+
+    async fn user(&self, _request: &mut Request) -> laravel::Result<Option<User>> {
+        signed_in().await
+    }
+}
+
+pub async fn signed_in() -> laravel::Result<Option<User>> {
+    match context::get_hidden::<u64>(SIGNED_IN_KEY) {
+        Some(id) => signed_in_user(id).await,
+        None => Ok(None),
+    }
+}
+
+#[laravel::once]
+async fn signed_in_user(id: u64) -> laravel::Result<Option<User>> {
+    User::find(id).await
+}
+
+fn set_signed_in(user: Option<&User>) {
+    match user {
+        Some(user) => context::add_hidden(SIGNED_IN_KEY, user.id),
+        None => context::forget_hidden(SIGNED_IN_KEY),
+    }
+}
+
+async fn auth_user(session: &Session) -> laravel::Result<Option<User>> {
+    if let Some(user) = signed_in().await? {
+        return Ok(Some(user));
+    }
+    let Some(id) = session.get::<u64>(LOGIN_KEY) else {
+        return Ok(None);
+    };
+    let user = User::find(id).await?;
+    set_signed_in(user.as_ref());
+    Ok(user)
+}
+
+async fn auth_check(session: &Session) -> laravel::Result<bool> {
+    Ok(auth_user(session).await?.is_some())
+}
+
+async fn auth_id(session: &Session) -> laravel::Result<Option<u64>> {
+    Ok(auth_user(session).await?.map(|user| user.id))
+}
+
+fn auth_login(session: &Session, user: &User) -> laravel::Result<()> {
+    session.put(LOGIN_KEY, user.id);
+    session.regenerate()?;
+    set_signed_in(Some(user));
+    Ok(())
+}
+
+fn auth_logout(session: &Session) {
+    session.forget(LOGIN_KEY);
+    set_signed_in(None);
+}
+
+#[derive(Clone, Default)]
+struct QueuedCookies(Arc<Mutex<Vec<Cookie>>>);
+
+fn queue_cookie(request: &Request, cookie: impl Into<Cookie>) -> laravel::Result<()> {
+    let queued = request
+        .extension::<QueuedCookies>()
+        .ok_or_else(|| laravel::Error::msg("queueing a cookie needs crate::auth::queue_cookies in the web group"))?;
+    queued.0.lock().unwrap_or_else(PoisonError::into_inner).push(cookie.into());
+    Ok(())
+}
+
+#[laravel::http::middleware]
+pub async fn queue_cookies(mut request: Request, next: Next) -> Response {
+    let queued = QueuedCookies::default();
+    request.extensions_mut().insert(queued.clone());
+    let mut response = next.run(request).await;
+    for cookie in std::mem::take(&mut *queued.0.lock().unwrap_or_else(PoisonError::into_inner)) {
+        response = response.with_cookie(cookie);
+    }
+    response
+}
+
+@@ outcome
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    Error(&'static str, String),
+    Redirect(String, bool),
+}
+
+@@ totp
+fn verify_totp(secret: Option<&str>, code: &str) -> bool {
+    let Some(secret) = secret.and_then(|secret| laravel::crypt::decrypt_string(secret).ok()) else {
+        return false;
+    };
+    let Ok(secret) = totp_rs::Secret::try_from_base32(secret.trim_end_matches('=')) else {
+        return false;
+    };
+    let totp = totp_rs::Builder::new()
+        .with_algorithm(totp_rs::Algorithm::SHA1)
+        .with_digits(6)
+        .with_skew(1)
+        .with_step_duration(30)
+        .with_secret(secret)
+        .build_noncompliant();
+    totp.check_current(code).is_some()
+}

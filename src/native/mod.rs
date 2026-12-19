@@ -1,4 +1,5 @@
 mod ast;
+mod auth;
 mod bind;
 mod classes;
 pub mod diff;
@@ -291,6 +292,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         }
     }
     events::emit(&schema, &inventory, &state.signatures, rust_app, &mut report)?;
+    auth::emit(&schema, php_app, rust_app, &mut report)?;
     let mut input_notes = Vec::new();
     std::fs::write(
         rust_app.join("src/http/inputs.rs"),
