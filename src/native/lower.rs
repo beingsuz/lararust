@@ -160,6 +160,7 @@ pub struct Ctx<'a> {
     local_writes: BTreeMap<String, Vec<(String, String, usize)>>,
     local_reads: BTreeMap<(String, String), (V, usize)>,
     pub mut_locals: BTreeSet<String>,
+    float_sums: BTreeSet<String>,
     pub owned_params: BTreeSet<String>,
     pub saved: BTreeSet<String>,
 }
@@ -211,6 +212,7 @@ impl<'a> Ctx<'a> {
             local_writes: BTreeMap::new(),
             local_reads: BTreeMap::new(),
             mut_locals: BTreeSet::new(),
+            float_sums: BTreeSet::new(),
             owned_params: BTreeSet::new(),
             saved: BTreeSet::new(),
         }
@@ -394,6 +396,7 @@ impl<'a> Ctx<'a> {
                     }
                 }
             }
+            self.float_sums.clear();
             for name in std::mem::take(&mut self.mut_locals) {
                 let narrowed = format!("let Some({name}) = {name} else");
                 if let Some(line) = out.iter_mut().find(|l| l.contains(&narrowed)) {
@@ -786,6 +789,9 @@ impl<'a> Ctx<'a> {
                         let code = if v.ty == Ty::StrRef && mutable { v.owned() } else if v.place && !v.ty.is_copy() { v.owned() } else { v.code.clone() };
                         let kw = if mutable { "let mut" } else { "let" };
                         let ty = if v.ty == Ty::StrRef && !mutable { Ty::StrRef } else { ty };
+                        if ty == Ty::Decimal && is_arithmetic(value) {
+                            self.float_sums.insert(name.to_owned());
+                        }
                         self.declare(name, V::place(rust.clone(), ty));
                         Ok(vec![format!("{kw} {rust} = {code};")])
                     }
@@ -1705,7 +1711,8 @@ impl<'a> Ctx<'a> {
                 Part::Text(t) => format.push_str(&t.replace('{', "{{").replace('}', "}}")),
                 Part::Expr(e) => {
                     let v = self.expr(e, None)?;
-                    let shown = self.display(&v)?;
+                    let float_sum = v.ty == Ty::Decimal && (is_arithmetic(e) || matches!(e, Expr::Var(name) if self.float_sums.contains(name)));
+                    let shown = if float_sum { format!("crate::support::number_string(&{})", v.code) } else { self.display(&v)? };
                     if shown.chars().all(|c| c.is_alphanumeric() || c == '_') {
                         format.push_str(&format!("{{{shown}}}"));
                     } else {
@@ -3933,6 +3940,10 @@ impl<'a> Ctx<'a> {
             other => return Err(Gap::Untyped(format!("truthiness of {other}"))),
         })
     }
+}
+
+fn is_arithmetic(e: &Expr) -> bool {
+    matches!(e, Expr::Binary(op, ..) if matches!(op.as_str(), "+" | "-" | "*" | "/"))
 }
 
 const JSON_TRUTHY: &str = "|v: &serde_json::Value| match v { serde_json::Value::Null => false, serde_json::Value::Bool(b) => *b, serde_json::Value::Array(a) => !a.is_empty(), serde_json::Value::Object(o) => !o.is_empty(), serde_json::Value::String(s) => !s.is_empty() && s != \"0\", serde_json::Value::Number(n) => n.as_f64() != Some(0.0) }";
