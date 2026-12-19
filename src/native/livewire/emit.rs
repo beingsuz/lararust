@@ -503,12 +503,15 @@ fn lower_render(
         let v = ctx.expr(expr, None)?;
         values.push((key.clone(), v.code, v.ty));
     }
-    let (ambient, ambient_request) = (ctx.ambient, ctx.ambient_request);
+    let (ambient, ambient_request, ambient_session) = (ctx.ambient, ctx.ambient_request, ctx.ambient_session);
     let uses = std::mem::take(&mut ctx.uses);
     drop(ctx);
     let inner = hook.state.into_inner();
     state.borrow_mut().notes.extend(inner.notes);
     state.borrow_mut().uses.extend(uses);
+    if ambient_session {
+        lines.insert(0, "let session = cx.request().session().ok();".to_owned());
+    }
     if ambient_request {
         lines.insert(0, "let request = cx.request();".to_owned());
     }
@@ -611,10 +614,13 @@ fn lower(
         lines.push("Ok(())".into());
     }
     let mut prelude = Vec::new();
-    let (ambient, ambient_request) = (ctx.ambient, ctx.ambient_request);
+    let (ambient, ambient_request, ambient_session) = (ctx.ambient, ctx.ambient_request, ctx.ambient_session);
     let uses = std::mem::take(&mut ctx.uses);
     drop(ctx);
     state.borrow_mut().uses.extend(uses);
+    if ambient_session {
+        prelude.push("let session = cx.request().session().ok();".to_owned());
+    }
     if ambient {
         prelude.push("let auth_user = cx.request().user::<crate::models::User>().await?;".to_owned());
         prelude.push("let auth_user = auth_user.as_ref();".to_owned());
