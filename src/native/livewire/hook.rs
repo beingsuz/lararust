@@ -24,6 +24,7 @@ pub struct State {
 pub struct Livewire<'h> {
     pub methods: &'h BTreeMap<String, Callable>,
     pub defaults: &'h BTreeMap<String, String>,
+    pub numbers: &'h BTreeMap<String, i64>,
     pub limits: BTreeMap<String, i64>,
     pub method: String,
     pub validatable: bool,
@@ -241,8 +242,18 @@ impl Livewire<'_> {
         let query = cx.expr(recv, None)?;
         let Ty::Query(model) = query.ty.clone() else { return Err(Gap::Untyped(format!("paginate() on {}", query.ty))) };
         let [per] = args else { return Err(Gap::Unsupported("paginate() arity".into())) };
-        let per = cx.expr(&per.value, Some(&Ty::Int("u64")))?;
-        let per = cx.coerce(per, &Ty::Int("u64"))?;
+        let per = match &per.value {
+            Expr::Call(f, cargs) if f == "config" => {
+                let Some(Arg { value: Expr::Str(key), .. }) = cargs.first() else { return Err(Gap::Untyped("paginate() of a computed config key".into())) };
+                let name = key.strip_prefix("settings.").ok_or_else(|| Gap::Unbound(format!("config('{key}')")))?;
+                let default = self.numbers.get(name).ok_or_else(|| Gap::Untyped(format!("setting {name} is not a number setting")))?;
+                V::new(format!("crate::livewire::number_setting({}, {default}).await?", rust_string(name)), Ty::Int("u64"))
+            }
+            other => {
+                let v = cx.expr(other, Some(&Ty::Int("u64")))?;
+                cx.coerce(v, &Ty::Int("u64"))?
+            }
+        };
         Self::asynchronous(cx);
         let path = cx.schema.path(&model);
         Ok(V::new(

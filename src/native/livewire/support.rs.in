@@ -76,6 +76,10 @@ pub async fn captcha() -> laravel::Result<()> {
     }
 }
 
+pub async fn number_setting(name: &str, default: u64) -> laravel::Result<u64> {
+    Ok(crate::settings::text(name).await?.and_then(|value| value.trim().parse().ok()).unwrap_or(default))
+}
+
 pub fn redirect(cx: &mut Cx<'_>, url: String, navigate: bool) {
     if navigate {
         cx.navigate(url);
