@@ -1969,45 +1969,564 @@
   }
  },
  {
-  "name": "api /api/v1/admin/categories?fields[products]=name&include=products full-token",
+  "name": "api /api/v1/admin/categories?per_page=2.5 full-token",
   "method": "GET",
-  "path": "/api/v1/admin/categories?fields[products]=name&include=products",
+  "path": "/api/v1/admin/categories?per_page=2.5",
   "headers": {
    "accept": "application/json",
    "authorization": "Bearer full-token"
   }
  },
  {
-  "name": "api /api/v1/admin/categories?per_page=-2 full-token",
+  "name": "api /api/v1/admin/categories?per_page=1.5&page=2 full-token",
   "method": "GET",
-  "path": "/api/v1/admin/categories?per_page=-2",
+  "path": "/api/v1/admin/categories?per_page=1.5&page=2",
   "headers": {
    "accept": "application/json",
    "authorization": "Bearer full-token"
   }
  },
  {
-  "name": "api /api/v1/admin/categories?per_page=abc full-token",
+  "name": "api /api/v1/admin/categories?per_page=1e1 full-token",
   "method": "GET",
-  "path": "/api/v1/admin/categories?per_page=abc",
+  "path": "/api/v1/admin/categories?per_page=1e1",
   "headers": {
    "accept": "application/json",
    "authorization": "Bearer full-token"
   }
  },
  {
-  "name": "api /api/v1/admin/tickets?include=assigned_to full-token",
+  "name": "api /api/v1/admin/categories?per_page=0.5 full-token",
   "method": "GET",
-  "path": "/api/v1/admin/tickets?include=assigned_to",
+  "path": "/api/v1/admin/categories?per_page=0.5",
   "headers": {
    "accept": "application/json",
    "authorization": "Bearer full-token"
   }
  },
  {
-  "name": "api /api/v1/admin/categories/abc full-token",
+  "name": "api /api/v1/admin/categories?per_page=-1.5 full-token",
   "method": "GET",
-  "path": "/api/v1/admin/categories/abc",
+  "path": "/api/v1/admin/categories?per_page=-1.5",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?filter[name][]=os&filter[name][]=ga full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?filter[name][]=os&filter[name][]=ga",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?filter[name][]= full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?filter[name][]=",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?filter[name][a]=vp full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?filter[name][a]=vp",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api write credit store empty",
+  "method": "POST",
+  "path": "/api/v1/admin/credits",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {}
+ },
+ {
+  "name": "api write credit store invalid",
+  "method": "POST",
+  "path": "/api/v1/admin/credits",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "user_id": 99,
+   "currency_code": "XXX",
+   "amount": "abc"
+  }
+ },
+ {
+  "name": "api write credit store taken",
+  "method": "POST",
+  "path": "/api/v1/admin/credits",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "user_id": 2,
+   "currency_code": "USD",
+   "amount": -1
+  }
+ },
+ {
+  "name": "api write credit store valid string",
+  "method": "POST",
+  "path": "/api/v1/admin/credits",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "user_id": 3,
+   "currency_code": "USD",
+   "amount": "5.5"
+  }
+ },
+ {
+  "name": "api write credit store valid number",
+  "method": "POST",
+  "path": "/api/v1/admin/credits",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "user_id": 3,
+   "currency_code": "USD",
+   "amount": 5
+  }
+ },
+ {
+  "name": "api write credit store string id",
+  "method": "POST",
+  "path": "/api/v1/admin/credits",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "user_id": "3",
+   "currency_code": "USD",
+   "amount": 1
+  }
+ },
+ {
+  "name": "api write credit store include",
+  "method": "POST",
+  "path": "/api/v1/admin/credits?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "user_id": 3,
+   "currency_code": "USD",
+   "amount": 2
+  }
+ },
+ {
+  "name": "api write credit store bad include",
+  "method": "POST",
+  "path": "/api/v1/admin/credits?include=bogus",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "user_id": 3,
+   "currency_code": "USD",
+   "amount": 2
+  }
+ },
+ {
+  "name": "api write credit store no token",
+  "method": "POST",
+  "path": "/api/v1/admin/credits",
+  "headers": {
+   "accept": "application/json",
+   "content-type": "application/json"
+  },
+  "body": {}
+ },
+ {
+  "name": "api write credit store forbidden",
+  "method": "POST",
+  "path": "/api/v1/admin/credits",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "user_id": 3,
+   "currency_code": "USD",
+   "amount": 2
+  }
+ },
+ {
+  "name": "api write credit update same",
+  "method": "PUT",
+  "path": "/api/v1/admin/credits/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "amount": 12.5
+  }
+ },
+ {
+  "name": "api write credit update same string",
+  "method": "PUT",
+  "path": "/api/v1/admin/credits/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "amount": "12.5"
+  }
+ },
+ {
+  "name": "api write credit update change",
+  "method": "PUT",
+  "path": "/api/v1/admin/credits/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "amount": "7",
+   "currency_code": "EUR"
+  }
+ },
+ {
+  "name": "api write credit update taken",
+  "method": "PUT",
+  "path": "/api/v1/admin/credits/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "currency_code": "EUR"
+  }
+ },
+ {
+  "name": "api write credit update empty",
+  "method": "PUT",
+  "path": "/api/v1/admin/credits/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "currency_code": ""
+  }
+ },
+ {
+  "name": "api write credit update invalid",
+  "method": "PUT",
+  "path": "/api/v1/admin/credits/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "amount": "x",
+   "currency_code": "ZZZ"
+  }
+ },
+ {
+  "name": "api write credit update nothing",
+  "method": "PUT",
+  "path": "/api/v1/admin/credits/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {}
+ },
+ {
+  "name": "api write credit patch",
+  "method": "PATCH",
+  "path": "/api/v1/admin/credits/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "amount": 1
+  }
+ },
+ {
+  "name": "api write credit update missing",
+  "method": "PUT",
+  "path": "/api/v1/admin/credits/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "amount": 1
+  }
+ },
+ {
+  "name": "api write credit update forbidden",
+  "method": "PUT",
+  "path": "/api/v1/admin/credits/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "amount": 1
+  }
+ },
+ {
+  "name": "api write credit destroy",
+  "method": "DELETE",
+  "path": "/api/v1/admin/credits/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api write credit destroy missing",
+  "method": "DELETE",
+  "path": "/api/v1/admin/credits/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api write credit destroy forbidden",
+  "method": "DELETE",
+  "path": "/api/v1/admin/credits/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api write credit destroy no token",
+  "method": "DELETE",
+  "path": "/api/v1/admin/credits/1",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api write order update",
+  "method": "PUT",
+  "path": "/api/v1/admin/orders/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "currency_code": "EUR"
+  }
+ },
+ {
+  "name": "api write order update invalid",
+  "method": "PUT",
+  "path": "/api/v1/admin/orders/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "user_id": 99,
+   "currency_code": ""
+  }
+ },
+ {
+  "name": "api write order update include services",
+  "method": "PUT",
+  "path": "/api/v1/admin/orders/1?include=services",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "currency_code": "EUR"
+  }
+ },
+ {
+  "name": "api write order update include user",
+  "method": "PUT",
+  "path": "/api/v1/admin/orders/1?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "user_id": 3
+  }
+ },
+ {
+  "name": "api write order destroy",
+  "method": "DELETE",
+  "path": "/api/v1/admin/orders/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api write user destroy",
+  "method": "DELETE",
+  "path": "/api/v1/admin/users/3",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api write user destroy forbidden",
+  "method": "DELETE",
+  "path": "/api/v1/admin/users/3",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api write service destroy",
+  "method": "DELETE",
+  "path": "/api/v1/admin/services/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api write ticket destroy",
+  "method": "DELETE",
+  "path": "/api/v1/admin/tickets/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api write ticket message destroy",
+  "method": "DELETE",
+  "path": "/api/v1/admin/ticket-messages/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api write order update forbidden",
+  "method": "PUT",
+  "path": "/api/v1/admin/orders/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "currency_code": "EUR"
+  }
+ },
+ {
+  "name": "api write order update types",
+  "method": "PUT",
+  "path": "/api/v1/admin/orders/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token",
+   "content-type": "application/json"
+  },
+  "body": {
+   "currency_code": 5
+  }
+ },
+ {
+  "name": "api write order destroy missing",
+  "method": "DELETE",
+  "path": "/api/v1/admin/orders/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api write service destroy missing",
+  "method": "DELETE",
+  "path": "/api/v1/admin/services/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api write service destroy forbidden",
+  "method": "DELETE",
+  "path": "/api/v1/admin/services/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api write ticket destroy forbidden",
+  "method": "DELETE",
+  "path": "/api/v1/admin/tickets/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api write ticket message destroy no token",
+  "method": "DELETE",
+  "path": "/api/v1/admin/ticket-messages/1",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api write user destroy missing",
+  "method": "DELETE",
+  "path": "/api/v1/admin/users/999",
   "headers": {
    "accept": "application/json",
    "authorization": "Bearer full-token"
