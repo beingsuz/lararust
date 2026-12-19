@@ -58,6 +58,7 @@ pub enum Source {
     Decimal(String, i64, bool),
     Relation(Rel),
     Query(Rel, String, String),
+    RouteKey(super::super::ast::Expr),
     Accessor(Signature, bool),
     Settings,
     Setting(String, bool),
@@ -334,6 +335,11 @@ impl Emitter<'_> {
                     fields.push(format!("    pub {field}: {ty},"));
                     inits.push(format!("{field}: {value}"));
                 }
+                Source::RouteKey(key) => {
+                    let info = self.schema.model(model).ok_or_else(|| Gap::Untyped(format!("model {model}")))?;
+                    fields.push(format!("    pub {field}: String,"));
+                    inits.push(format!("{field}: {}", route_key(info, key)?));
+                }
                 Source::Query(rel, chain, terminal) => {
                     let call = format!("m.{}(){chain}.{terminal}().await?", rel.field);
                     match terminal.as_str() {
@@ -533,4 +539,33 @@ pub fn emit_ambient(tree: &Tree, schema: &Schema) -> Result<String, Gap> {
     );
     code.push_str(&out.code);
     Ok(code)
+}
+
+fn route_key(info: &super::super::schema::ModelInfo, key: &super::super::ast::Expr) -> Result<String, Gap> {
+    use super::super::ast::Expr;
+    use super::super::ty::Ty;
+    let column = |e: &Expr| match e {
+        Expr::Prop(this, name, _) if matches!(&**this, Expr::Var(v) if v == "this") => info.field(name).ok_or_else(|| Gap::Unbound(format!("{}::${name}", info.name))),
+        _ => Err(Gap::Unsupported(format!("{} route key", info.name))),
+    };
+    let text = |e: &Expr| -> Result<String, Gap> {
+        let (rust, ty) = column(e)?;
+        Ok(match ty {
+            Ty::Str => format!("m.{rust}.clone()"),
+            Ty::Opt(inner) if *inner == Ty::Str => format!("m.{rust}.clone().unwrap_or_default()"),
+            _ => format!("m.{rust}.to_string()"),
+        })
+    };
+    match key {
+        Expr::Ternary(first, None, fallback) => {
+            let (rust, ty) = column(first)?;
+            let present = match ty {
+                Ty::Opt(inner) if *inner == Ty::Str => format!("m.{rust}.clone()"),
+                Ty::Str => format!("Some(m.{rust}.clone())"),
+                _ => return Err(Gap::Unsupported(format!("{} route key on {ty}", info.name))),
+            };
+            Ok(format!("{present}.filter(|v| !v.is_empty() && v != \"0\").unwrap_or_else(|| {})", text(fallback)?))
+        }
+        other => text(other),
+    }
 }

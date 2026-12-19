@@ -43,6 +43,7 @@ pub struct Env<'a> {
 pub struct Facts {
     pub decimals: BTreeMap<(String, String), i64>,
     pub config: BTreeMap<String, String>,
+    pub route_keys: BTreeMap<String, Expr>,
 }
 
 type R = Result<Out, Gap>;

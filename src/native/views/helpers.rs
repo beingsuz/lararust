@@ -288,6 +288,12 @@ impl Env<'_> {
 
     fn route_param(&mut self, e: &Expr) -> Result<String, Gap> {
         let v = self.expr(e)?;
+        if let T::Model(model, node) = v.ty.base()
+            && let Some(key) = self.facts.route_keys.get(model)
+        {
+            self.tree.add(Some(*node), "route_key", Source::RouteKey(key.clone()), T::Str);
+            return Ok(format!("{}.route_key", v.wrapped()));
+        }
         if let T::Model(model, node) = v.ty.base() {
             let info = self.schema.model(model).ok_or_else(|| Gap::Untyped(model.clone()))?;
             let key = info.key.clone();

@@ -71,6 +71,7 @@ pub(crate) fn facts(probe: &Probe, php_app: &Path) -> Facts {
             }
         }
     }
+    facts.route_keys = super::extensions::read_route_keys(php_app);
     facts
 }
 

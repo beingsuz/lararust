@@ -1598,6 +1598,11 @@ pub fn route_key(model: &str) -> Option<Expr> {
 }
 
 fn load_route_keys(php_app: &Path) {
+    let keys = read_route_keys(php_app);
+    ROUTE_KEYS.with(|k| *k.borrow_mut() = keys);
+}
+
+pub(crate) fn read_route_keys(php_app: &Path) -> BTreeMap<String, Expr> {
     let mut keys = BTreeMap::new();
     for entry in std::fs::read_dir(php_app.join("app/Models")).into_iter().flatten().flatten() {
         let Ok(source) = std::fs::read_to_string(entry.path()) else { continue };
@@ -1614,7 +1619,7 @@ fn load_route_keys(php_app: &Path) {
             }
         }
     }
-    ROUTE_KEYS.with(|k| *k.borrow_mut() = keys);
+    keys
 }
 
 fn php_app_of(_: &Class) -> std::path::PathBuf {
