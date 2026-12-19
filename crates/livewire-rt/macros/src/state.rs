@@ -113,6 +113,10 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
         let names = if snake == *wire { quote! { #wire } } else { quote! { #wire | #snake } };
         quote! { #names => { ::livewire::Wire::update(&mut self.#field, rest, value)?; Ok(true) } }
     });
+    let getters = wired.iter().map(|f| {
+        let (field, wire) = (&f.ident, &f.wire);
+        quote! { #wire => Some(::livewire::Wire::dehydrate(&self.#field)), }
+    });
     let field_names = wired.iter().map(|f| {
         let (wire, snake) = (&f.wire, f.ident.to_string());
         quote! { #wire => Some(#snake), }
@@ -187,6 +191,13 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
                 match segments[0] {
                     #(#assign)*
                     _ => Ok(false),
+                }
+            }
+
+            fn state_get(&self, property: &str) -> Option<::livewire::__private::Value> {
+                match property {
+                    #(#getters)*
+                    _ => None,
                 }
             }
 

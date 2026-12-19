@@ -52,6 +52,11 @@ pub trait State: Default + Send + Sync + 'static {
 
     fn field_name(property: &str) -> Option<&'static str>;
 
+    fn state_get(&self, property: &str) -> Option<Value> {
+        let _ = property;
+        None
+    }
+
     fn paginators(&mut self) -> Option<&mut Paginators>;
 }
 
