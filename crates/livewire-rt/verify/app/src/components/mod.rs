@@ -25,12 +25,12 @@ livewire::components! {
         paymenter::Login,
         paymenter::Account,
         paymenter::InvoicesIndex,
-        paymenter::PasswordReset,
+        probes::Widgets,
     }
 }
 
 pub async fn page<T: Component>(request: Request, layout: &str) -> laravel::Result<Response> {
-    let mounted = livewire::page::<T, Components>(request, T::default()).await?;
+    let mounted = livewire::page::<T, (crate::livewire::Components, Components)>(request, T::default()).await?;
     if let Some(url) = mounted.redirect.clone() {
         return Ok(Redirect::to(url).into_response());
     }

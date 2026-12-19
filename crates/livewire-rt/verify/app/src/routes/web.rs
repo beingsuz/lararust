@@ -20,10 +20,12 @@ pub fn routes(route: &mut Router) {
     route.get("/probe/memo", probes::memo);
     route.get("/probe/upload", probes::upload);
     route.get("/probe/download", probes::download);
+    route.get("/probe/widgets", probes::widgets).middleware(Authenticate);
     route.get("/login", probes::login);
-    route.get("/password/reset/{token}", probes::password_reset);
     route.get("/account", probes::account).middleware(Authenticate);
     route.get("/invoices", probes::invoices).middleware(Authenticate);
+
+    crate::livewire::routes(route);
 
     route
         .fallback(crate::http::front_door::forward)

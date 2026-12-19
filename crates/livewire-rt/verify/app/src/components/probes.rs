@@ -185,3 +185,14 @@ impl Record {
         view("probe.record", data! { number, hits => self.hits })
     }
 }
+
+#[derive(Default, livewire::State)]
+#[livewire(name = "probe.widgets")]
+pub struct Widgets {}
+
+#[livewire::component]
+impl Widgets {
+    fn render(&self) -> View {
+        view("probe.widgets", ())
+    }
+}

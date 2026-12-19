@@ -11,7 +11,7 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {
             providers.add(
-                livewire::LivewireServiceProvider::<crate::components::Components>::new()
+                livewire::LivewireServiceProvider::<(crate::livewire::Components, crate::components::Components)>::new()
                     .update_uri("/paymenter/update")
                     .release("a-a-a")
                     .progress_color("hsl(var(--color-primary))")

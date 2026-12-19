@@ -1,6 +1,4 @@
-use laravel::db::{self, col};
 use laravel::model::{create, update};
-use laravel::time::Timestamp;
 use laravel::prelude::*;
 use laravel::validation::Validate;
 use laravel::view::View;
@@ -36,11 +34,6 @@ pub async fn base_boot(cx: &mut Cx<'_>) -> laravel::Result<()> {
         let kind = notification["type"].as_str().unwrap_or("success").to_owned();
         notify(cx, &message, &kind);
     }
-    Ok(())
-}
-
-fn notify_after_redirect(cx: &Cx<'_>, message: &str, kind: &str) -> laravel::Result<()> {
-    cx.request().session()?.put("notification", json!({"message": message, "type": kind}));
     Ok(())
 }
 
@@ -221,79 +214,5 @@ impl InvoicesIndex {
         }
         let breadcrumb = breadcrumb(cx, "/invoices", "Invoices");
         Ok(view("paymenter.invoices", data! { invoices => rows, links, breadcrumb }))
-    }
-}
-
-const TOKEN_LIFETIME_SECONDS: i64 = 60 * 60;
-
-#[derive(db::FromRow)]
-struct ResetToken {
-    token: String,
-    created_at: Option<Timestamp>,
-}
-
-async fn token_exists(email: &str, token: &str) -> laravel::Result<bool> {
-    let row: Option<ResetToken> = db::table("password_reset_tokens").filter(col("email").eq(email)).first().await?;
-    let Some(row) = row else {
-        return Ok(false);
-    };
-    let fresh = row
-        .created_at
-        .is_some_and(|created| created.as_second() + TOKEN_LIFETIME_SECONDS > laravel::now().timestamp().as_second());
-    Ok(fresh && laravel::hash::check(token, &row.token).await)
-}
-
-#[derive(Default, livewire::State, Validate)]
-#[livewire(name = "auth.password.reset")]
-pub struct PasswordReset {
-    pub token: String,
-    #[livewire(url, locked)]
-    pub email: String,
-    #[validate(required, min_length(8), confirmed)]
-    pub password: String,
-    #[validate(required)]
-    pub password_confirmation: String,
-    pub captcha: String,
-}
-
-#[livewire::component]
-impl PasswordReset {
-    async fn boot(&mut self, cx: &mut Cx<'_>) -> laravel::Result<()> {
-        base_boot(cx).await
-    }
-
-    async fn mount(&mut self, cx: &mut Cx<'_>) -> laravel::Result<()> {
-        let has_email = form_urlencoded::parse(cx.request().uri().query().unwrap_or_default().as_bytes()).any(|(k, _)| k == "email");
-        if self.token.is_empty() || !has_email {
-            return Err(laravel::abort(404));
-        }
-        let user = User::query().filter(User::email.eq(&self.email)).first().await?;
-        if user.is_none() || !token_exists(&self.email, &self.token).await? {
-            notify_after_redirect(cx, "This password reset token is invalid.", "error")?;
-            cx.navigate(laravel::url::to("/password/request"));
-        }
-        Ok(())
-    }
-
-    pub async fn submit(&mut self, cx: &mut Cx<'_>) -> laravel::Result<()> {
-        cx.validate(&*self).await?;
-        let user = User::query().filter(User::email.eq(&self.email)).first().await?;
-        let Some(mut user) = user else {
-            notify(cx, "We can't find a user with that email address.", "error");
-            return Ok(());
-        };
-        if !token_exists(&self.email, &self.token).await? {
-            notify(cx, "This password reset token is invalid.", "error");
-            return Ok(());
-        }
-        update!(user { password: self.password.as_str() }).await?;
-        UserSession::query().filter(UserSession::user_id.eq(user.id)).delete().await?;
-        db::table("password_reset_tokens").filter(col("email").eq(&self.email)).delete().await?;
-        cx.redirect(laravel::url::to("/login"));
-        Ok(())
-    }
-
-    fn render(&self) -> View {
-        view("paymenter.reset", ())
     }
 }

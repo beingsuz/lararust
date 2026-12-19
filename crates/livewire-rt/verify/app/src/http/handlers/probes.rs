@@ -39,16 +39,8 @@ pub async fn invoices(request: Request) -> laravel::Result<Response> {
     page::<paymenter::InvoicesIndex>(request, "paymenter.layout").await
 }
 
-pub async fn password_reset(Params(token): Params<String>, request: Request) -> laravel::Result<Response> {
-    if let Some(redirect) = guest(&request).await? {
-        return Ok(redirect);
-    }
-    let component = paymenter::PasswordReset { token, ..Default::default() };
-    let mounted = livewire::page::<paymenter::PasswordReset, crate::components::Components>(request, component).await?;
-    if let Some(url) = mounted.redirect.clone() {
-        return Ok(Redirect::to(url).into_response());
-    }
-    Ok(view("paymenter.layout", ()).with_html("slot", mounted.html()).into_response())
+pub async fn widgets(request: Request) -> laravel::Result<Response> {
+    page::<probes::Widgets>(request, "probe.layout").await
 }
 
 pub async fn record(request: Request) -> laravel::Result<Response> {
