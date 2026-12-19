@@ -596,7 +596,11 @@ fn write_seams(rust_app: &Path) -> Result<()> {
         let _ = write!(code, "pub async fn {name}({}) -> laravel::Result<()> {{\n    Ok(())\n}}\n\n", args.join(", "));
     }
     let file = rust_app.join("src/notifications.rs");
-    std::fs::write(file, super::rustfmt_source(&code, rust_app).unwrap_or(code))?;
+    let existing = std::fs::read_to_string(&file).unwrap_or_default();
+    let filled = existing.contains("crate::views::notify::send") && seams.iter().all(|(name, _)| existing.contains(&format!("pub async fn {name}(")));
+    if !filled {
+        std::fs::write(file, super::rustfmt_source(&code, rust_app).unwrap_or(code))?;
+    }
     super::add_module(rust_app, "notifications")
 }
 
