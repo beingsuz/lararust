@@ -45,7 +45,7 @@ pub struct Report {
 struct PageRoute {
     registration: String,
     handler: String,
-    name: Option<String>,
+    uri: String,
     authenticated: bool,
     verified: bool,
 }
@@ -219,7 +219,7 @@ fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool) ->
         registration.push_str(".middleware(Authenticate::via::<crate::auth::UserSessions>())");
     }
     registration.push(';');
-    Ok(PageRoute { registration, handler, name: route.name.clone(), authenticated: auth, verified })
+    Ok(PageRoute { registration, handler, uri: route.uri.trim_matches('/').to_owned(), authenticated: auth, verified })
 }
 
 fn write(rust_app: &Path, probe: &Probe, units: &[(Unit, Option<PageRoute>)], page: &view::Converted) -> Result<()> {
@@ -287,8 +287,8 @@ fn write(rust_app: &Path, probe: &Probe, units: &[(Unit, Option<PageRoute>)], pa
         }
     }
     code.push_str("];\n\n");
-    let names = |pick: fn(&PageRoute) -> bool| -> String { pages.iter().filter(|p| pick(p)).filter_map(|p| p.name.as_deref()).map(rust_string).collect::<Vec<_>>().join(", ") };
-    let mut provider = String::from("pub fn provider() -> livewire::LivewireServiceProvider<Components> {\n    livewire::LivewireServiceProvider::new()\n        .update_uri(\"/paymenter/update\")\n        .release(\"a-a-a\")\n        .progress_color(\"hsl(var(--color-primary))\")");
+    let names = |pick: fn(&PageRoute) -> bool| -> String { pages.iter().filter(|p| pick(p)).map(|p| rust_string(&p.uri)).collect::<Vec<_>>().join(", ") };
+    let mut provider = String::from("pub fn provider<R: livewire::Registry>() -> livewire::LivewireServiceProvider<R> {\n    livewire::LivewireServiceProvider::new()\n        .update_uri(\"/paymenter/update\")\n        .release(\"a-a-a\")\n        .progress_color(\"hsl(var(--color-primary))\")");
     let (signed_in, verified) = (names(|p| p.authenticated), names(|p| p.verified));
     if !signed_in.is_empty() {
         let _ = write!(provider, "\n        .persistent_middleware(&[{signed_in}], signed_in)");
@@ -323,10 +323,10 @@ fn add_module(rust_app: &Path) -> Result<()> {
     }
     let app = rust_app.join("src/app.rs");
     let code = std::fs::read_to_string(&app)?;
-    let code = regex::Regex::new(r"providers\.add\(\s*livewire::LivewireServiceProvider::<crate::livewire::Components>::new\(\)[^;]*\);").map_or(code.clone(), |r| r.replace(&code, "providers.add(crate::livewire::provider());").into_owned());
+    let code = regex::Regex::new(r"providers\.add\(\s*livewire::LivewireServiceProvider::<crate::livewire::Components>::new\(\)[^;]*\);").map_or(code.clone(), |r| r.replace(&code, "providers.add(crate::livewire::provider::<crate::livewire::Components>());").into_owned()).replace("providers.add(crate::livewire::provider());", "providers.add(crate::livewire::provider::<crate::livewire::Components>());");
     std::fs::write(&app, &code)?;
-    if !code.contains("crate::livewire::provider()") {
-        let provider = "        .with_providers(|providers| {\n            providers.add(crate::livewire::provider());\n        })\n";
+    if !code.contains("crate::livewire::provider::<") {
+        let provider = "        .with_providers(|providers| {\n            providers.add(crate::livewire::provider::<crate::livewire::Components>());\n        })\n";
         std::fs::write(&app, code.replacen("Application::configure()\n", &format!("Application::configure()\n{provider}"), 1))?;
     }
     Ok(())

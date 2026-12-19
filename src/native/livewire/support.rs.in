@@ -211,7 +211,7 @@ pub async fn page<T: livewire::Component>(request: Request, component: T, params
 
 pub async fn signed_in(request: Request, _route: livewire::OriginalRoute) -> laravel::Result<Option<Response>> {
     let user: Option<crate::models::User> = request.user().await?;
-    user.map(|_| None).ok_or_else(|| laravel::abort(401))
+    Ok(user.is_none().then(|| Redirect::to(route("login")).into_response()))
 }
 
 pub async fn verified(request: Request, _route: livewire::OriginalRoute) -> laravel::Result<Option<Response>> {
