@@ -9,6 +9,7 @@ mod lifecycle;
 pub mod pagination;
 mod php_json;
 mod record;
+pub mod synth;
 mod wire;
 
 pub use component::{Component, PropertyError, State, UrlProperty};
@@ -20,6 +21,7 @@ pub use lifecycle::{BoxFuture, Call, Mounted, Parent, Registry, mount, update};
 pub use pagination::{Links, Paginators};
 pub use livewire_rt_macros::{State, component};
 pub use record::{Find, Record};
+pub use synth::{BackedEnum, Synth, Synthetic};
 pub use wire::{Wire, WireError};
 
 #[doc(hidden)]

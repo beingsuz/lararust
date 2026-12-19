@@ -327,6 +327,9 @@ pub async fn update<T: Component, R: Registry>(
         component.state_update(segments[0], &segments[1..], value.clone()).map_err(property_error)?;
         applied.push((path, value));
     }
+    if !applied.is_empty() {
+        component.state_load().await?;
+    }
     for (path, value) in &applied {
         let result = component.on_updated(&mut cx, path, value).await;
         handle(&mut component, &mut cx, result)?;
