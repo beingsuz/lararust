@@ -37,6 +37,12 @@ pub struct Case {
     pub templates: BTreeMap<String, serde_json::Map<String, Value>>,
     #[serde(default)]
     pub fallback: bool,
+    #[serde(default)]
+    pub http: String,
+    #[serde(default)]
+    pub ambient: serde_json::Map<String, Value>,
+    #[serde(default)]
+    pub livewire_seams: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -66,6 +72,15 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
     let mut parts = Vec::new();
     for (index, case) in cases.iter().enumerate() {
         let (rust_setup, php_setup) = setup(php_app, case)?;
+        if !case.http.is_empty() {
+            rust_calls.push(format!(
+                "{{\n            {rust_setup}let response = laravel::testing::MakesHttpRequests::get(&_app, {}).await;\n            serde_json::json!({{\"status\": response.status().as_u16().to_string(), \"html\": response.text()}})\n        }}",
+                rust_string(&case.http)
+            ));
+            php_calls.push("['status' => '', 'html' => '']".to_owned());
+            parts.push(vec!["status".to_owned(), "html".to_owned()]);
+            continue;
+        }
         if !case.send.is_empty() {
             rust_calls.push(format!(
                 "{{\n            {rust_setup}let mail = laravel::mail::fake();\n            {};\n            {SEND_RUST}\n        }}",
@@ -84,12 +99,28 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
                     case.settings.iter().map(|(k, v)| (crate::naming::snake(k), Value::String(v.clone()))).collect();
                 data.insert("settings".into(), Value::Object(settings));
             }
-            (view, format!("serde_json::json!({})", Value::Object(data)))
+            (
+                view,
+                format!(
+                    "{{ let mut v = serde_json::json!({}); v[\"ambient\"] = serde_json::to_value(app::views::context::Ambient::load(None, None, None, String::new(), {url:?}.into(), {url:?}.into()).await?).unwrap(); v }}",
+                    Value::Object(data),
+                    url = APP_URL
+                ),
+            )
         } else if !case.view.is_empty() {
             if !converted.contains(&case.view.as_str()) {
                 bail!("{} was not converted", case.view);
             }
-            (case.view.clone(), case.rust.clone())
+            let context = if case.ambient.is_empty() {
+                case.rust.clone()
+            } else {
+                format!(
+                    "{{ let mut v = {}; for (k, x) in serde_json::json!({}).as_object().unwrap() {{ v[\"ambient\"][k] = x.clone(); }} v }}",
+                    case.rust,
+                    Value::Object(case.ambient.clone())
+                )
+            };
+            (case.view.clone(), context)
         } else {
             bail!("case {} names no send, view or blade", case.name);
         };
@@ -109,7 +140,13 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
         parts.push(vec!["html".to_owned()]);
     }
     let rust = run_rust(rust_app, &rust_calls)?;
-    let php = run_php(php_app, &php_calls)?;
+    let mut php = run_php(php_app, &php_calls)?;
+    let pages: Vec<(usize, &str)> = cases.iter().enumerate().filter(|(_, c)| !c.http.is_empty()).map(|(i, c)| (i, c.http.as_str())).collect();
+    if !pages.is_empty() {
+        for (i, page) in fetch_php(php_app, &pages)? {
+            php[i] = page;
+        }
+    }
     let mut outcomes = Vec::new();
     for (((case, names), php), rust) in cases.iter().zip(parts).zip(php).zip(rust) {
         for name in names {
@@ -120,6 +157,7 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
             };
             let (php, rust) = (pick(&php), pick(&rust));
             let (php, rust) = (unsign(&php), unsign(&rust));
+            let php = if case.livewire_seams { strip_livewire(&php) } else { php };
             outcomes.push(Outcome { case: case.name.clone(), part: name, same: normalise(&php) == normalise(&rust), exact: php == rust, php, rust });
         }
     }
@@ -177,9 +215,41 @@ const SEND_RUST: &str = "let queued = mail.queued::<app::views::notify::Notifica
 
 const SEND_PHP: &str = "$q = \\Illuminate\\Support\\Facades\\Mail::queued(\\App\\Mail\\Mail::class); $m = $q->first(); $list = fn ($a) => implode(',', array_map(fn ($x) => $x['address'], $a)); return ['count' => (string) count($q), 'to' => $m ? $list($m->to) : '', 'cc' => $m ? $list($m->cc) : '', 'bcc' => $m ? $list($m->bcc) : '', 'subject' => $m ? $m->envelope()->subject : '', 'html' => $m ? $m->render() : '', 'email_logs' => \\Illuminate\\Support\\Facades\\DB::table('email_logs')->orderBy('id')->get()->map(fn ($r) => $r->user_id.'|'.$r->subject.'|'.$r->to.'|'.$r->body)->implode(\"\\n---\\n\"), 'notifications' => \\Illuminate\\Support\\Facades\\DB::table('notifications')->orderBy('id')->get()->map(fn ($r) => $r->user_id.'|'.$r->title.'|'.$r->body.'|'.$r->url.'|'.(int) $r->show_in_app.'|'.(int) $r->show_as_push)->implode(\"\\n---\\n\")];";
 
+fn strip_livewire(html: &str) -> String {
+    let styles = regex::Regex::new(r"(?s)<!-- Livewire Styles -->\s*<style[^>]*>.*?</style>").expect("pattern");
+    let config = regex::Regex::new(r#"(?s)<script\s+data-navigate-once="true">window\.livewireScriptConfig = .*?</script>"#).expect("pattern");
+    let mut out = config.replace_all(&styles.replace_all(html, ""), "").into_owned();
+    while let Some(at) = out.find(" wire:snapshot=") {
+        let Some(open) = out[..at].rfind('<') else { break };
+        let tag: String = out[open + 1..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        let mut depth = 0usize;
+        let mut cursor = open;
+        let mut end = None;
+        while let Some(next) = out[cursor..].find(['<']) {
+            let pos = cursor + next;
+            let rest = &out[pos..];
+            if rest.starts_with(&format!("</{tag}>")) {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(pos + tag.len() + 3);
+                    break;
+                }
+            } else if rest.starts_with(&format!("<{tag}")) && rest[tag.len() + 1..].starts_with([' ', '>']) {
+                depth += 1;
+            }
+            cursor = pos + 1;
+        }
+        let Some(end) = end else { break };
+        out.replace_range(open..end, "");
+    }
+    out
+}
+
 fn unsign(text: &str) -> String {
     let pattern = regex::Regex::new(r"expires=\d+(&amp;|&)signature=[0-9a-f]+").expect("pattern");
-    pattern.replace_all(text, "expires=X${1}signature=X").into_owned()
+    let text = pattern.replace_all(text, "expires=X${1}signature=X");
+    let token = regex::Regex::new(r#"(name="csrf-token" content=|name="_token" value=)"[^"]*""#).expect("pattern");
+    token.replace_all(&text, "${1}\"X\"").into_owned()
 }
 
 fn template_rows(php_app: &Path, overrides: &BTreeMap<String, serde_json::Map<String, Value>>) -> Vec<Row> {
@@ -293,11 +363,13 @@ fn php_string(text: &str) -> String {
 }
 
 fn run_rust(rust_app: &Path, calls: &[String]) -> Result<Vec<Value>> {
-    let mut code = String::from("#[laravel::test]\nasync fn native_views(_app: laravel::Application) -> laravel::Result<()> {\n    let outputs = vec![\n");
+    let mut code = String::from(
+        "#[laravel::test]\nasync fn native_views(_app: laravel::Application) -> laravel::Result<()> {\n    let outputs = async {\n        Ok::<_, laravel::Error>(vec![\n",
+    );
     for call in calls {
         let _ = writeln!(code, "        {call},");
     }
-    code.push_str("    ];\n    println!(\"NATIVE_VIEWS {}\", serde_json::Value::Array(outputs));\n    Ok(())\n}\n");
+    code.push_str("        ])\n    }\n    .await;\n    match outputs {\n        Ok(outputs) => println!(\"NATIVE_VIEWS {}\", serde_json::Value::Array(outputs)),\n        Err(error) => println!(\"NATIVE_VIEWS_ERROR {error:#}\"),\n    }\n    Ok(())\n}\n");
     std::fs::create_dir_all(rust_app.join("tests"))?;
     std::fs::write(rust_app.join("tests/native_views.rs"), code)?;
     let output = Command::new("cargo")
@@ -312,7 +384,10 @@ fn run_rust(rust_app: &Path, calls: &[String]) -> Result<Vec<Value>> {
     let line = stdout
         .lines()
         .find_map(|l| l.strip_prefix("NATIVE_VIEWS "))
-        .with_context(|| format!("the Rust side failed:\n{stdout}\n{}", String::from_utf8_lossy(&output.stderr)))?;
+        .with_context(|| {
+            let error = stdout.lines().find_map(|l| l.strip_prefix("NATIVE_VIEWS_ERROR ")).unwrap_or_default().to_owned();
+            format!("the Rust side failed: {error}\n{stdout}\n{}", String::from_utf8_lossy(&output.stderr))
+        })?;
     let Value::Array(values) = serde_json::from_str(line)? else { bail!("unexpected Rust output") };
     Ok(values)
 }
@@ -344,6 +419,31 @@ fn run_php(php_app: &Path, calls: &[String]) -> Result<Vec<Value>> {
         .with_context(|| format!("the PHP side failed:\n{stdout}\n{}", String::from_utf8_lossy(&output.stderr)))?;
     let Value::Array(values) = serde_json::from_str(line)? else { bail!("unexpected PHP output") };
     Ok(values)
+}
+
+fn fetch_php(php_app: &Path, pages: &[(usize, &str)]) -> Result<Vec<(usize, Value)>> {
+    let database = std::env::temp_dir().join(format!("lararust-native-views-http-{}.sqlite", std::process::id()));
+    crate::php::fresh_database(php_app, &database, false)?;
+    let port = crate::php::free_port()?;
+    let mut command = crate::php::command(php_app, &database);
+    command
+        .env("APP_NAME", APP_NAME)
+        .env("APP_URL", APP_URL)
+        .current_dir(php_app.join("public"))
+        .arg("-S")
+        .arg(format!("127.0.0.1:{port}"))
+        .arg(php_app.join("vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php"));
+    let _server = crate::php::Server::spawn(command, port)?;
+    let mut out = Vec::new();
+    for (i, path) in pages {
+        let (status, html) = match ureq::get(&format!("http://127.0.0.1:{port}{path}")).call() {
+            Ok(response) => (response.status(), response.into_string()?),
+            Err(ureq::Error::Status(code, response)) => (code, response.into_string()?),
+            Err(error) => return Err(error.into()),
+        };
+        out.push((*i, serde_json::json!({"status": status.to_string(), "html": html})));
+    }
+    Ok(out)
 }
 
 pub fn normalise(html: &str) -> String {

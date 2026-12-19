@@ -698,7 +698,7 @@
   "settings": {
    "theme_default_primary": "hsl(10, 50%, 40%)"
   },
-  "rust": "app::views::context::LayoutsColors::load().await?"
+  "rust": "{ let mut v = serde_json::to_value(app::views::context::LayoutsColors::load().await?).unwrap(); v[\"ambient\"] = serde_json::to_value(app::views::context::Ambient::load(None, None, None, \"\".into(), \"http://localhost\".into(), \"http://localhost\".into()).await?).unwrap(); v }"
  },
  {
   "name": "component form.input",
@@ -745,5 +745,133 @@
   "name": "component loading and icon",
   "blade": "<x-loading target=\"pay\" /><x-ri-close-fill class=\"size-5\" wire:click=\"close\" />",
   "data": {}
+ },
+ {
+  "name": "page errors.404 rendered as a view",
+  "view": "errors.404",
+  "settings": {
+   "theme": "default",
+   "default_currency": "USD"
+  },
+  "rust": "{ let mut v = serde_json::to_value(app::views::context::Errors404::load().await?).unwrap(); v[\"ambient\"] = serde_json::to_value(app::views::context::Ambient::load(None, None, None, \"/\".into(), \"http://localhost\".into(), \"http://localhost\".into()).await?).unwrap(); v }",
+  "rows": [
+   {
+    "table": "currencies",
+    "values": {
+     "code": "USD",
+     "name": "US Dollar",
+     "prefix": "$",
+     "suffix": "",
+     "format": "1,000.00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "slug": "hosting",
+     "name": "Hosting"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "VPS",
+     "allow_quantity": "disabled",
+     "hidden": 0
+    }
+   }
+  ],
+  "livewire_seams": true,
+  "ambient": {
+   "navigation_links": [
+    {
+     "name": "Home",
+     "url": "http://localhost",
+     "icon": "ri-home-2-fill",
+     "active": true
+    },
+    {
+     "name": "Shop",
+     "children": [
+      {
+       "name": "Hosting",
+       "url": "http://localhost/products/hosting",
+       "active": false
+      }
+     ],
+     "condition": true,
+     "separator": true,
+     "icon": "ri-shopping-bag-line",
+     "active": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "page errors.500 rendered as a view",
+  "view": "errors.500",
+  "settings": {
+   "theme": "default",
+   "default_currency": "USD"
+  },
+  "rust": "{ let mut v = serde_json::to_value(app::views::context::Errors500::load().await?).unwrap(); v[\"ambient\"] = serde_json::to_value(app::views::context::Ambient::load(None, None, None, \"/\".into(), \"http://localhost\".into(), \"http://localhost\".into()).await?).unwrap(); v }",
+  "rows": [
+   {
+    "table": "currencies",
+    "values": {
+     "code": "USD",
+     "name": "US Dollar",
+     "prefix": "$",
+     "suffix": "",
+     "format": "1,000.00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "slug": "hosting",
+     "name": "Hosting"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "VPS",
+     "allow_quantity": "disabled",
+     "hidden": 0
+    }
+   }
+  ],
+  "livewire_seams": true,
+  "ambient": {
+   "navigation_links": [
+    {
+     "name": "Home",
+     "url": "http://localhost",
+     "icon": "ri-home-2-fill",
+     "active": true
+    },
+    {
+     "name": "Shop",
+     "children": [
+      {
+       "name": "Hosting",
+       "url": "http://localhost/products/hosting",
+       "active": false
+      }
+     ],
+     "condition": true,
+     "separator": true,
+     "icon": "ri-shopping-bag-line",
+     "active": false
+    }
+   ]
+  }
  }
 ]
