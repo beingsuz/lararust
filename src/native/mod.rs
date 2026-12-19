@@ -2,6 +2,7 @@ mod ast;
 mod bind;
 mod classes;
 pub mod diff;
+pub mod ext_check;
 mod extensions;
 mod lower;
 mod schema;

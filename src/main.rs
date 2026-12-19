@@ -147,6 +147,13 @@ enum Cmd {
         #[arg(long)]
         cases: PathBuf,
     },
+    #[command(about = "Replay recorded extension scenarios against the emitted extensions and their PHP originals")]
+    NativeExtCheck {
+        php_app: PathBuf,
+        rust_app: PathBuf,
+        #[arg(long, default_value = "scenarios")]
+        scenarios: PathBuf,
+    },
     #[command(about = "Compare a compiled app's responses with the PHP app's for the same URIs")]
     AppGate {
         php_app: PathBuf,
@@ -462,6 +469,9 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::NativeDiff { php_app, rust_app, cases } => {
             native::diff::print(&native::diff::run(&existing(&php_app)?, &existing(&rust_app)?, &cases)?)
+        }
+        Cmd::NativeExtCheck { php_app, rust_app, scenarios } => {
+            native::ext_check::print(&native::ext_check::run(&existing(&php_app)?, &existing(&rust_app)?, &scenarios)?)
         }
         Cmd::Reach { php_app } => reach::print(&reach::run(&php_app)?),
         Cmd::PhpxDiff { dir, runtime_crates } => {
