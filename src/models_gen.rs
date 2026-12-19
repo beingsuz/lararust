@@ -110,7 +110,11 @@ pub fn generate(model: &Model, probe: &Probe, tables: &BTreeMap<String, TableDef
                 if !column.values.is_empty() {
                     let values: Vec<String> =
                         column.values.iter().map(|v| rust_string(v)).collect();
-                    lines.push(format!("    /// One of {}.", values.join(", ")));
+                    notes.push(format!(
+                        "{name}::{}: one of {}; a #[derive(Enum)] type fits",
+                        column.name,
+                        values.join(", ")
+                    ));
                 }
                 if column.has_default {
                     lines.push("    #[default]".to_owned());
