@@ -130,6 +130,8 @@ pub struct Ctx<'a> {
     pub is_static: bool,
     pub is_async: bool,
     pub mut_self: bool,
+    pub inferred: Vec<(String, Ty)>,
+    pub resilient: bool,
     pub params: Vec<ParamInfo>,
     pub uses: BTreeSet<String>,
     pub notes: BTreeSet<String>,
@@ -179,6 +181,8 @@ impl<'a> Ctx<'a> {
             is_static,
             is_async: false,
             mut_self: false,
+            inferred: Vec::new(),
+            resilient: false,
             params,
             uses: BTreeSet::new(),
             notes: BTreeSet::new(),
@@ -354,7 +358,15 @@ impl<'a> Ctx<'a> {
                 out.push(widened);
                 continue;
             }
-            out.extend(self.stmt(stmt, tail)?);
+            match self.stmt(stmt, tail) {
+                Ok(lines) => out.extend(lines),
+                Err(_) if self.resilient => {
+                    for inner in probe_blocks(stmt) {
+                        let _ = self.block(inner);
+                    }
+                }
+                Err(gap) => return Err(gap),
+            }
             if matches!(stmt, Stmt::Expr(Expr::Assign(_, value)) if matches!(**value, Expr::Null)) {
                 self.learn_nulls(&stmts[i + 1..]);
             }
@@ -736,6 +748,9 @@ impl<'a> Ctx<'a> {
                     .field(field)
                     .ok_or_else(|| Gap::Unbound(format!("{}::${field}", self.model.name)))?;
                 let v = self.expr(value, Some(&ty))?;
+                if ty == Ty::Infer {
+                    self.inferred.push((field.clone(), v.ty.owned()));
+                }
                 let v = match &v.ty {
                     Ty::Opt(inner) if !ty.is_opt() && self.model.declared.contains(&format!("prop:{field}")) => {
                         self.fallible = true;
@@ -3763,4 +3778,13 @@ pub fn indent(code: &str, levels: usize) -> String {
 
 pub fn method_name(php: &str) -> String {
     ident(&snake(php))
+}
+
+fn probe_blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
+    match stmt {
+        Stmt::If(arms, otherwise) => arms.iter().map(|(_, body)| body.as_slice()).chain(otherwise.as_deref()).collect(),
+        Stmt::Try(body, catches) => std::iter::once(body.as_slice()).chain(catches.iter().map(|(_, _, b)| b.as_slice())).collect(),
+        Stmt::While(_, body) => vec![body.as_slice()],
+        _ => Vec::new(),
+    }
 }

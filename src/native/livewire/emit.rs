@@ -112,9 +112,13 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         }
     }
     let mut fields = Vec::new();
+    let mut to_infer = Vec::new();
     for prop in &class.props {
-        let marker = format!("Assign(Prop(Var(\"this\"), \"{}\"", prop.name);
-        let assigned = class.funcs.iter().any(|f| format!("{:?}", f.method.body).contains(&marker));
+        let marker = format!("Prop(Var(\"this\"), \"{}\"", prop.name);
+        let assigned = class.funcs.iter().any(|f| {
+            let text = format!("{:?}", f.method.body);
+            text.contains(&format!("Assign({marker}")) || text.contains(&format!("Assign(Index({marker}"))
+        });
         let upload = (env.uploads.contains_key(&prop.name) && prop.ty.as_deref() == Some("array")).then(|| types::Typed {
             ty: Ty::List(Box::new(Ty::Other(super::uploads::TY.into()))),
             rust: format!("Vec<{}>", super::uploads::TY),
@@ -127,6 +131,10 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
                     notes.insert(format!("{name}: untyped ${} is only set from the browser or mount parameters, so it is typed Option<String>", prop.name));
                 }
                 typed
+            }
+            Err(gap) if assigned && gap.detail().starts_with("untyped property") => {
+                to_infer.push(prop.name.clone());
+                types::Typed { ty: Ty::Infer, rust: String::new(), view: None, default: None }
             }
             Err(gap) if prop.vis != Vis::Public => {
                 notes.insert(format!("{name}: private ${} left out: {}", prop.name, gap.detail()));
@@ -207,6 +215,45 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         .filter(|f| !SKIPPED.contains(&f.method.name.as_str()) && !matches!(f.method.name.as_str(), "render" | "rules" | "validationAttributes" | "captcha"))
         .filter(|f| !(with_properties && f.origin == super::properties::BASE))
         .collect();
+    if !to_infer.is_empty() {
+        let probe = RefCell::new(State { probing: true, ..State::default() });
+        let silent = |name: &str| {
+            let fqcn = super::class::resolve(&class.class, name);
+            !fqcn.starts_with("App\\") && !env.listened.contains(&fqcn)
+        };
+        let mut known: BTreeMap<String, Callable> = BTreeMap::new();
+        let mut left = pending.clone();
+        loop {
+            let before = left.len();
+            left.retain(|func| match lower(env, &info, func, &silent, &known, &defaults, validatable, &probe, &records) {
+                Ok((_, callable)) => {
+                    known.insert(func.method.name.clone(), callable);
+                    false
+                }
+                Err(_) => true,
+            });
+            if left.is_empty() || left.len() == before {
+                break;
+            }
+        }
+        let inferred = std::mem::take(&mut probe.borrow_mut().inferred);
+        for php in &to_infer {
+            let seen: Vec<Ty> = inferred.iter().filter(|(f, _)| f == php).map(|(_, t)| t.clone()).collect();
+            let null = seen.iter().any(|t| matches!(t, Ty::Opt(inner) if **inner == Ty::Infer));
+            let mut concrete: Vec<Ty> = seen.into_iter().filter(|t| !matches!(t, Ty::Opt(inner) if **inner == Ty::Infer) && *t != Ty::Infer).map(|t| if t == Ty::StrRef { Ty::Str } else { t }).collect();
+            concrete.dedup();
+            let prop = class.props.iter().find(|p| p.name == *php).ok_or_else(|| Gap::Untyped(format!("untyped property ${php}")))?;
+            let [ty] = concrete.as_slice() else { return Err(Gap::Untyped(format!("untyped property ${php}, assigned {} types", concrete.len()))) };
+            let collection = matches!(ty, Ty::List(_) | Ty::Map(..));
+            let ty = if collection || ty.is_opt() || (!null && !matches!(prop.default, None | Some(Expr::Null))) { ty.clone() } else { Ty::Opt(Box::new(ty.clone())) };
+            notes.insert(format!("{name}: untyped ${php} is typed {ty} from its assignments"));
+            let field = fields.iter_mut().find(|f| f.php == *php).ok_or_else(|| Gap::Untyped(format!("untyped property ${php}")))?;
+            field.typed = types::Typed { rust: ty.to_string(), view: T::from_ty(&ty), ty: ty.clone(), default: None };
+            if let Some(entry) = info.fields.get_mut(php) {
+                entry.1 = ty;
+            }
+        }
+    }
     let mut remaining = pending.clone();
     let mut last_gap = None;
     loop {
@@ -843,10 +890,13 @@ fn lower(
         state: RefCell::new(State::default()),
     };
     let mut ctx = Ctx::new(schema, info, env.signatures, false, params.clone(), declared_ret.clone(), &body);
+    ctx.resilient = state.borrow().probing;
     ctx.hook = Some(&hook);
     ctx.is_async = true;
     ctx.fallible = true;
-    let mut lines = ctx.scoped(binds, |ctx| ctx.body(&body))?;
+    let result = ctx.scoped(binds, |ctx| ctx.body(&body));
+    state.borrow_mut().inferred.append(&mut ctx.inferred);
+    let mut lines = result?;
     let params: Vec<ParamInfo> = ctx.params.clone();
     if let Some(p) = params.iter().find(|p| p.ty == Ty::Infer) {
         return Err(Gap::Untyped(format!("untyped parameter ${}", p.php)));

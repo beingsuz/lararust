@@ -26,6 +26,8 @@ pub struct State {
     pub inline_rules: Vec<(String, Vec<(Option<Expr>, Expr)>)>,
     pub notes: BTreeSet<String>,
     pub uses: BTreeSet<String>,
+    pub inferred: Vec<(String, Ty)>,
+    pub probing: bool,
 }
 
 pub struct Livewire<'h> {
