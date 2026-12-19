@@ -21,7 +21,7 @@ struct Field {
 
 fn parse_field(field: &syn::Field) -> Result<Field> {
     let ident = field.ident.clone().ok_or_else(|| Error::new_spanned(field, "named fields only"))?;
-    let mut parsed = Field { wire: ident.to_string(), ident, locked: false, skip: false, pagination: false, url: None };
+    let mut parsed = Field { wire: syn::ext::IdentExt::unraw(&ident).to_string(), ident, locked: false, skip: false, pagination: false, url: None };
     for attr in field.attrs.iter().filter(|a| a.path().is_ident("livewire")) {
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("locked") {
@@ -112,7 +112,7 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
     });
     let assign = wired.iter().map(|f| {
         let (field, wire) = (&f.ident, &f.wire);
-        let snake = f.ident.to_string();
+        let snake = syn::ext::IdentExt::unraw(&f.ident).to_string();
         let names = if snake == *wire { quote! { #wire } } else { quote! { #wire | #snake } };
         quote! { #names => { ::livewire::Wire::update(&mut self.#field, rest, value)?; Ok(true) } }
     });
@@ -121,7 +121,7 @@ pub fn derive(input: DeriveInput) -> Result<TokenStream> {
         quote! { #wire => Some(::livewire::Wire::dehydrate(&self.#field)), }
     });
     let field_names = wired.iter().map(|f| {
-        let (wire, snake) = (&f.wire, f.ident.to_string());
+        let (wire, snake) = (&f.wire, syn::ext::IdentExt::unraw(&f.ident).to_string());
         quote! { #wire => Some(#snake), }
     });
     let urls = wired.iter().filter_map(|f| {
