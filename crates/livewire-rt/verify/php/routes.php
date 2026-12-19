@@ -7,3 +7,4 @@ Route::get('/probe/record', \App\Livewire\Probe\Record::class);
 Route::get('/probe/synths', \App\Livewire\Probe\Synths::class);
 Route::get('/probe/memo', \App\Livewire\Probe\Memo::class);
 Route::get('/probe/upload', \App\Livewire\Probe\Upload::class);
+Route::get('/probe/download', \App\Livewire\Probe\Download::class);

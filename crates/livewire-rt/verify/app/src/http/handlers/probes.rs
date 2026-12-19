@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::components::{memo, page, paymenter, probes, synths, upload};
+use crate::components::{download, memo, page, paymenter, probes, synths, upload};
 
 pub async fn counter(request: Request) -> laravel::Result<Response> {
     page::<probes::Counter>(request, "probe.layout").await
@@ -65,4 +65,8 @@ pub async fn memo(request: Request) -> laravel::Result<Response> {
 
 pub async fn upload(request: Request) -> laravel::Result<Response> {
     page::<upload::Upload>(request, "probe.layout").await
+}
+
+pub async fn download(request: Request) -> laravel::Result<Response> {
+    page::<download::Download>(request, "probe.layout").await
 }

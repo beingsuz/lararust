@@ -1,3 +1,4 @@
+pub mod download;
 pub mod guards;
 pub mod memo;
 pub mod paymenter;
@@ -20,6 +21,7 @@ livewire::components! {
         synths::Synths,
         memo::Memo,
         upload::Upload,
+        download::Download,
         paymenter::Login,
         paymenter::Account,
         paymenter::InvoicesIndex,

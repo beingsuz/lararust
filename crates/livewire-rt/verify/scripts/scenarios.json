@@ -674,5 +674,55 @@
    "select a.filename, a.mime_type, a.filesize, a.path, m.message from ticket_message_attachments a join ticket_messages m on m.id = a.ticket_message_id order by a.id",
    3
   ]
+ ],
+ "download": [
+  [
+   "get",
+   "/probe/download"
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "pdf",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "csv",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "accented",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "pdf",
+     "params": []
+    }
+   ]
+  ]
  ]
 }
