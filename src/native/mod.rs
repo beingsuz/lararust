@@ -1534,6 +1534,7 @@ mod tests {
         let mut info = ModelInfo {
             name: "UserSession".into(),
             key: "id".into(),
+            is_model: true,
             ..Default::default()
         };
         info.fields.insert("id".into(), ("id".into(), Ty::Int("u64")));
