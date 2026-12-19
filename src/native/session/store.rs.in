@@ -1,0 +1,288 @@
+use std::collections::HashMap;
+use std::io::{Read as _, Seek as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use laravel::crypt::Encrypter;
+use laravel::db::{col, values};
+use laravel::http::{Next, Request, Response};
+use laravel::session::{Identity, SessionStore, Write};
+use php_serial::{Bridge, DateKind, Dates, Value};
+use serde_json::{Map, Value as Json};
+
+const DATES: &[(&str, &str)] = &[];
+const LOGIN_KEY_PREFIX: &str = "login_web_";
+const WRITE_ATTEMPTS: u64 = 40;
+
+tokio::task_local! {
+    static READS: Mutex<HashMap<String, Snapshot>>;
+}
+
+#[derive(Clone)]
+struct Snapshot {
+    attributes: Map<String, Json>,
+    dates: Dates,
+}
+
+enum Backend {
+    Files(PathBuf),
+    Database { connection: Option<String>, table: String },
+}
+
+pub struct PhpSessions {
+    backend: Backend,
+    codec: Arc<Codec>,
+}
+
+struct Codec {
+    encrypter: Encrypter,
+    encrypt: bool,
+    bridge: Bridge,
+}
+
+pub fn register(app: &mut laravel::container::Registrar) {
+    app.sessions().extend("php", |app| async move {
+        let config = app.config();
+        let encrypter = Encrypter::from_config(&config.app).map_err(|error| laravel::Error::msg(error.to_string()))?;
+        if config.session.encrypt {
+            return Err(laravel::Error::msg("SESSION_ENCRYPT must be false with the php session driver: PHP_SESSION_ENCRYPT selects PHP's encryption"));
+        }
+        let backend = match std::env::var("PHP_SESSION_DRIVER").as_deref() {
+            Ok("file") => Backend::Files(std::env::var("PHP_SESSION_FILES").map(PathBuf::from).unwrap_or_else(|_| config.app.base_path.join(&config.session.files))),
+            Ok("database") => Backend::Database { connection: config.session.connection.clone(), table: config.session.table.clone() },
+            other => return Err(laravel::Error::msg(format!("PHP_SESSION_DRIVER {other:?} isn't shared with PHP: use file or database"))),
+        };
+        let encrypt = std::env::var("PHP_SESSION_ENCRYPT").is_ok_and(|value| matches!(value.as_str(), "true" | "1" | "(true)"));
+        let bridge = Bridge::new(encrypter.key());
+        Ok(PhpSessions { backend, codec: Arc::new(Codec { encrypter, encrypt, bridge }) })
+    });
+}
+
+#[laravel::http::middleware]
+pub async fn track_reads(request: Request, next: Next) -> Response {
+    READS.scope(Mutex::new(HashMap::new()), next.run(request)).await
+}
+
+fn remember(id: &str, snapshot: Snapshot) {
+    let _ = READS.try_with(|reads| reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id.to_owned(), snapshot));
+}
+
+fn recall(id: &str) -> Option<Snapshot> {
+    READS.try_with(|reads| reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(id)).ok().flatten()
+}
+
+fn now() -> i64 {
+    laravel::now().timestamp().as_second()
+}
+
+fn declared() -> Dates {
+    DATES.iter().map(|(path, zone)| ((*path).to_owned(), DateKind::carbon(zone))).collect()
+}
+
+impl Codec {
+    fn decode(&self, stored: &[u8]) -> Option<Snapshot> {
+        let serialized = if self.encrypt {
+            let payload = std::str::from_utf8(stored).ok()?;
+            let plaintext = self.encrypter.decrypt_string(payload).ok()?;
+            match php_serial::unserialize(plaintext.as_bytes()).ok()? {
+                Value::Str(bytes) => bytes,
+                _ => return None,
+            }
+        } else {
+            stored.to_vec()
+        };
+        let mut dates = Dates::new();
+        let attributes = php_serial::session_to_json(&php_serial::unserialize(&serialized).ok()?, &self.bridge, &mut dates)?;
+        Some(Snapshot { attributes, dates })
+    }
+
+    fn encode(&self, attributes: &Map<String, Json>, dates: &Dates) -> laravel::Result<Vec<u8>> {
+        let serialized = php_serial::serialize(&php_serial::session_from_json(attributes, &self.bridge, dates));
+        if !self.encrypt {
+            return Ok(serialized);
+        }
+        let plaintext = String::from_utf8(php_serial::serialize_string(&serialized))
+            .map_err(|_| laravel::Error::msg("an encrypted session can only hold UTF-8 text"))?;
+        Ok(self.encrypter.encrypt_string(&plaintext).map_err(|error| laravel::Error::msg(error.to_string()))?.into_bytes())
+    }
+
+    fn settle(&self, read: Option<&Snapshot>, mine: &Map<String, Json>, current: Option<&[u8]>) -> laravel::Result<(Map<String, Json>, Vec<u8>)> {
+        let theirs = current.and_then(|stored| self.decode(stored));
+        let mut dates = declared();
+        for snapshot in [read, theirs.as_ref()].into_iter().flatten() {
+            dates.extend(snapshot.dates.clone());
+        }
+        let merged = match (read, theirs) {
+            (Some(read), Some(theirs)) if theirs.attributes != read.attributes => php_serial::merge_sessions(&read.attributes, mine, &theirs.attributes),
+            _ => mine.clone(),
+        };
+        let encoded = self.encode(&merged, &dates)?;
+        Ok((merged, encoded))
+    }
+}
+
+impl PhpSessions {
+
+    fn user_id(attributes: &Map<String, Json>) -> Option<i64> {
+        attributes.iter().find(|(key, _)| key.starts_with(LOGIN_KEY_PREFIX)).and_then(|(_, id)| id.as_i64().or_else(|| id.as_str()?.parse().ok()))
+    }
+
+    fn sessions(connection: &Option<String>, table: &str) -> laravel::Result<laravel::db::Builder> {
+        Ok(match connection {
+            Some(name) => laravel::db::connection(name)?.table(table),
+            None => laravel::db::table(table),
+        })
+    }
+
+    async fn write_row(&self, connection: &Option<String>, table: &str, id: &str, mine: &Map<String, Json>, identity: &Identity, write: Write) -> laravel::Result<()> {
+        let read = recall(id);
+        for attempt in 0..WRITE_ATTEMPTS {
+            let current: Option<String> = Self::sessions(connection, table)?.filter(col("id").eq(id)).value::<String>("payload").await?;
+            if write == Write::Existing && current.is_none() {
+                return Ok(());
+            }
+            let stored = current.as_deref().and_then(|payload| STANDARD.decode(payload).ok());
+            let (attributes, encoded) = self.codec.settle(read.as_ref(), mine, stored.as_deref())?;
+            let row = values! {
+                user_id: Self::user_id(&attributes),
+                ip_address: identity.ip_address().map(|ip| ip.to_string()),
+                user_agent: identity.user_agent(),
+                payload: STANDARD.encode(encoded),
+                last_activity: now(),
+            };
+            let Some(current) = current else {
+                let columns = ["user_id", "ip_address", "user_agent", "payload", "last_activity"];
+                Self::sessions(connection, table)?.upsert(row.set("id", id), ["id"], columns).await?;
+                return Ok(());
+            };
+            let guarded = attempt + 1 < WRITE_ATTEMPTS;
+            let mut query = Self::sessions(connection, table)?.filter(col("id").eq(id));
+            if guarded {
+                query = query.filter(col("payload").eq(current.as_str()));
+            }
+            if query.update(row).await? > 0 || !guarded {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(1 + (attempt * 7 + u64::from(std::process::id())) % 13)).await;
+        }
+        Ok(())
+    }
+
+    async fn write_file(&self, directory: &Path, id: &str, mine: Map<String, Json>, write: Write) -> laravel::Result<()> {
+        let path = directory.join(id);
+        if write == Write::Existing && !tokio::fs::try_exists(&path).await? {
+            return Ok(());
+        }
+        let read = recall(id);
+        let codec = Arc::clone(&self.codec);
+        tokio::task::spawn_blocking(move || -> laravel::Result<()> {
+            let mut file = match std::fs::OpenOptions::new().read(true).write(true).create(write == Write::New).truncate(false).open(&path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(error.into()),
+            };
+            file.lock()?;
+            let mut current = Vec::new();
+            file.read_to_end(&mut current)?;
+            let (_, encoded) = codec.settle(read.as_ref(), &mine, Some(&current).filter(|current| !current.is_empty()).map(Vec::as_slice))?;
+            file.set_len(0)?;
+            file.rewind()?;
+            file.write_all(&encoded)?;
+            file.flush()?;
+            Ok(())
+        })
+        .await
+        .map_err(|error| laravel::Error::msg(error.to_string()))?
+    }
+}
+
+impl SessionStore for PhpSessions {
+    async fn read(&self, id: &str, lifetime: Duration) -> laravel::Result<Option<String>> {
+        let idle_since = now() - i64::try_from(lifetime.as_secs()).unwrap_or(i64::MAX);
+        let stored = match &self.backend {
+            Backend::Files(directory) => {
+                let path = directory.join(id);
+                tokio::task::spawn_blocking(move || -> std::io::Result<Option<Vec<u8>>> {
+                    let mut file = match std::fs::File::open(&path) {
+                        Ok(file) => file,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                        Err(error) => return Err(error),
+                    };
+                    file.lock_shared()?;
+                    let modified = file.metadata()?.modified()?.duration_since(UNIX_EPOCH).map_or(0, |age| age.as_secs());
+                    if i64::try_from(modified).unwrap_or(0) < idle_since {
+                        return Ok(None);
+                    }
+                    let mut stored = Vec::new();
+                    file.read_to_end(&mut stored)?;
+                    Ok(Some(stored))
+                })
+                .await
+                .map_err(|error| laravel::Error::msg(error.to_string()))??
+            }
+            Backend::Database { connection, table } => Self::sessions(connection, table)?
+                .filter(col("id").eq(id) & col("last_activity").ge(idle_since))
+                .value::<String>("payload")
+                .await?
+                .map(|payload| STANDARD.decode(payload).unwrap_or_default()),
+        };
+        let Some(stored) = stored else { return Ok(None) };
+        let snapshot = self.codec.decode(&stored).unwrap_or_else(|| Snapshot { attributes: Map::new(), dates: Dates::new() });
+        let payload = serde_json::to_string(&snapshot.attributes)?;
+        remember(id, snapshot);
+        Ok(Some(payload))
+    }
+
+    async fn write(&self, id: &str, payload: String, _lifetime: Duration, identity: &Identity, write: Write) -> laravel::Result<()> {
+        let mine: Map<String, Json> = serde_json::from_str(&payload)?;
+        match &self.backend {
+            Backend::Files(directory) => self.write_file(directory, id, mine, write).await,
+            Backend::Database { connection, table } => self.write_row(connection, table, id, &mine, identity, write).await,
+        }
+    }
+
+    async fn destroy(&self, id: &str) -> laravel::Result<()> {
+        match &self.backend {
+            Backend::Files(directory) => match tokio::fs::remove_file(directory.join(id)).await {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+                _ => Ok(()),
+            },
+            Backend::Database { connection, table } => {
+                Self::sessions(connection, table)?.filter(col("id").eq(id)).delete().await?;
+                Ok(())
+            }
+        }
+    }
+
+    async fn destroy_others(&self, user_id: &Json, except: &str) -> laravel::Result<()> {
+        if let (Backend::Database { connection, table }, Some(user_id)) = (&self.backend, user_id.as_i64()) {
+            Self::sessions(connection, table)?.filter(col("user_id").eq(user_id) & col("id").ne(except)).delete().await?;
+        }
+        Ok(())
+    }
+
+    async fn collect_garbage(&self, lifetime: Duration) -> laravel::Result<()> {
+        let expired_before = now() - i64::try_from(lifetime.as_secs()).unwrap_or(i64::MAX);
+        match &self.backend {
+            Backend::Database { connection, table } => {
+                Self::sessions(connection, table)?.filter(col("last_activity").le(expired_before)).delete().await?;
+            }
+            Backend::Files(directory) => {
+                let Ok(mut entries) = tokio::fs::read_dir(directory).await else { return Ok(()) };
+                while let Some(entry) = entries.next_entry().await? {
+                    if entry.file_name().to_string_lossy().starts_with('.') {
+                        continue;
+                    }
+                    let modified = entry.metadata().await.ok().and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+                    if modified.is_some_and(|age| i64::try_from(age.as_secs()).unwrap_or(i64::MAX) <= expired_before) {
+                        let _ = tokio::fs::remove_file(entry.path()).await;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
