@@ -8,7 +8,23 @@ mkdir -p "$app/resources/views"
 cp -r "$here/app/resources/views/probe" "$here/app/resources/views/paymenter" "$app/resources/views/"
 grep -qx "pub mod components;" "$app/src/lib.rs" || sed -i '1i pub mod components;' "$app/src/lib.rs"
 grep -qx "pub mod probes;" "$app/src/http/handlers/mod.rs" || echo "pub mod probes;" >> "$app/src/http/handlers/mod.rs"
-sed -i 's|crate::livewire::provider::<crate::livewire::Components>()|crate::livewire::provider::<(crate::livewire::Components, crate::components::Components)>().persistent_middleware(\&["probe/widgets"], crate::livewire::signed_in)|' "$app/src/app.rs"
+python3 - "$app/src/app.rs" "$app/src/php_session.rs" <<'PY'
+import re, sys
+app, session = sys.argv[1], sys.argv[2]
+code = open(app).read()
+if "crate::components::Components" not in code:
+    code, count = re.subn(r"crate::livewire::provider::<(.+?)>\(\)", r'crate::livewire::provider::<(\1, crate::components::Components)>().persistent_middleware(&["probe/widgets"], crate::livewire::signed_in)', code, count=1)
+    if count != 1:
+        sys.exit("overlay: no Livewire provider in " + app)
+    open(app, "w").write(code)
+try:
+    text = open(session).read()
+except FileNotFoundError:
+    sys.exit(0)
+if "crate::components::Components" not in text:
+    text, count = re.subn(r"forward_foreign_updates::<(.+?)>\(", r"forward_foreign_updates::<(\1, crate::components::Components)>(", text, count=1)
+    open(session, "w").write(text)
+PY
 python3 - "$app/src/routes/web.rs" <<'PY'
 import sys
 path = sys.argv[1]
