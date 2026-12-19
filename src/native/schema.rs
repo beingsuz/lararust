@@ -79,6 +79,8 @@ impl Schema {
     pub fn path(&self, name: &str) -> String {
         match self.models.get(name) {
             Some(info) if info.dir.starts_with("extensions") => format!("crate::extensions::{name}"),
+            Some(info) if info.dir == "app/Events" => format!("crate::events::{name}"),
+            Some(info) if info.dir == "app/Jobs" => format!("crate::jobs::{name}"),
             Some(info) if !info.is_model => format!("crate::classes::{name}"),
             _ => format!("crate::models::{name}"),
         }

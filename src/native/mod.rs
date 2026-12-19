@@ -2,6 +2,7 @@ mod ast;
 mod bind;
 mod classes;
 pub mod diff;
+mod events;
 pub mod ext_check;
 mod extensions;
 pub mod http;
@@ -109,6 +110,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let (apps, bases) = extensions::split_bases(apps);
     let mut exts = extensions::load(php_app);
     extensions::register(&mut schema, &exts, &probe.routes, php_app);
+    let inventory = events::load(php_app, &schema);
+    let event_seed = events::register(&mut schema, &inventory);
     for app in &apps {
         schema.by_fqcn.insert(app.fqcn.clone(), app.key.clone());
         schema.models.insert(
@@ -219,7 +222,9 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     units.extend(class_units.iter().map(|(_, _, _, info, pending)| (*info, pending)));
     let ext_units = extensions::pending(&schema, &exts, &prepared, &mut report);
     units.extend(ext_units.iter().map(|(info, _, pending)| (*info, pending)));
-    let mut state = lower_all(&schema, &units, &mut report, extensions::seed());
+    let mut seed = extensions::seed();
+    seed.extend(event_seed);
+    let mut state = lower_all(&schema, &units, &mut report, seed);
     let mut class_mods = Vec::new();
     for (app, plan, class, info, pending) in &class_units {
         if plan.blocked.is_some() {
@@ -267,6 +272,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         let file = rust_app.join(&generated.file);
         std::fs::write(&file, code).with_context(|| format!("writing {}", file.display()))?;
     }
+    events::emit(&schema, &inventory, &state.signatures, rust_app, &mut report)?;
     let mut input_notes = Vec::new();
     std::fs::write(
         rust_app.join("src/http/inputs.rs"),
