@@ -74,7 +74,6 @@ pub struct Param {
 pub struct Method {
     pub name: String,
     pub is_static: bool,
-    pub visibility: String,
     pub params: Vec<Param>,
     pub returns: Option<String>,
     pub body: Vec<Stmt>,
@@ -103,6 +102,7 @@ pub struct Class {
 pub struct Enum {
     pub name: String,
     pub cases: Vec<(String, Expr)>,
+    pub methods: Vec<String>,
 }
 
 pub fn parse_enum(source: &str) -> Option<Enum> {
@@ -123,7 +123,11 @@ pub fn parse_enum(source: &str) -> Option<Enum> {
             Some((name, value))
         })
         .collect();
-    Some(Enum { name, cases })
+    let methods = named(body)
+        .filter(|c| c.kind() == "method_declaration")
+        .filter_map(|m| m.child_by_field_name("name").map(|n| reader.text(n)))
+        .collect();
+    Some(Enum { name, cases, methods })
 }
 
 pub fn parse_return(source: &str) -> Option<Expr> {
@@ -235,14 +239,9 @@ impl Reader<'_> {
 
     fn method(&self, node: Node) -> Option<Method> {
         let body = node.child_by_field_name("body")?;
-        let visibility = named(node)
-            .find(|c| c.kind() == "visibility_modifier")
-            .map(|v| self.text(v))
-            .unwrap_or_else(|| "public".into());
         Some(Method {
             name: self.text(node.child_by_field_name("name")?),
             is_static: named(node).any(|c| c.kind() == "static_modifier"),
-            visibility,
             params: node
                 .child_by_field_name("parameters")
                 .map(|p| self.params(p))

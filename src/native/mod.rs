@@ -61,7 +61,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         )?
     };
     let tables = migrations::replay(&migrations::load_all(php_app)?);
-    let enums = load_enums(php_app);
+    let (enums, enum_methods) = load_enums(php_app);
     for model in &mut probe.models {
         for cast in model.casts.values_mut() {
             if let Some(name) = cast.strip_prefix("App\\Enums\\")
@@ -80,6 +80,15 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     write_support(rust_app, &tables_code)?;
     let mut report = Report::default();
     write_enums(&schema, rust_app, &mut report)?;
+    *report.dir_totals.entry("app/Enums".into()).or_default() += 0;
+    for (name, methods) in &enum_methods {
+        report.dirs.insert(name.clone(), "app/Enums".into());
+        for method in methods {
+            report.total += 1;
+            *report.dir_totals.entry("app/Enums".into()).or_default() += 1;
+            report.skipped.push((name.clone(), method.clone(), Gap::Unsupported("enum methods are not translated yet".into())));
+        }
+    }
     let mut classes = BTreeMap::new();
     for model in &probe.models {
         if !schema.models.contains_key(&model.short) {
@@ -112,6 +121,14 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         let aliases = classes::aliases(class, &schema);
         if let Some(info) = schema.models.get_mut(short) {
             info.aliases = aliases;
+        }
+    }
+    for (short, class) in &classes {
+        if let Some(info) = schema.model(short) {
+            let hints = classes::param_hints(&schema, info, class);
+            if let Some(info) = schema.models.get_mut(short) {
+                info.param_hints = hints;
+            }
         }
     }
     for app in &apps {
@@ -235,9 +252,12 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     Ok(report)
 }
 
-fn load_enums(php_app: &Path) -> BTreeMap<String, Vec<(String, String)>> {
+type EnumMethods = BTreeMap<String, Vec<String>>;
+
+fn load_enums(php_app: &Path) -> (BTreeMap<String, Vec<(String, String)>>, EnumMethods) {
     let mut enums = BTreeMap::new();
-    let Ok(entries) = std::fs::read_dir(php_app.join("app/Enums")) else { return enums };
+    let mut methods = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(php_app.join("app/Enums")) else { return (enums, methods) };
     for entry in entries.flatten() {
         let Ok(source) = std::fs::read_to_string(entry.path()) else { continue };
         let Some(parsed) = ast::parse_enum(&source) else { continue };
@@ -249,11 +269,14 @@ fn load_enums(php_app: &Path) -> BTreeMap<String, Vec<(String, String)>> {
                 _ => None,
             })
             .collect();
+        if !parsed.methods.is_empty() {
+            methods.insert(parsed.name.clone(), parsed.methods.clone());
+        }
         if let Some(cases) = cases.filter(|c| !c.is_empty()) {
             enums.insert(parsed.name, cases);
         }
     }
-    enums
+    (enums, methods)
 }
 
 fn app_classes(php_app: &Path) -> BTreeMap<String, String> {
@@ -513,7 +536,6 @@ fn synthetic(class: &Class) -> Class {
                         out.methods.push(Method {
                             name: format!("get{}Attribute", classes::studly(name)),
                             is_static: false,
-                            visibility: "public".into(),
                             params: Vec::new(),
                             returns: None,
                             body: vec![Stmt::Return(Some(value.clone()))],
@@ -1139,7 +1161,16 @@ fn lower_method(
             refined: false,
         });
     }
-    let declared = return_ty(method.returns.as_deref(), &info.name)?;
+    let declared = match return_ty(method.returns.as_deref(), &info.name) {
+        Err(gap) => method
+            .returns
+            .as_deref()
+            .and_then(|r| classes::declared_ty(schema, info, r))
+            .filter(|t| !matches!(t, Ty::Str | Ty::Int(_) | Ty::Float | Ty::Bool))
+            .map(Some)
+            .ok_or(gap)?,
+        Ok(t) => t,
+    };
     let declared = declared.map(|t| match t {
         Ty::Model(m) if m == "Self" => Ty::Model(info.name.clone()),
         Ty::Opt(inner) if matches!(&*inner, Ty::Model(m) if m == "Self") => Ty::Opt(Box::new(Ty::Model(info.name.clone()))),
@@ -1215,7 +1246,7 @@ fn lower_method(
     }
     let ret_code = signature_ty(&ret, &info.name);
     let ret_code = if fallible { format!("laravel::Result<{ret_code}>") } else { ret_code };
-    let vis = if method.visibility == "public" { "pub " } else { "" };
+    let vis = "pub ";
     let asyncness = if is_async { "async " } else { "" };
     let arrow = if ret_code == "()" { String::new() } else { format!(" -> {ret_code}") };
     let mut code = format!("{vis}{asyncness}fn {name}({}){arrow} {{\n", args.join(", "));
@@ -1442,7 +1473,9 @@ pub fn print(report: &Report) {
         }
         let skipped: usize = cats.values().sum();
         let cats: Vec<String> = cats.iter().map(|(c, n)| format!("{c} {n}")).collect();
-        let extra = if dir == "app/Models" {
+        let extra = if dir == "app/Enums" {
+            format!(", enums emitted {}", report.enums)
+        } else if dir == "app/Models" {
             format!(", relationships {}, hooks mapped {}", report.relations, report.hooks.len())
         } else {
             String::new()

@@ -306,6 +306,13 @@ impl<'a> Ctx<'a> {
             None => V::new("()", Ty::Unit),
         };
         let v = match self.ret.clone() {
+            Some(ret) if !ret.is_opt() && v.ty == Ty::Opt(Box::new(ret.clone())) && !self.constructing => {
+                self.fallible = true;
+                V::new(
+                    format!("{}.ok_or_else(|| laravel::Error::msg(\"return value must not be null\"))?", v.wrapped()),
+                    ret,
+                )
+            }
             Some(ret) => self.coerce(v, &ret)?,
             None => v,
         };
@@ -2095,6 +2102,20 @@ impl<'a> Ctx<'a> {
         }
         let mut fallback = self.expr(default, values.first().map(|v| v.ty.clone()).as_ref().or(want))?;
         let mut ty = fallback.ty.clone();
+        if let Some(opt) = values.iter().map(|v| &v.ty).chain(std::iter::once(&fallback.ty)).find(|t| t.is_opt()).cloned()
+            && values.iter().map(|v| &v.ty).chain(std::iter::once(&fallback.ty)).all(|t| *t == opt || Ty::Opt(Box::new(t.clone())) == opt || fallback.code.starts_with("return "))
+        {
+            ty = opt.clone();
+            if fallback.ty != opt && !fallback.code.starts_with("return ") {
+                fallback = self.coerce(fallback, &opt)?;
+            }
+            fallback.ty = opt.clone();
+            let mut coerced = Vec::new();
+            for v in values {
+                coerced.push(if v.ty == opt { v } else { self.coerce(v, &opt)? });
+            }
+            values = coerced;
+        }
         for v in &values {
             if v.ty != ty {
                 if v.ty.is_number() && ty.is_number() {
@@ -2247,6 +2268,7 @@ impl<'a> Ctx<'a> {
             (Ty::Zoned, Ty::Timestamp) => Ok(V::new(format!("{}.timestamp()", v.wrapped()), Ty::Timestamp)),
             (Ty::Int(_), Ty::Int(k)) => Ok(V::op(format!("{} as {k}", v.wrapped()), Ty::Int(k))),
             (Ty::Int(_), Ty::Float) => Ok(V::op(format!("{} as f64", v.wrapped()), Ty::Float)),
+            (Ty::Int(_) | Ty::Float, Ty::Decimal) => self.decimal(v),
             (_, Ty::Opt(inner)) if !v.ty.is_opt() => {
                 let inner_v = self.coerce(v, inner)?;
                 Ok(V::new(format!("Some({})", inner_v.owned()), to.clone()))
