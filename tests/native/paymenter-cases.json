@@ -2338,5 +2338,301 @@
   ],
   "php": "(function () { $message = ''; try { \\App\\Helpers\\ExtensionHelper::suspendServer(\\App\\Models\\Service::find(1)); } catch (\\Throwable $e) { $message = $e->getMessage(); } $a = \\Illuminate\\Support\\Facades\\DB::table('audits')->where('id', '!=', 900)->first(); return [$message, $a->event, $a->auditable_type, (int) $a->auditable_id, $a->old_values, $a->new_values, $a->url, $a->ip_address, $a->user_agent, $a->user_id, $a->tags]; })()",
   "rust": "{ let message = match app::classes::ExtensionHelper::suspend_server(&app::models::Service::find(1u64).await?.unwrap()).await { Ok(_) => String::new(), Err(e) => e.to_string() }; let row = laravel::db::query!(\"SELECT event, auditable_type, auditable_id, old_values, new_values, url, ip_address, user_agent, user_id, tags FROM audits WHERE id != 900\").select_one().await?.unwrap(); let event: String = row.try_get(\"event\")?; let auditable_type: String = row.try_get(\"auditable_type\")?; let auditable_id: i64 = row.try_get(\"auditable_id\")?; let old_values: Option<String> = row.try_get(\"old_values\")?; let new_values: Option<String> = row.try_get(\"new_values\")?; let url: Option<String> = row.try_get(\"url\")?; let ip_address: Option<String> = row.try_get(\"ip_address\")?; let user_agent: Option<String> = row.try_get(\"user_agent\")?; let user_id: Option<i64> = row.try_get(\"user_id\")?; let tags: Option<String> = row.try_get(\"tags\")?; serde_json::json!([message, event, auditable_type, auditable_id, old_values, new_values, url, ip_address, user_agent, user_id, tags]) }"
+ },
+ {
+  "name": "addPayment creates a succeeded transaction",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); return array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT invoice_id, gateway_id, printf('%.2f', amount) AS amount, CASE WHEN fee IS NULL THEN NULL ELSE printf('%.2f', fee) END AS fee, transaction_id, status, is_credit_transaction FROM invoice_transactions ORDER BY id\")); })()",
+  "rust": "{ app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await?; { let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT invoice_id, gateway_id, printf('%.2f', amount) AS amount, CASE WHEN fee IS NULL THEN NULL ELSE printf('%.2f', fee) END AS fee, transaction_id, status, is_credit_transaction FROM invoice_transactions ORDER BY id\").select().await? { let invoice_id: i64 = row.try_get(\"invoice_id\")?; let gateway_id: Option<i64> = row.try_get(\"gateway_id\")?; let amount: String = row.try_get(\"amount\")?; let fee: Option<String> = row.try_get(\"fee\")?; let transaction_id: Option<String> = row.try_get(\"transaction_id\")?; let status: String = row.try_get(\"status\")?; let credit: i64 = row.try_get(\"is_credit_transaction\")?; out.push(serde_json::json!([invoice_id, gateway_id, amount, fee, transaction_id, status, credit])); } out } }"
+ },
+ {
+  "name": "addPayment updates the transaction with the same id",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 7,
+     "invoice_id": 1,
+     "gateway_id": 1,
+     "amount": 5,
+     "fee": 1.5,
+     "transaction_id": "tr_1",
+     "status": "processing",
+     "is_credit_transaction": false,
+     "refunded_amount": 0,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00', transactionId: 'tr_1'); return array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT invoice_id, gateway_id, printf('%.2f', amount) AS amount, CASE WHEN fee IS NULL THEN NULL ELSE printf('%.2f', fee) END AS fee, transaction_id, status, is_credit_transaction FROM invoice_transactions ORDER BY id\")); })()",
+  "rust": "{ app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, Some(\"tr_1\"), app::enums::InvoiceTransactionStatus::Succeeded, false).await?; { let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT invoice_id, gateway_id, printf('%.2f', amount) AS amount, CASE WHEN fee IS NULL THEN NULL ELSE printf('%.2f', fee) END AS fee, transaction_id, status, is_credit_transaction FROM invoice_transactions ORDER BY id\").select().await? { let invoice_id: i64 = row.try_get(\"invoice_id\")?; let gateway_id: Option<i64> = row.try_get(\"gateway_id\")?; let amount: String = row.try_get(\"amount\")?; let fee: Option<String> = row.try_get(\"fee\")?; let transaction_id: Option<String> = row.try_get(\"transaction_id\")?; let status: String = row.try_get(\"status\")?; let credit: i64 = row.try_get(\"is_credit_transaction\")?; out.push(serde_json::json!([invoice_id, gateway_id, amount, fee, transaction_id, status, credit])); } out } }"
+ },
+ {
+  "name": "addPayment with a fee and a new transaction id",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00', '0.59', 'tr_9'); return array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT invoice_id, gateway_id, printf('%.2f', amount) AS amount, CASE WHEN fee IS NULL THEN NULL ELSE printf('%.2f', fee) END AS fee, transaction_id, status, is_credit_transaction FROM invoice_transactions ORDER BY id\")); })()",
+  "rust": "{ app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), Some(\"0.59\".parse().unwrap()), Some(\"tr_9\"), app::enums::InvoiceTransactionStatus::Succeeded, false).await?; { let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT invoice_id, gateway_id, printf('%.2f', amount) AS amount, CASE WHEN fee IS NULL THEN NULL ELSE printf('%.2f', fee) END AS fee, transaction_id, status, is_credit_transaction FROM invoice_transactions ORDER BY id\").select().await? { let invoice_id: i64 = row.try_get(\"invoice_id\")?; let gateway_id: Option<i64> = row.try_get(\"gateway_id\")?; let amount: String = row.try_get(\"amount\")?; let fee: Option<String> = row.try_get(\"fee\")?; let transaction_id: Option<String> = row.try_get(\"transaction_id\")?; let status: String = row.try_get(\"status\")?; let credit: i64 = row.try_get(\"is_credit_transaction\")?; out.push(serde_json::json!([invoice_id, gateway_id, amount, fee, transaction_id, status, credit])); } out } }"
+ },
+ {
+  "name": "addFailedPayment without a gateway",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Helpers\\ExtensionHelper::addFailedPayment(1, null, '10.00'); return array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT invoice_id, gateway_id, printf('%.2f', amount) AS amount, CASE WHEN fee IS NULL THEN NULL ELSE printf('%.2f', fee) END AS fee, transaction_id, status, is_credit_transaction FROM invoice_transactions ORDER BY id\")); })()",
+  "rust": "{ app::classes::ExtensionHelper::add_failed_payment(1, None, \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None).await?; { let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT invoice_id, gateway_id, printf('%.2f', amount) AS amount, CASE WHEN fee IS NULL THEN NULL ELSE printf('%.2f', fee) END AS fee, transaction_id, status, is_credit_transaction FROM invoice_transactions ORDER BY id\").select().await? { let invoice_id: i64 = row.try_get(\"invoice_id\")?; let gateway_id: Option<i64> = row.try_get(\"gateway_id\")?; let amount: String = row.try_get(\"amount\")?; let fee: Option<String> = row.try_get(\"fee\")?; let transaction_id: Option<String> = row.try_get(\"transaction_id\")?; let status: String = row.try_get(\"status\")?; let credit: i64 = row.try_get(\"is_credit_transaction\")?; out.push(serde_json::json!([invoice_id, gateway_id, amount, fee, transaction_id, status, credit])); } out } }"
+ },
+ {
+  "name": "addPayment settles the invoice",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); return \\App\\Models\\Invoice::find(1)->status; })()",
+  "rust": "{ app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await?; app::models::Invoice::find(1u64).await?.unwrap().status }"
  }
 ]
