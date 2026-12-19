@@ -424,6 +424,13 @@ impl Env<'_> {
             (T::Html, "isNotEmpty") => Ok(Out::op(format!("{} != \"\"", base.wrapped()), T::Bool)),
             (T::Html, "toHtml") => Ok(base),
             (T::Attrs, method) => self.attributes(&base, method, args),
+            (T::Model(model, node), method) if args.is_empty() && self.sigs.iter().any(|((m, k), (_, attr))| *m == model && attr.is_none() && (k == method || *k == crate::naming::snake(method))) => {
+                let sig = self.sigs.iter().find(|((m, k), (_, attr))| *m == model && attr.is_none() && (k == method || *k == crate::naming::snake(method))).map(|(_, (sig, _))| sig.clone()).unwrap_or_else(|| unreachable!());
+                let t = T::from_ty(&sig.ret).ok_or_else(|| Gap::Untyped(format!("{model}::{method}() returns {}", sig.ret)))?;
+                let key = crate::naming::snake(method);
+                self.tree.add(Some(node), &key, Source::Accessor(sig, false), t.clone());
+                Ok(Out::new(format!("{}.{key}", base.wrapped()), t))
+            }
             (T::Mixed, _) => Err(Gap::Untyped(format!("->{name}() on an untyped value"))),
             (other, _) => Err(Gap::Unsupported(format!("->{name}() on {other:?}"))),
         }
