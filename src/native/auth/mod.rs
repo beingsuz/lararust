@@ -56,6 +56,7 @@ pub fn emit(schema: &Schema, php_app: &Path, rust_app: &Path, report: &mut Repor
     let model_methods = model_methods(rust_app);
     let events = events(php_app, rust_app);
     let stored = stored_shapes(&component_sources);
+    let request_listeners = request_listeners(rust_app);
     let mut env = Env {
         schema,
         lang: &lang,
@@ -64,6 +65,7 @@ pub fn emit(schema: &Schema, php_app: &Path, rust_app: &Path, report: &mut Repor
         events: &events,
         actions: &BTreeMap::new(),
         lottery: true,
+        request_listeners: &request_listeners,
     };
 
     let mut emitted: Vec<Emitted> = Vec::new();
@@ -533,6 +535,21 @@ fn wire(rust_app: &Path, middleware: &[String], report: &mut Report) -> Result<(
     Ok(())
 }
 
+fn request_listeners(rust_app: &Path) -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let function = regex::Regex::new(r"pub async fn (\w+_with_request)\(\s*request: &laravel::http::Request,?\s*(?:_?event: &crate::events::(\w+))?").expect("regex");
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(rust_app.join("src/listeners")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    files.sort();
+    for path in files {
+        let code = std::fs::read_to_string(&path).unwrap_or_default();
+        for found in function.captures_iter(&code) {
+            let event = found.get(2).map_or("logout", |m| m.as_str());
+            out.entry(event.to_owned()).or_default().push(found[1].to_owned());
+        }
+    }
+    out
+}
+
 fn signed_in_listeners(rust_app: &Path, report: &mut Report) -> Result<()> {
     let none = "let auth_user: Option<&'static crate::models::User> = None;";
     let queue_note = "listeners and jobs that reach Auth::user() run with no signed-in user (auth_user = None), as PHP does on a queue worker";
@@ -596,6 +613,7 @@ mod tests {
             events: &BTreeMap::new(),
             actions: &empty,
             lottery: true,
+            request_listeners: &BTreeMap::new(),
         };
         let entry = class.methods.iter().find(|m| m.name == method).expect("method");
         let helpers = BTreeMap::new();

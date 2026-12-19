@@ -49,6 +49,7 @@ pub struct Env<'a> {
     pub events: &'a BTreeMap<String, (String, Vec<String>)>,
     pub actions: &'a BTreeMap<String, String>,
     pub lottery: bool,
+    pub request_listeners: &'a BTreeMap<String, Vec<String>>,
 }
 
 pub struct Lowering {

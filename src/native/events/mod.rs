@@ -42,6 +42,8 @@ const OBSERVER_METHODS: &[&str] = &[
 const SENDERS: &[&str] = &["NotificationHelper", "Mail", "Notification"];
 
 pub const FIELDS: &str = "__fields";
+pub const LOGOUT: &str = "Illuminate\\Auth\\Events\\Logout";
+pub const WITH_REQUEST: &str = "_with_request";
 
 #[derive(Debug, Clone)]
 struct Field {
@@ -97,6 +99,7 @@ pub struct Inventory {
     external: Vec<(String, String)>,
     transient: BTreeMap<String, BTreeMap<String, Expr>>,
     dispatches: BTreeMap<String, (String, String)>,
+    auth_events: BTreeSet<String>,
 }
 
 pub fn load(php_app: &Path, schema: &Schema) -> Inventory {
@@ -129,6 +132,21 @@ pub fn load(php_app: &Path, schema: &Schema) -> Inventory {
             .unwrap_or_default();
         let queued = regex::Regex::new(r"implements\s+[\w\\, ]*ShouldQueue").is_ok_and(|r| r.is_match(&source));
         inv.listeners.push(Listener { class, queued, triggers });
+    }
+    for (_, _, class) in php_files(&php_app.join("app/Actions/Auth")) {
+        for method in &class.methods {
+            super::extensions::walk_exprs(&method.body, &mut |e| match e {
+                Expr::Call(f, args) if f == "event" => {
+                    if let [Arg { value: Expr::New(event, _), .. }] = args.as_slice() {
+                        inv.auth_events.insert(resolve(event, &class));
+                    }
+                }
+                Expr::Static(c, m, a) if c.rsplit('\\').next() == Some("Auth") && m == "logout" && a.is_empty() => {
+                    inv.auth_events.insert(LOGOUT.to_owned());
+                }
+                _ => {}
+            });
+        }
     }
     for (_, source, class) in php_files(&php_app.join("app/Jobs")) {
         let group = class.namespace.strip_prefix("App\\Jobs").unwrap_or_default().trim_start_matches('\\').replace('\\', "");

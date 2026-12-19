@@ -48,7 +48,7 @@ pub(super) fn lower_body(
         lines.insert(0, "let session: Option<&'static laravel::session::Session> = None;".into());
     }
     if ctx.ambient_request {
-        return Err(Gap::Unsupported("reads the current request, which a listener or job does not receive".into()));
+        return Err(Gap::Unsupported(REQUEST_GAP.into()));
     }
     let mut uses = ctx.uses.clone();
     for s in sources {
@@ -57,6 +57,29 @@ pub(super) fn lower_body(
         }
     }
     Ok(Lowering { lines, uses, saved: ctx.saved.clone() })
+}
+
+const REQUEST_GAP: &str = "reads the current request, which a listener or job does not receive";
+
+fn request_scoped(schema: &Schema, info: &ModelInfo, signatures: &BTreeMap<String, Signature>, name: &str, ty: Option<&str>, body: &[Stmt], sources: &[Source<'_>]) -> Result<(String, BTreeSet<String>), Gap> {
+    let params: Vec<ParamInfo> = sources.iter().map(|s| ParamInfo { php: s.php.to_owned(), rust: s.from.clone(), ty: s.ty.clone(), refined: false }).collect();
+    let mut ctx = Ctx::new(schema, info, signatures, true, params, Some(Ty::Unit), body);
+    ctx.is_async = true;
+    let lines = ctx.body(body)?;
+    if ctx.ambient || ctx.ambient_session {
+        return Err(Gap::Unsupported("a request-scoped listener that reads the signed-in user or the session".into()));
+    }
+    let event = match ty {
+        Some(ty) => format!(", {}: &{ty}", if lines.iter().any(|l| l.contains("event.")) { "event" } else { "_event" }),
+        None => String::new(),
+    };
+    let mut code = format!("pub async fn {name}{}(request: &laravel::http::Request{event}) -> laravel::Result<()> {{\n", super::WITH_REQUEST);
+    for line in &lines {
+        code.push_str(&indent(line, 1));
+        code.push('\n');
+    }
+    code.push_str("    Ok(())\n}");
+    Ok((code, ctx.uses.clone()))
 }
 
 pub(super) fn with_prelude(sources: &[Source<'_>], lowering: &Lowering) -> Vec<String> {
@@ -211,6 +234,17 @@ pub(super) fn listeners(
                 parts: Vec::new(),
             };
             item.code = (|| {
+                if inv.auth_events.contains(fqcn) && let Ok(prepared) = &prepared[index] {
+                    let typed = if fqcn == super::LOGOUT { Ok((None, Vec::new())) } else { trigger(inv, fqcn, schema).map(|(ty, fields, _)| (Some(ty), fields)) };
+                    if let Ok((ty, fields)) = typed {
+                        let php_names: Vec<String> = fields.iter().map(|(php, _, _)| format!("{EVENT_FIELD}{php}")).collect();
+                        let sources: Vec<Source<'_>> = fields.iter().zip(&php_names).map(|((php, ty, from), p)| Source { php: p, rust: ident(&snake(php)), ty: ty.clone(), from: from.clone() }).collect();
+                        let direct = lower_sourced(schema, &info, signatures, &prepared.body, &sources);
+                        if matches!(&direct, Err(gap) if gap.detail() == REQUEST_GAP) || fqcn == super::LOGOUT {
+                            return request_scoped(schema, &info, signatures, &name, ty.as_deref(), &prepared.body, &sources);
+                        }
+                    }
+                }
                 let (ty, fields, deleted) = trigger(inv, fqcn, schema)?;
                 if listener.queued && deleted {
                     return Err(Gap::Unsupported("queued listener on a Deleted model event".into()));

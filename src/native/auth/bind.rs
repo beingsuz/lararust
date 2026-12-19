@@ -215,7 +215,12 @@ impl Lower<'_> {
                 }
                 self.is_async = true;
                 self.fallible = true;
-                Ok(Val::new(format!("laravel::event::dispatch(crate::events::{rust} {{ {} }}).await?", inits.join(", ")), Ty::Unit))
+                let event = format!("crate::events::{rust} {{ {} }}", inits.join(", "));
+                let mut code = format!("laravel::event::dispatch({event}).await?");
+                for listener in self.env.request_listeners.get(&rust).into_iter().flatten() {
+                    code = format!("{code};\ncrate::listeners::{listener}(request, &{event}).await?");
+                }
+                Ok(Val::new(if code.contains('\n') { format!("{{\n{}\n}}", super::super::lower::indent(&code, 1)) } else { code }, Ty::Unit))
             }
             ("random_int", [Arg { value: Expr::Int(1), .. }, _]) if self.vars.contains_key("@lottery") => {
                 Ok(Val::new("", Ty::Other("LotteryDraw".into())))
@@ -487,7 +492,15 @@ impl Lower<'_> {
                 let arg = self.borrow(&u);
                 Ok(Val::new(format!("super::auth_login({session}, {arg})?"), Ty::Unit))
             }
-            ("logout", []) => Ok(Val::new(format!("super::auth_logout({session})"), Ty::Unit)),
+            ("logout", []) => {
+                let mut code = format!("super::auth_logout({session})");
+                for listener in self.env.request_listeners.get("logout").into_iter().flatten() {
+                    self.is_async = true;
+                    self.fallible = true;
+                    code = format!("{{\n    {code};\n    crate::listeners::{listener}(request).await?\n}}");
+                }
+                Ok(Val::new(code, Ty::Unit))
+            }
             (other, _) => Err(Gap::Unbound(format!("Auth::{other}()"))),
         }
     }
