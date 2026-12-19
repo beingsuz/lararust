@@ -377,7 +377,7 @@ impl<'a> Ctx<'a> {
             for name in std::mem::take(&mut self.mut_locals) {
                 let from = format!("let {name} = ");
                 let guarded = format!("let Some({name}) = ");
-                if let Some(line) = out.iter_mut().find(|l| l.contains(&guarded)) {
+                if let Some(line) = out.iter_mut().find(|l| l.trim_start().starts_with(&guarded)) {
                     *line = line.replacen(&guarded, &format!("let Some(mut {name}) = "), 1);
                 } else if let Some(line) = out.iter_mut().find(|l| l.contains(&from)) {
                     *line = line.replacen(&from, &format!("let mut {name} = "), 1);
