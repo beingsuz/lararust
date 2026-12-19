@@ -18,8 +18,6 @@ const APP_URL: &str = "http://localhost";
 pub struct Case {
     pub name: String,
     #[serde(default)]
-    pub mail: String,
-    #[serde(default)]
     pub view: String,
     #[serde(default)]
     pub blade: String,
@@ -33,9 +31,15 @@ pub struct Case {
     pub rows: Vec<Row>,
     #[serde(default)]
     pub settings: BTreeMap<String, String>,
+    #[serde(default)]
+    pub send: String,
+    #[serde(default)]
+    pub templates: BTreeMap<String, serde_json::Map<String, Value>>,
+    #[serde(default)]
+    pub fallback: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Row {
     pub table: String,
     pub values: serde_json::Map<String, Value>,
@@ -53,48 +57,27 @@ pub struct Outcome {
 
 pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Outcome>> {
     let cases: Vec<Case> = serde_json::from_str(&std::fs::read_to_string(cases_file)?).context("reading cases")?;
+    let models = super::super::run(php_app, rust_app)?;
+    let probe: crate::probe::Probe = serde_json::from_str(&std::fs::read_to_string(rust_app.join(".lararust/probe.json"))?)?;
     let report = super::run(php_app, rust_app)?;
     let converted: Vec<&str> = report.roots.iter().filter(|r| r.result.is_ok()).map(|r| r.view.as_str()).collect();
-    let mail_parts = mail_parts(php_app);
     let mut rust_calls = Vec::new();
     let mut php_calls = Vec::new();
     let mut parts = Vec::new();
     for (index, case) in cases.iter().enumerate() {
         let (rust_setup, php_setup) = setup(php_app, case)?;
-        if !case.mail.is_empty() {
-            let root = format!("notifications.{}", case.mail);
-            if !converted.contains(&root.as_str()) {
-                bail!("{root} was not converted");
-            }
-            let names = mail_parts.get(&case.mail).cloned().unwrap_or_default();
-            let mut rust_views = vec![("html".to_owned(), "components.mail.base".to_owned())];
-            let mut php_parts = vec!["'html' => $m->render()".to_owned(), "'subject' => $m->envelope()->subject".to_owned()];
-            rust_views.push(("subject".into(), format!("{root}.subject")));
-            for part in names.iter().filter(|p| p.starts_with("in_app")) {
-                rust_views.push((part.clone(), format!("{root}.{part}")));
-                php_parts.push(format!("'{part}' => \\Illuminate\\View\\Compilers\\BladeCompiler::render($t->{part}, $data)"));
-            }
-            let renders: Vec<String> = rust_views
-                .iter()
-                .map(|(part, view)| format!("({}, laravel::view::view({}, &context).render()?.into_string())", rust_string(part), rust_string(view)))
-                .collect();
+        if !case.send.is_empty() {
             rust_calls.push(format!(
-                "{{\n            {rust_setup}let context = {};\n            serde_json::json!(std::collections::BTreeMap::from([{}]))\n        }}",
-                case.rust,
-                renders.join(", ")
+                "{{\n            {rust_setup}let mail = laravel::mail::fake();\n            {};\n            {SEND_RUST}\n        }}",
+                case.rust
             ));
-            php_calls.push(format!(
-                "(function () {{ {php_setup}$t = (new \\App\\Models\\NotificationTemplate)->forceFill(\\Database\\Seeders\\EmailTemplateSeeder::mapping[{}]); $data = [{}]; $m = new \\App\\Mail\\Mail($t, $data); return [{}]; }})()",
-                php_string(&case.mail),
-                php_data(&case.php),
-                php_parts.join(", ")
-            ));
-            parts.push(rust_views.into_iter().map(|(p, _)| p).collect::<Vec<_>>());
+            php_calls.push(format!("(function () {{ {php_setup}\\Illuminate\\Support\\Facades\\Mail::fake(); {}; {SEND_PHP} }})()", case.send));
+            parts.push(SEND_PARTS.iter().map(|p| (*p).to_owned()).collect());
             continue;
         }
         let (view, context) = if !case.blade.is_empty() {
             let view = format!("native_check.case_{index}");
-            snippet(php_app, rust_app, &view, case)?;
+            snippet(php_app, rust_app, &view, case, &models, &probe)?;
             let mut data = case.data.clone();
             if !case.settings.is_empty() {
                 let settings: serde_json::Map<String, Value> =
@@ -108,7 +91,7 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
             }
             (case.view.clone(), case.rust.clone())
         } else {
-            bail!("case {} names no mail, view or blade", case.name);
+            bail!("case {} names no send, view or blade", case.name);
         };
         rust_calls.push(format!(
             "{{\n            {rust_setup}let context = {context};\n            serde_json::json!({{\"html\": laravel::view::view({}, &context).render()?.into_string()}})\n        }}",
@@ -136,42 +119,19 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
                 None => format!("(missing) {v}"),
             };
             let (php, rust) = (pick(&php), pick(&rust));
+            let (php, rust) = (unsign(&php), unsign(&rust));
             outcomes.push(Outcome { case: case.name.clone(), part: name, same: normalise(&php) == normalise(&rust), exact: php == rust, php, rust });
         }
     }
     Ok(outcomes)
 }
 
-fn mail_parts(php_app: &Path) -> BTreeMap<String, Vec<String>> {
-    let Ok(source) = std::fs::read_to_string(php_app.join("database/seeders/EmailTemplateSeeder.php")) else { return BTreeMap::new() };
-    let Some(class) = crate::native::ast::parse_class(&source) else { return BTreeMap::new() };
-    let Some(Expr::Array(items)) = class.consts.iter().find(|c| c.name == "mapping").map(|c| c.value.clone()) else { return BTreeMap::new() };
-    items
-        .into_iter()
-        .filter_map(|(k, v)| match (k, v) {
-            (Some(Expr::Str(k)), Expr::Array(fields)) => Some((
-                k,
-                fields
-                    .into_iter()
-                    .filter_map(|(f, _)| match f {
-                        Some(Expr::Str(f)) if super::mail::PARTS.contains(&f.as_str()) => Some(f),
-                        _ => None,
-                    })
-                    .collect(),
-            )),
-            _ => None,
-        })
-        .collect()
-}
-
-fn snippet(php_app: &Path, rust_app: &Path, view: &str, case: &Case) -> Result<()> {
+fn snippet(php_app: &Path, rust_app: &Path, view: &str, case: &Case, models: &super::super::Report, probe: &crate::probe::Probe) -> Result<()> {
     let found = super::discover(php_app);
-    let models = super::super::run(php_app, rust_app)?;
     let mut lib = found.lib;
     lib.sources.insert(view.to_owned(), case.blade.clone());
     let roots: BTreeMap<String, T> = case.data.iter().map(|(k, v)| (super::Env::var_name(k), json_type(v))).collect();
-    let probe: crate::probe::Probe = serde_json::from_str(&std::fs::read_to_string(rust_app.join(".lararust/probe.json"))?)?;
-    let decimals = super::decimal_casts(&probe);
+    let decimals = super::decimal_casts(probe);
     let closure = super::convert_root(&lib, &models.schema, &models.signatures, &[view.to_owned()], &roots, &std::collections::BTreeSet::new(), BTreeMap::new(), false, &decimals)
         .map_err(|gap| anyhow::anyhow!("{}: {}: {}", case.name, gap.category(), gap.detail()))?;
     for (name, text) in &closure.outputs {
@@ -198,9 +158,69 @@ fn json_type(value: &Value) -> T {
     }
 }
 
+const SEND_PARTS: &[&str] = &["count", "to", "cc", "bcc", "subject", "html", "email_logs", "notifications"];
+
+const SEND_RUST: &str = "let queued = mail.queued::<app::views::notify::NotificationMail>();
+            let first = queued.first();
+            let list = |addresses: &[laravel::mail::Address]| addresses.iter().map(|a| a.email().to_owned()).collect::<Vec<_>>().join(\",\");
+            let logs = app::models::EmailLog::query().get().await?;
+            let notes = app::models::Notification::query().get().await?;
+            serde_json::json!({
+                \"count\": queued.len().to_string(),
+                \"to\": first.map(|q| list(q.to())).unwrap_or_default(),
+                \"cc\": first.map(|q| list(q.cc())).unwrap_or_default(),
+                \"bcc\": first.map(|q| list(q.bcc())).unwrap_or_default(),
+                \"subject\": first.map(|q| q.subject().to_owned()).unwrap_or_default(),
+                \"html\": first.and_then(|q| q.html().map(str::to_owned)).unwrap_or_default(),
+                \"email_logs\": logs.iter().map(|l| format!(\"{}|{}|{}|{}\", l.user_id.map(|u| u.to_string()).unwrap_or_default(), l.subject, l.to, l.body)).collect::<Vec<_>>().join(\"\\n---\\n\"),
+                \"notifications\": notes.iter().map(|n| format!(\"{}|{}|{}|{}|{}|{}\", n.user_id, n.title, n.body, n.url.clone().unwrap_or_default(), i64::from(n.show_in_app), i64::from(n.show_as_push))).collect::<Vec<_>>().join(\"\\n---\\n\"),
+            })";
+
+const SEND_PHP: &str = "$q = \\Illuminate\\Support\\Facades\\Mail::queued(\\App\\Mail\\Mail::class); $m = $q->first(); $list = fn ($a) => implode(',', array_map(fn ($x) => $x['address'], $a)); return ['count' => (string) count($q), 'to' => $m ? $list($m->to) : '', 'cc' => $m ? $list($m->cc) : '', 'bcc' => $m ? $list($m->bcc) : '', 'subject' => $m ? $m->envelope()->subject : '', 'html' => $m ? $m->render() : '', 'email_logs' => \\Illuminate\\Support\\Facades\\DB::table('email_logs')->orderBy('id')->get()->map(fn ($r) => $r->user_id.'|'.$r->subject.'|'.$r->to.'|'.$r->body)->implode(\"\\n---\\n\"), 'notifications' => \\Illuminate\\Support\\Facades\\DB::table('notifications')->orderBy('id')->get()->map(fn ($r) => $r->user_id.'|'.$r->title.'|'.$r->body.'|'.$r->url.'|'.(int) $r->show_in_app.'|'.(int) $r->show_as_push)->implode(\"\\n---\\n\")];";
+
+fn unsign(text: &str) -> String {
+    let pattern = regex::Regex::new(r"expires=\d+(&amp;|&)signature=[0-9a-f]+").expect("pattern");
+    pattern.replace_all(text, "expires=X${1}signature=X").into_owned()
+}
+
+fn template_rows(php_app: &Path, overrides: &BTreeMap<String, serde_json::Map<String, Value>>) -> Vec<Row> {
+    let Ok(source) = std::fs::read_to_string(php_app.join("database/seeders/EmailTemplateSeeder.php")) else { return Vec::new() };
+    let Some(class) = crate::native::ast::parse_class(&source) else { return Vec::new() };
+    let Some(Expr::Array(items)) = class.consts.iter().find(|c| c.name == "mapping").map(|c| c.value.clone()) else { return Vec::new() };
+    let mut rows = Vec::new();
+    for (index, (k, v)) in items.into_iter().enumerate() {
+        let (Some(Expr::Str(key)), Expr::Array(fields)) = (k, v) else { continue };
+        let mut values = serde_json::Map::new();
+        values.insert("id".into(), Value::from(index + 1));
+        values.insert("key".into(), Value::String(key.clone()));
+        values.insert("enabled".into(), Value::from(1));
+        for (f, value) in fields {
+            if let (Some(Expr::Str(f)), Expr::Str(text)) = (f, value) {
+                values.insert(f, Value::String(text));
+            }
+        }
+        if let Some(changes) = overrides.get(&key) {
+            values.extend(changes.clone());
+        }
+        rows.push(Row { table: "notification_templates".into(), values });
+    }
+    rows
+}
+
 fn setup(php_app: &Path, case: &Case) -> Result<(String, String)> {
     let mut rust = String::new();
     let mut php = String::new();
+    let mut case_rows = case.rows.clone();
+    let mut php_templates = Vec::new();
+    if !case.send.is_empty() {
+        for table in ["email_logs", "notifications", "notification_preferences"] {
+            let _ = writeln!(rust, "laravel::db::table({}).delete().await?;", rust_string(table));
+            let _ = write!(php, "\\Illuminate\\Support\\Facades\\DB::table({})->delete(); ", php_string(table));
+        }
+        let rust_templates = template_rows(php_app, &case.templates);
+        php_templates = if case.fallback { template_rows(php_app, &BTreeMap::new()) } else { rust_templates.clone() };
+        case_rows.splice(0..0, rust_templates);
+    }
     let mut settings: BTreeMap<String, String> = BTreeMap::new();
     for name in ["mail_header", "mail_footer", "mail_css"] {
         if let Ok(text) = std::fs::read_to_string(php_app.join("database/seeders/data").join(name)) {
@@ -210,7 +230,7 @@ fn setup(php_app: &Path, case: &Case) -> Result<(String, String)> {
     settings.extend(case.settings.clone());
     let mut php_settings = Vec::new();
     for (key, value) in &settings {
-        if !matches!(key.as_str(), "mail_header" | "mail_footer") {
+        if !matches!(key.as_str(), "mail_header" | "mail_footer") || case.settings.contains_key(key) {
             let _ = writeln!(
                 rust,
                 "laravel::model::create!(app::models::Setting {{ key: {}, value: Some({}.to_owned()), type_column: \"string\" }}).await?;",
@@ -222,7 +242,7 @@ fn setup(php_app: &Path, case: &Case) -> Result<(String, String)> {
     }
     let _ = write!(php, "config(['settings' => [{}]]); ", php_settings.join(", "));
     let mut tables: Vec<&str> = Vec::new();
-    for row in &case.rows {
+    for row in &case_rows {
         if !tables.contains(&row.table.as_str()) {
             tables.push(&row.table);
         }
@@ -231,23 +251,31 @@ fn setup(php_app: &Path, case: &Case) -> Result<(String, String)> {
         let _ = writeln!(rust, "laravel::db::table({}).delete().await?;", rust_string(table));
         let _ = write!(php, "\\Illuminate\\Support\\Facades\\DB::table({})->delete(); ", php_string(table));
     }
-    for row in &case.rows {
+    let mut php_template = php_templates.iter();
+    for row in &case_rows {
+        let php_row = if row.table == "notification_templates" { php_template.next().unwrap_or(row) } else { row };
         let mut rust_values = Vec::new();
         let mut php_values = Vec::new();
         for (column, value) in &row.values {
-            let (r, p) = match value {
-                Value::String(v) => (rust_string(v), php_string(v)),
-                Value::Bool(b) => (b.to_string(), b.to_string()),
-                Value::Number(n) => (n.to_string(), n.to_string()),
-                other => bail!("row value {other} is not supported"),
-            };
-            rust_values.push(format!("{}: {r}", rust_string(column)));
-            php_values.push(format!("{} => {p}", php_string(column)));
+            rust_values.push(format!("{}: {}", rust_string(column), cell(value)?.0));
+        }
+        for (column, value) in &php_row.values {
+            php_values.push(format!("{} => {}", php_string(column), cell(value)?.1));
         }
         let _ = writeln!(rust, "laravel::db::table({}).insert(laravel::db::values! {{ {} }}).await?;", rust_string(&row.table), rust_values.join(", "));
         let _ = write!(php, "\\Illuminate\\Support\\Facades\\DB::table({})->insert([{}]); ", php_string(&row.table), php_values.join(", "));
     }
     Ok((format!("app::models::Setting::query().delete().await?;\n            {rust}"), php))
+}
+
+fn cell(value: &Value) -> Result<(String, String)> {
+    Ok(match value {
+        Value::String(v) => (rust_string(v), php_string(v)),
+        Value::Bool(b) => (b.to_string(), b.to_string()),
+        Value::Number(n) => (n.to_string(), n.to_string()),
+        Value::Null => ("None::<String>".to_owned(), "null".to_owned()),
+        other => bail!("row value {other} is not supported"),
+    })
 }
 
 fn php_data(data: &BTreeMap<String, String>) -> String {
