@@ -160,6 +160,13 @@ enum Cmd {
     },
     #[command(about = "Convert the PHP app's Blade templates into Jinja views with typed contexts")]
     NativeViews { php_app: PathBuf, rust_app: PathBuf },
+    #[command(about = "Render converted views in PHP and in the generated app with the same fixtures and compare")]
+    NativeViewsCheck {
+        php_app: PathBuf,
+        rust_app: PathBuf,
+        #[arg(long)]
+        cases: PathBuf,
+    },
     #[command(about = "Compare a compiled app's responses with the PHP app's for the same URIs")]
     AppGate {
         php_app: PathBuf,
@@ -484,6 +491,9 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::NativeViews { php_app, rust_app } => {
             native::views::print(&native::views::run(&existing(&php_app)?, &existing(&rust_app)?)?)
+        }
+        Cmd::NativeViewsCheck { php_app, rust_app, cases } => {
+            native::views::check::print(&native::views::check::run(&existing(&php_app)?, &existing(&rust_app)?, &cases)?)
         }
         Cmd::Reach { php_app } => reach::print(&reach::run(&php_app)?),
         Cmd::PhpxDiff { dir, runtime_crates } => {

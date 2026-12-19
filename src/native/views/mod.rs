@@ -1,5 +1,6 @@
 mod blade;
 mod component;
+pub mod check;
 mod context;
 mod convert;
 mod date;
