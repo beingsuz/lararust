@@ -533,4 +533,22 @@ mod tests {
         assert!(!session.encrypt);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn rewiring_a_generated_app_keeps_the_forwarding_middleware_defined() {
+        let dir = std::env::temp_dir().join(format!("lararust-session-wire-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).expect("dir");
+        let app = "Application::configure()\n        .with_middleware(|middleware, _| {\n            providers.add(crate::livewire::provider::<crate::admin::Registry>());\n        })\n";
+        std::fs::write(dir.join("src/app.rs"), app).expect("app");
+        for _ in 0..2 {
+            std::fs::write(dir.join("src/php_session.rs"), "pub fn register() {}\n").expect("store");
+            wire(&dir, &mut Report::default()).expect("wire");
+            let app = std::fs::read_to_string(dir.join("src/app.rs")).expect("app");
+            let store = std::fs::read_to_string(dir.join("src/php_session.rs")).expect("store");
+            assert_eq!(app.matches("middleware.prepend(crate::php_session::forward_php_updates);").count(), 1);
+            assert_eq!(store.matches("pub async fn forward_php_updates(").count(), 1);
+            assert!(store.contains("livewire::forward_foreign_updates::<crate::admin::Registry>"));
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
