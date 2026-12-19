@@ -471,15 +471,15 @@ impl<'a> Resources<'a> {
                                 rust_string(name),
                                 inner.name
                             ));
-                            let step = if *many {
-                                format!("next.load(&mut model.{rel}).await?;")
+                            let (read, write) = if *many {
+                                (format!("m.{rel}.iter()"), format!("model.{rel}.iter_mut()"))
                             } else if *nullable {
-                                format!("if let Some(related) = &mut *model.{rel} {{\n                    next.load(std::slice::from_mut(related)).await?;\n                }}")
+                                (format!("(*m.{rel}).iter()"), format!("(*model.{rel}).iter_mut()"))
                             } else {
-                                format!("next.load(std::slice::from_mut(&mut *model.{rel})).await?;")
+                                (format!("std::iter::once(&*m.{rel})"), format!("std::iter::once(&mut *model.{rel})"))
                             };
                             load.push(format!(
-                                "        if let Some(next) = &self.{field} {{\n            models.load({model}::{rel}).await?;\n            for model in models.iter_mut() {{\n                {step}\n            }}\n        }}"
+                                "        if let Some(next) = &self.{field} {{\n            models.load({model}::{rel}).await?;\n            let mut related: Vec<_> = models.iter().flat_map(|m| {read}.cloned()).collect();\n            next.load(&mut related).await?;\n            let mut related = related.into_iter();\n            for model in models.iter_mut() {{\n                for slot in {write} {{\n                    if let Some(loaded) = related.next() {{\n                        *slot = loaded;\n                    }}\n                }}\n            }}\n        }}"
                             ));
                         }
                         None => {
