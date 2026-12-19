@@ -13,6 +13,7 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
     let translations = Arc::new(Translations::load(&config.app.base_path.join("lang"), &locale));
     let root = config.app.url.trim_end_matches('/').to_owned();
     views.minijinja(move |environment| {
+        environment.set_keep_trailing_newline(true);
         let lang = Arc::clone(&translations);
         environment.add_function("trans", move |key: &str, replace: Kwargs| lang.get(key, &replace));
         let locale = locale.clone();
