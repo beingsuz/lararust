@@ -55,7 +55,9 @@ impl Views<'_> {
         }
         let value = self.state.get(field.name).cloned().unwrap_or(Value::Null);
         let selected = self.selected.get(field.name).map(Vec::as_slice).unwrap_or_default();
-        let error = self.cx.errors().get(&format!("data.{}", field.name)).and_then(|m| m.first()).cloned();
+        let path = format!("data.{}", field.name);
+        let nested = format!("{path}.");
+        let error = self.cx.errors().iter().find(|(key, _)| **key == path || key.starts_with(&nested)).and_then(|(_, m)| m.first()).cloned();
         Some(field.view(&value, selected, self.operation, error.as_deref()))
     }
 

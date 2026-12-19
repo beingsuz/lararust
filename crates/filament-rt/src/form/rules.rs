@@ -155,9 +155,9 @@ pub fn check<S: State>(field: &Field, value: &S, operation: Operation, errors: &
         for (index, item) in value.items().iter().enumerate() {
             let at = format!("{path}.{index}");
             if item.trim().is_empty() {
-                errors.push((at.clone(), format!("The {at} field is required.")));
+                errors.push((at, required(field)));
             } else if !valid_email(item) {
-                errors.push((at.clone(), format!("The {at} field must be a valid email address.")));
+                errors.push((at, format!("The {} field must be a valid email address.", field.attribute())));
             }
         }
     }

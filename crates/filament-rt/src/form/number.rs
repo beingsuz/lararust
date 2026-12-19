@@ -52,6 +52,18 @@ impl Number {
         text.parse().ok()
     }
 
+    pub fn cast(&self) -> Value {
+        let Some(text) = self.text() else { return Value::Null };
+        if text.trim().is_empty() {
+            return Value::Null;
+        }
+        match php_number(&text) {
+            Some(n) if n.fract() == 0.0 && n.abs() < 9.0e15 && !text.contains(['.', 'e', 'E']) => Value::from(n as i64),
+            Some(n) => serde_json::Number::from_f64(n).map_or(Value::Null, Value::Number),
+            None => Value::String(text),
+        }
+    }
+
     pub fn value(&self) -> Value {
         match self {
             Number::Empty => Value::Null,
@@ -121,5 +133,8 @@ mod tests {
         assert_eq!(serde_json::to_value(Number::of_decimal(&"21")).unwrap(), serde_json::json!(21));
         assert_eq!(serde_json::from_value::<Number>(serde_json::json!("21")).unwrap(), Number::Text("21".into()));
         assert_eq!(Number::Text(" 7 ".into()).parse::<i64>(), Some(7));
+        assert_eq!(Number::Text("150".into()).cast(), serde_json::json!(150));
+        assert_eq!(Number::Text("2.5".into()).cast(), serde_json::json!(2.5));
+        assert_eq!(Number::Text(String::new()).cast(), serde_json::Value::Null);
     }
 }
