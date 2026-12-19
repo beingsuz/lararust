@@ -109,6 +109,42 @@ impl Lower<'_> {
     pub(super) fn call(&mut self, name: &str, args: &[Arg]) -> Lowered<Val> {
         match (name, args) {
             ("now", []) => Ok(Val::new("laravel::now()", Ty::Zoned)),
+            ("auth", []) => Ok(Val::new("", Ty::Other("AuthFacade".into()))),
+            ("config", [Arg { value: Expr::Str(key), .. }, default]) if key.starts_with("settings.") => {
+                let read = self.call("config", &args[..1])?;
+                let d = self.expr(&default.value)?;
+                match (&read.ty, &d.ty) {
+                    (Ty::Opt(inner), Ty::StrRef) if **inner == Ty::Str => {
+                        Ok(Val::new(format!("{}.unwrap_or_else(|| {}.to_owned())", read.code, d.code), Ty::Str))
+                    }
+                    (Ty::Opt(inner), Ty::Bool) if **inner == Ty::Bool => Ok(Val::new(format!("{}.unwrap_or({})", read.code, d.code), Ty::Bool)),
+                    _ => Err(Gap::Untyped(format!("default for {key}"))),
+                }
+            }
+            ("in_array", [needle, haystack, Arg { value: Expr::Bool(true), .. }]) => {
+                let n = self.expr(&needle.value)?;
+                let h = self.expr(&haystack.value)?;
+                if h.ty != Ty::List(Box::new(Ty::StrRef)) {
+                    return Err(Gap::Untyped(format!("in_array over {:?}", h.ty)));
+                }
+                let needle = match n.ty {
+                    Ty::Str => format!("&{}.as_str()", n.code),
+                    Ty::StrRef => format!("&{}", n.code),
+                    other => return Err(Gap::Untyped(format!("in_array needle {other:?}"))),
+                };
+                Ok(Val::new(format!("{}.contains({needle})", h.code), Ty::Bool))
+            }
+            ("hash", [Arg { value: Expr::Str(algo), .. }, value]) if algo == "sha256" => {
+                let v = self.expr(&value.value)?;
+                let input = match &v.ty {
+                    Ty::Opt(inner) if **inner == Ty::StrRef => format!("{}.unwrap_or_default()", v.code),
+                    Ty::Str => format!("&{}", v.code),
+                    Ty::StrRef => v.code.clone(),
+                    other => return Err(Gap::Untyped(format!("hash of {other:?}"))),
+                };
+                self.needs.insert("sha2");
+                Ok(Val::new(format!("hex::encode(<sha2::Sha256 as sha2::Digest>::digest({input}))"), Ty::Str))
+            }
             ("config", [Arg { value: Expr::Str(key), .. }]) if key.starts_with("settings.") => {
                 let setting = &key["settings.".len()..];
                 let kind = self.env.schema.settings.get(setting).ok_or_else(|| Gap::Unbound(format!("setting {setting}")))?;
@@ -339,6 +375,21 @@ impl Lower<'_> {
 
     pub(super) fn session_call(&mut self, session: &str, name: &str, args: &[Arg]) -> Lowered<Val> {
         match (name, args) {
+            ("get", [key]) if !matches!(key.value, Expr::Str(_)) => {
+                let k = self.expr(&key.value)?;
+                if k.ty != Ty::StrRef {
+                    return Err(Gap::Untyped("session key".into()));
+                }
+                Ok(Val::new(format!("{session}.get::<String>({})", k.code), Ty::Opt(Box::new(Ty::Str))))
+            }
+            ("put", [key, value]) if !matches!(key.value, Expr::Str(_)) => {
+                let k = self.expr(&key.value)?;
+                let v = self.expr(&value.value)?;
+                if k.ty != Ty::StrRef || !matches!(v.ty, Ty::StrRef | Ty::Str) {
+                    return Err(Gap::Untyped("session key or value".into()));
+                }
+                Ok(Val::new(format!("{session}.put({}, {})", k.code, v.code), Ty::Unit))
+            }
             ("has", [Arg { value: Expr::Str(k), .. }]) => Ok(Val::new(format!("{session}.has({})", rust_string(k)), Ty::Bool)),
             ("get", [Arg { value: Expr::Str(k), .. }]) => {
                 let ty = self.stored_type(k);
@@ -450,11 +501,21 @@ impl Lower<'_> {
         }
         if is_this(recv) {
             if let Some(helper) = self.unit.helpers.get(name) {
+                let mut kinds: Vec<String> = self.unit.helpers.get(&format!("#{name}")).map(|k| k.split(',').map(str::to_owned).collect()).unwrap_or_default();
                 let mut call_args = Vec::new();
-                for arg in args {
+                if kinds.first().is_some_and(|k| k == "implicit") {
+                    kinds.remove(0);
+                    let request = self.vars["request"].clone();
+                    call_args.push(if request.ty == Ty::Other("OwnedRequest".into()) { "&request".to_owned() } else { "request".to_owned() });
+                }
+                for (i, arg) in args.iter().enumerate() {
                     let v = self.expr(&arg.value)?;
-                    call_args.push(match v.ty {
-                        Ty::Other(ref o) if o == "OwnedRequest" => format!("&{}", v.code),
+                    call_args.push(match (kinds.get(i).map(String::as_str), &v.ty) {
+                        (_, Ty::Other(o)) if o == "OwnedRequest" => format!("&{}", v.code),
+                        (Some("str"), Ty::Str) => format!("&{}", v.code),
+                        (Some("str"), Ty::Ip) => format!("&{}.to_string()", v.code),
+                        (Some("str"), Ty::StrRef) => v.code,
+                        (Some("str"), other) => return Err(Gap::Untyped(format!("{other:?} for a string parameter"))),
                         _ => v.code,
                     });
                 }
@@ -510,6 +571,11 @@ impl Lower<'_> {
                 Ok(Val::new(format!("{}.header(\"user-agent\")", r.code), Ty::Opt(Box::new(Ty::StrRef))))
             }
             (Ty::Other(o), "user") if o == "OwnedRequest" || o == "Request" => self.auth_call("user", &[]),
+            (Ty::Other(o), "header") if o == "OwnedRequest" || o == "Request" => {
+                let [Arg { value: Expr::Str(h), .. }] = args else { return Err(Gap::Untyped("header name".into())) };
+                Ok(Val::new(format!("{}.header({})", r.code, rust_string(&h.to_ascii_lowercase())), Ty::Opt(Box::new(Ty::StrRef))))
+            }
+            (Ty::Other(o), _) if o == "AuthFacade" => self.auth_call(name, args),
             (Ty::Other(o), "execute") if o == "Action" => {
                 let mut call_args = vec!["request".to_owned()];
                 if self.vars["request"].ty == Ty::Other("OwnedRequest".into()) {
@@ -582,6 +648,7 @@ impl Lower<'_> {
             "sync:bool" => HelperKind::Sync(Ty::Bool),
             "async:response" => HelperKind::Async(Ty::Other("Response".into())),
             "async:bool" => HelperKind::Async(Ty::Bool),
+            "async:optresponse" => HelperKind::Async(Ty::Opt(Box::new(Ty::Other("Response".into())))),
             _ => HelperKind::Async(Ty::Unit),
         }).unwrap_or(HelperKind::Async(Ty::Unit))
     }

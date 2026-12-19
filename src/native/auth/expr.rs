@@ -142,9 +142,41 @@ impl Lower<'_> {
                         }
                         Err(Gap::Unbound(format!("{m}->{name}")))
                     }
+                    Ty::Opt(inner) if matches!(**inner, Ty::Model(_)) => {
+                        let Ty::Model(m) = &**inner else { unreachable!() };
+                        let info = self.env.schema.model(m).ok_or_else(|| Gap::Unbound(m.clone()))?;
+                        let (field, ty) = info.field(name).ok_or_else(|| Gap::Unbound(format!("{m}->{name}")))?;
+                        if !ty.is_copy() && !matches!(&ty, Ty::Opt(i) if i.is_copy()) {
+                            return Err(Gap::Untyped(format!("{m}->{name} through an optional user")));
+                        }
+                        Ok(match ty {
+                            Ty::Opt(_) => Val::new(format!("{}.and_then(|m| m.{field})", r.code), ty),
+                            other => Val::new(format!("{}.map(|m| m.{field})", r.code), Ty::Opt(Box::new(other))),
+                        })
+                    }
                     Ty::Other(o) if o == "Stored" || o.starts_with("Stored") => Err(Gap::Unsupported("stored property".into())),
                     other => Err(Gap::Untyped(format!("->{name} on {other:?}"))),
                 }
+            }
+            Expr::Array(items) if !items.is_empty() && items.iter().all(|(k, v)| matches!(k, Some(Expr::Str(_))) && is_str_list(v)) => {
+                let mut rows = Vec::new();
+                for (k, v) in items {
+                    let (Some(Expr::Str(k)), Expr::Array(list)) = (k, v) else { unreachable!() };
+                    let values: Vec<String> = list.iter().filter_map(|(_, e)| if let Expr::Str(s) = e { Some(rust_string(s)) } else { None }).collect();
+                    rows.push(format!("({}, &[{}][..])", rust_string(k), values.join(", ")));
+                }
+                Ok(Val::new(format!("[{}]", rows.join(", ")), Ty::Other("StrListTable".into())))
+            }
+            Expr::Index(recv, Some(key)) if !matches!(&**key, Expr::Str(_)) => {
+                let r = self.expr(recv)?;
+                let k = self.expr(key)?;
+                if r.ty != Ty::Other("StrListTable".into()) || k.ty != Ty::StrRef {
+                    return Err(Gap::Untyped(format!("index into {:?}", r.ty)));
+                }
+                Ok(Val::new(
+                    format!("{}.iter().find(|(key, _)| *key == {}).map_or(&[][..], |(_, list)| *list)", r.code, k.code),
+                    Ty::List(Box::new(Ty::StrRef)),
+                ))
             }
             Expr::Index(recv, Some(key)) => {
                 let r = self.expr(recv)?;
@@ -175,6 +207,8 @@ impl Lower<'_> {
             (Ty::Opt(i), Ty::Ulid) if **i == Ty::Str => (x.code, format!("Some({}.to_string())", y.code)),
             (Ty::Opt(i), Ty::Int(_)) if matches!(**i, Ty::Int(_)) => (x.code, format!("Some({})", y.code)),
             (Ty::Timestamp, Ty::Zoned) => (x.code, format!("{}.timestamp()", y.code)),
+            (Ty::Str, Ty::StrRef) => (x.code, y.code),
+            (Ty::Opt(i), Ty::StrRef) if **i == Ty::Str => (format!("{}.as_deref()", x.code), format!("Some({})", y.code)),
             (Ty::Opt(_), Ty::Other(n)) if n == "Null" => {
                 return Ok(Val::new(format!("{}.is_{}()", x.code, if rop == "==" { "none" } else { "some" }), Ty::Bool));
             }
@@ -183,4 +217,8 @@ impl Lower<'_> {
         };
         Ok(Val::new(format!("{l} {rop} {r}"), Ty::Bool))
     }
+}
+
+fn is_str_list(e: &Expr) -> bool {
+    matches!(e, Expr::Array(items) if items.iter().all(|(k, v)| k.is_none() && matches!(v, Expr::Str(_))))
 }

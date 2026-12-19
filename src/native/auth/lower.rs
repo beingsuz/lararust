@@ -5,7 +5,7 @@ use crate::native::lower::Gap;
 use crate::native::schema::Schema;
 use crate::native::ty::Ty;
 use super::shape::{
-    assigned_value, assigns, ends_in_return, indent, is_config, is_this, mentions, negate, paren_or, short_expr, truthy,
+    infer_return, assigned_value, assigns, ends_in_return, indent, is_config, is_this, mentions, negate, paren_or, short_expr, truthy,
     validated_fields, walk_stmt,
 };
 use crate::naming::{ident, rust_string};
@@ -53,6 +53,7 @@ pub struct Env<'a> {
 
 pub struct Lowering {
     pub signature: String,
+    pub param_kinds: Vec<&'static str>,
     pub body: Vec<String>,
     pub needs: BTreeSet<&'static str>,
     pub notes: Vec<String>,
@@ -72,6 +73,7 @@ pub struct Lower<'a> {
     pre: Vec<String>,
     pub(super) refs: BTreeSet<String>,
     preset: (bool, bool),
+    param_kinds: Vec<&'static str>,
 }
 
 pub(super) const TRUTHY: &str = "|v| !v.is_empty() && v != \"0\"";
@@ -93,6 +95,7 @@ impl<'a> Lower<'a> {
             pre: Vec::new(),
             refs: BTreeSet::new(),
             preset: (false, false),
+            param_kinds: Vec::new(),
         }
     }
 
@@ -136,6 +139,7 @@ impl<'a> Lower<'a> {
         let text = body.join("\n");
         if !entry && !text.contains("request") {
             self.params.retain(|p| !p.starts_with("request:"));
+            self.param_kinds.retain(|k| *k != "implicit");
         }
         let ret = self.signature_return();
         let asyncness = if self.is_async { "async " } else { "" };
@@ -143,6 +147,7 @@ impl<'a> Lower<'a> {
         let vis = if entry { "pub " } else { "" };
         Ok(Lowering {
             signature: format!("{attr}{vis}{asyncness}fn {name}({}){ret}", self.params.join(", ")),
+            param_kinds: std::mem::take(&mut self.param_kinds),
             body,
             needs: std::mem::take(&mut self.needs),
             notes: std::mem::take(&mut self.notes),
@@ -155,6 +160,7 @@ impl<'a> Lower<'a> {
             (_, Ty::Unit) => "()".to_owned(),
             (_, Ty::Bool) => "bool".to_owned(),
             (_, Ty::Other(o)) if o == "Response" => "laravel::http::Response".to_owned(),
+            (_, Ty::Other(o)) if o == "OptResponse" => "Option<laravel::http::Response>".to_owned(),
             (_, other) => format!("{other:?}"),
         };
         if self.fallible || self.is_async || self.unit.kind == Kind::Component {
@@ -169,20 +175,22 @@ impl<'a> Lower<'a> {
     fn bind_params(&mut self, entry: bool) -> Lowered<()> {
         let method = self.unit.method;
         self.returns = match method.returns.as_deref().map(|r| r.trim_start_matches('?')) {
+            None if self.unit.kind == Kind::Middleware => infer_return(&method.body),
             Some("void") | None => Ty::Unit,
             Some("bool") => Ty::Bool,
             Some("Response") => Ty::Other("Response".into()),
             Some(other) => return Err(Gap::Unbound(format!("return type {other}"))),
         };
-        if self.unit.kind != Kind::Middleware && method.returns.is_none() && self.unit.kind != Kind::Component {
-            self.returns = Ty::Unit;
-        }
         let request_owned = entry && self.unit.kind == Kind::Middleware;
+        let declared = method.params.iter().any(|p| p.name == "request");
         if request_owned {
             let mutability = if self.unit.owned_request { "mut " } else { "" };
             self.params.push(format!("{mutability}request: laravel::http::Request"));
-        } else {
+        } else if entry || !declared {
             self.params.push("request: &laravel::http::Request".into());
+            if !entry {
+                self.param_kinds.push("implicit");
+            }
         }
         self.vars.insert("request".into(), Val::new("request", Ty::Other(if request_owned { "OwnedRequest".into() } else { "Request".into() })));
         for param in &method.params {
@@ -190,8 +198,17 @@ impl<'a> Lower<'a> {
             let resolved = self.resolve(written);
             let ty = resolved.as_str();
             let short = ty.rsplit('\\').next().unwrap_or(ty);
+            self.param_kinds.push(match (short, param.name.as_str()) {
+                ("Request" | "", "request") => "request",
+                ("Session", _) => "session",
+                ("string", _) => "str",
+                ("bool", _) => "bool",
+                ("User", _) => "user",
+                _ => "other",
+            });
             match (short, param.name.as_str()) {
-                ("Request", "request") => {}
+                ("Request" | "", "request") if !entry => self.params.push("request: &laravel::http::Request".into()),
+                ("Request" | "", "request") => {}
                 ("Closure", "next") if entry && self.unit.kind == Kind::Middleware => {
                     self.params.push("next: laravel::http::Next".into());
                     self.vars.insert("next".into(), Val::new("next", Ty::Other("Next".into())));
@@ -325,6 +342,18 @@ impl<'a> Lower<'a> {
         {
             return Ok(vec![format!("{kw}Ok(next.run(request).await){semi}")]);
         }
+        if self.returns == Ty::Other("OptResponse".into()) {
+            if matches!(value, Expr::Null) {
+                return Ok(vec![format!("{kw}Ok(None){semi}")]);
+            }
+            let v = self.expr(value)?;
+            let code = match &v.ty {
+                Ty::Other(o) if o == "ResultResponse" => format!("{}.map(Some)", v.code),
+                Ty::Other(o) if o == "Response" => format!("Ok(Some({}))", v.code),
+                other => return Err(Gap::Untyped(format!("return of {other:?}"))),
+            };
+            return Ok(vec![format!("{kw}{code}{semi}")]);
+        }
         let v = self.expr(value)?;
         let code = match &v.ty {
             Ty::Other(o) if o == "ResultResponse" => v.code,
@@ -413,6 +442,23 @@ impl<'a> Lower<'a> {
     }
 
     fn if_stmt(&mut self, arms: &[(Expr, Vec<Stmt>)], otherwise: Option<&[Stmt]>, rest: &[Stmt]) -> Lowered<Vec<String>> {
+        if let [(Expr::Assign(target, value), body)] = arms
+            && otherwise.is_none()
+            && let Expr::Var(var) = &**target
+        {
+            let v = self.expr(value)?;
+            let Ty::Opt(inner) = v.ty else { return Err(Gap::Untyped(format!("assignment in a condition of {:?}", v.ty))) };
+            let local = ident(var);
+            let mut out = std::mem::take(&mut self.pre);
+            let saved = self.vars.clone();
+            self.vars.insert(var.clone(), Val::new(local.clone(), *inner));
+            let lines = self.block(body, false)?;
+            self.vars = saved;
+            out.push(format!("if let Some({local}) = {} {{", v.code));
+            out.extend(lines.into_iter().map(indent));
+            out.push("}".into());
+            return Ok(out);
+        }
         if let [(cond, body)] = arms
             && otherwise.is_none()
         {

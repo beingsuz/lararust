@@ -242,6 +242,31 @@ pub fn walk_expr(e: &Expr, f: &mut impl FnMut(&Expr)) {
     }
 }
 
+pub(super) fn infer_return(body: &[Stmt]) -> Ty {
+    let mut values = Vec::new();
+    for stmt in body {
+        collect_returns(stmt, &mut values);
+    }
+    match (values.iter().any(|v| matches!(v, Expr::Null)), values.is_empty()) {
+        (_, true) => Ty::Unit,
+        (true, false) => Ty::Other("OptResponse".into()),
+        (false, false) => Ty::Other("Response".into()),
+    }
+}
+
+fn collect_returns<'s>(stmt: &'s Stmt, out: &mut Vec<&'s Expr>) {
+    match stmt {
+        Stmt::Return(Some(e)) => out.push(e),
+        Stmt::If(arms, otherwise) => {
+            for (_, b) in arms {
+                b.iter().for_each(|s| collect_returns(s, out));
+            }
+            otherwise.iter().flatten().for_each(|s| collect_returns(s, out));
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn short_expr(e: &Expr) -> String {
     let text = format!("{e:?}");
     text.chars().take(60).collect()

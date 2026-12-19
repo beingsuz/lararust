@@ -120,6 +120,10 @@ pub fn emit(schema: &Schema, php_app: &Path, rust_app: &Path, report: &mut Repor
     }
     std::fs::write(dir.join("mod.rs"), support(&mods, &needs))?;
     super::add_module(rust_app, "auth")?;
+    if needs.contains("sha2") {
+        dependency(rust_app, "sha2", "sha2 = \"0.10\"")?;
+        dependency(rust_app, "hex", "hex = \"0.4\"")?;
+    }
     if needs.contains("totp") {
         dependency(rust_app, "totp-rs", "totp-rs = { version = \"6\", default-features = false, features = [\"std\"] }")?;
     }
@@ -178,7 +182,10 @@ fn lower_entry(env: &Env<'_>, source: &Source, method: &str, name: &str, report:
             };
             match Lower::new(env, &unit).run(&fn_name, false) {
                 Ok(lowered) => {
-                    let kind = if lowered.signature.contains("Response>") {
+                    helpers.insert(format!("#{}", helper.name), lowered.param_kinds.join(","));
+                    let kind = if lowered.signature.contains("Option<laravel::http::Response>") {
+                        "async:optresponse"
+                    } else if lowered.signature.contains("Response>") {
                         "async:response"
                     } else if lowered.signature.contains("async") && lowered.signature.contains("<bool>") {
                         "async:bool"
@@ -490,9 +497,10 @@ fn dependency(rust_app: &Path, name: &str, line: &str) -> Result<()> {
 
 fn wire(rust_app: &Path, middleware: &[String], report: &mut Report) -> Result<()> {
     let path = rust_app.join("src/app.rs");
-    let code = std::fs::read_to_string(&path)?;
-    if code.contains("crate::auth::") {
-        return Ok(());
+    let mut code = std::fs::read_to_string(&path)?;
+    let tail = "UserSessions>().optional())\n                    .append(";
+    if let (Some(start), Some(end)) = (code.find("web.append(crate::auth::queue_cookies)"), code.find(tail)) {
+        code.replace_range(start..end + tail.len(), "web.append(");
     }
     let anchor = "middleware.web(|web| {\n                web.append(";
     let Some(at) = code.find(anchor) else {
@@ -512,6 +520,10 @@ fn wire(rust_app: &Path, middleware: &[String], report: &mut Report) -> Result<(
 
 fn signed_in_listeners(rust_app: &Path, report: &mut Report) -> Result<()> {
     let none = "let auth_user: Option<&'static crate::models::User> = None;";
+    let queue_note = "listeners and jobs that reach Auth::user() run with no signed-in user (auth_user = None), as PHP does on a queue worker";
+    if report.notes.remove(queue_note) {
+        report.notes.insert("jobs that reach Auth::user() run with no signed-in user (auth_user = None), as PHP does on a queue worker".into());
+    }
     for entry in std::fs::read_dir(rust_app.join("src/listeners")).into_iter().flatten().flatten() {
         let path = entry.path();
         let code = std::fs::read_to_string(&path)?;
