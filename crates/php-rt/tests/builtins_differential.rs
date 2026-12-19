@@ -8,6 +8,8 @@ mod encoding;
 mod json;
 #[path = "builtins_differential/math.rs"]
 mod math;
+#[path = "builtins_differential/bcmath.rs"]
+mod bcmath;
 #[path = "builtins_differential/regex.rs"]
 mod regex;
 #[path = "builtins_differential/strings.rs"]
@@ -150,6 +152,11 @@ fn array_builtins_match_php() {
 #[test]
 fn math_builtins_match_php() {
     harness::compare("math", math::cases());
+}
+
+#[test]
+fn bcmath_builtins_match_php() {
+    harness::compare("bcmath", bcmath::cases());
 }
 
 #[test]
