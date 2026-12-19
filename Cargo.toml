@@ -33,7 +33,7 @@ php-rt = { path = "crates/php-rt" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [workspace]
-members = [".", "crates/php-rt", "crates/laravel-rt", "crates/paymenter-ext", "crates/php-pdo", "crates/php-interp"]
+members = [".", "crates/blade-jinja", "crates/php-rt", "crates/laravel-rt", "crates/paymenter-ext", "crates/php-pdo", "crates/php-interp"]
 exclude = ["crates/livewire-rt"]
 
 [profile.dev.package.crypto-bigint]

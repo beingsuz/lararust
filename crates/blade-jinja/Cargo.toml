@@ -1,0 +1,9 @@
+[package]
+name = "blade-jinja"
+version = "0.1.0"
+edition = "2024"
+description = "Convert a restricted subset of Blade into Jinja, checked against the shape of a typed view context."
+license = "MIT"
+publish = false
+
+[dependencies]
