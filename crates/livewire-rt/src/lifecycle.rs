@@ -35,6 +35,7 @@ pub struct Mounted {
     pub tag: String,
     pub id: String,
     pub redirect: Option<String>,
+    pub layout: Map<String, Value>,
 }
 
 pub struct Parent {
@@ -323,7 +324,11 @@ pub async fn mount<T: Component, R: Registry>(
     let wire_key = parent.as_ref().map(|p| p.key.clone());
     cx.parent = parent.map(|p| (p.id, p.key));
     for (name, value) in &params {
-        component.state_assign(name, value.clone()).map_err(|e| laravel::abort_with(500, format!("{name}: {e}")))?;
+        if let Err(e) = component.state_assign(name, value.clone())
+            && !T::mount_params().contains(&name.as_str())
+        {
+            return Err(laravel::abort_with(500, format!("{name}: {e}")));
+        }
     }
     apply_url_properties(&mut component, request.uri().query().unwrap_or_default());
     let result = component.on_boot(&mut cx).await;
@@ -352,7 +357,7 @@ pub async fn mount<T: Component, R: Registry>(
         html = html::insert_root_attributes(&html, &[("wire:key", wire_key)]);
     }
     let tag = html::root_tag(&html).map(|(_, tag)| tag.to_owned()).unwrap_or_else(|| "div".into());
-    Ok(Mounted { html, tag, id: cx.id().to_owned(), redirect: cx.effects.redirect.clone() })
+    Ok(Mounted { html, tag, id: cx.id().to_owned(), redirect: cx.effects.redirect.clone(), layout: std::mem::take(&mut cx.layout) })
 }
 
 pub async fn update<T: Component, R: Registry>(

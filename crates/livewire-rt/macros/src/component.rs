@@ -253,6 +253,7 @@ pub fn expand(mut item: ItemImpl) -> Result<TokenStream> {
             })
             .collect()
     });
+    let mount_names: Vec<String> = hooks.get("mount").map(|m| m.args.iter().flat_map(|(name, _)| [name.to_string(), camel(name)]).collect()).unwrap_or_default();
     let updating = hook_unit(hooks.get("updating"), |_| vec![quote! { path }, quote! { value }]);
     let updated = hook_unit(hooks.get("updated"), |_| vec![quote! { path }, quote! { value }]);
     let property_hook = |after: bool| {
@@ -313,6 +314,10 @@ pub fn expand(mut item: ItemImpl) -> Result<TokenStream> {
         #computed_impl
 
         impl ::livewire::Component for #self_ty {
+            fn mount_params() -> &'static [&'static str] {
+                &[#(#mount_names),*]
+            }
+
             fn on_mount(
                 &mut self,
                 cx: &mut ::livewire::Cx<'_>,

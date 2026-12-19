@@ -62,6 +62,10 @@ pub trait State: Default + Send + Sync + 'static {
 }
 
 pub trait Component: State {
+    fn mount_params() -> &'static [&'static str] {
+        &[]
+    }
+
     fn on_mount(&mut self, cx: &mut Cx<'_>, params: &Map<String, Value>) -> impl Future<Output = laravel::Result<()>> + Send;
 
     fn on_boot(&mut self, cx: &mut Cx<'_>) -> impl Future<Output = laravel::Result<()>> + Send;

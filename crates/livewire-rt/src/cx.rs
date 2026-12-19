@@ -85,6 +85,7 @@ pub struct Cx<'r> {
     pub(crate) memo: IndexMap<String, Value>,
     pub(crate) scripts: Vec<String>,
     computed: HashMap<&'static str, Arc<dyn Any + Send + Sync>>,
+    pub(crate) layout: serde_json::Map<String, Value>,
 }
 
 impl<'r> Cx<'r> {
@@ -104,7 +105,12 @@ impl<'r> Cx<'r> {
             memo: IndexMap::new(),
             scripts: Vec::new(),
             computed: HashMap::new(),
+            layout: serde_json::Map::new(),
         }
+    }
+
+    pub fn layout(&mut self, key: &str, value: impl Serialize) {
+        self.layout.insert(key.to_owned(), serde_json::to_value(value).unwrap_or(Value::Null));
     }
 
     pub fn request(&self) -> &'r Request {
