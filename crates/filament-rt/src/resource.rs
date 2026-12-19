@@ -104,6 +104,7 @@ pub trait Resource: Send + Sync + 'static {
     const LABEL: &'static str;
     const PLURAL: &'static str;
     const PAGES: Pages;
+    const HAS_RELATIONS: bool = false;
 
     fn form() -> Form;
 

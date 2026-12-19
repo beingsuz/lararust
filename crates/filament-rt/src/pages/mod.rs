@@ -109,6 +109,12 @@ pub(super) fn clear_defaults(data: &mut Map<String, Value>) {
     }
 }
 
+const ERROR_NOTIFICATIONS: &str = "            <script>\n                window.filamentErrorNotifications = JSON.parse('{\\u0022419\\u0022:{\\u0022title\\u0022:null,\\u0022body\\u0022:null,\\u0022isHidden\\u0022:false,\\u0022isDisabled\\u0022:true},\\u0022\\u0022:{\\u0022title\\u0022:\\u0022Error while loading page\\u0022,\\u0022body\\u0022:\\u0022There was an error while attempting to load this page. Please try again later.\\u0022,\\u0022isHidden\\u0022:false,\\u0022isDisabled\\u0022:false}}')            </script>\n            ";
+
+pub(super) fn error_notifications(cx: &mut Cx<'_>) {
+    cx.script("1836502404-2", ERROR_NOTIFICATIONS);
+}
+
 pub(super) fn string_param(params: &[Value], index: usize) -> Option<String> {
     match params.get(index)? {
         Value::String(s) => Some(s.clone()),

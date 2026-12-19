@@ -8,6 +8,17 @@ use crate::notify::Notification;
 use crate::resource::{Ability, Admin, DeleteHook, RecordKey, Resource, title};
 use crate::{js, wire};
 
+const EDIT_URLS: &[UrlProperty] = &[
+    UrlProperty { property: "activeRelationManager", alias: Some("relation"), history: false, keep: false, except: None, nullable: false },
+    UrlProperty { property: "defaultAction", alias: Some("action"), history: false, keep: false, except: None, nullable: false },
+    UrlProperty { property: "defaultActionArguments", alias: Some("actionArguments"), history: false, keep: false, except: None, nullable: false },
+    UrlProperty { property: "defaultActionContext", alias: Some("actionContext"), history: false, keep: false, except: None, nullable: false },
+    UrlProperty { property: "defaultTableAction", alias: Some("tableAction"), history: false, keep: false, except: None, nullable: false },
+    UrlProperty { property: "defaultTableActionRecord", alias: Some("tableActionRecord"), history: false, keep: false, except: None, nullable: false },
+    UrlProperty { property: "defaultTableActionArguments", alias: Some("tableActionArguments"), history: false, keep: false, except: None, nullable: false },
+    UrlProperty { property: "defaultActionComponent", alias: Some("actionComponent"), history: false, keep: false, except: None, nullable: false },
+];
+
 const URLS: &[UrlProperty] = &[
     UrlProperty { property: "defaultAction", alias: Some("action"), history: false, keep: false, except: None, nullable: false },
     UrlProperty { property: "defaultActionArguments", alias: Some("actionArguments"), history: false, keep: false, except: None, nullable: false },
@@ -66,6 +77,7 @@ impl<R: Resource> FormPage<R> {
         }
         data.insert("parentRecord".into(), Value::Null);
         if self.edit {
+            data.insert("activeRelationManager".into(), if R::HAS_RELATIONS { json!("0") } else { Value::Null });
             data.insert("record".into(), record());
         }
         data.insert("savedDataHash".into(), Value::Null);
@@ -78,6 +90,7 @@ impl<R: Resource> FormPage<R> {
         }
         self.previous = data.remove("previousUrl").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
         self.creating = data.remove("isCreating").and_then(|v| v.as_bool()).unwrap_or(false);
+        data.remove("activeRelationManager");
         self.key = data.remove("record").and_then(|r| r.get(1).and_then(|m| m.get("key")).and_then(RecordKey::from_wire));
         self.mounted = hydrate_mounted(&mut data)?;
         self.defaults_cleared = data.get("defaultAction").is_some_and(Value::is_array);
@@ -241,14 +254,16 @@ impl<R: Resource> FormPage<R> {
                 if !self.validated(cx, Some(&record)).await? {
                     return Ok(Some(Value::Null));
                 }
-                let record = R::save(record, &self.data, &actor::<R>(cx, &user)).await?;
-                self.data = R::fill(&record);
+                R::save(record, &self.data, &actor::<R>(cx, &user)).await?;
                 Notification::make("Saved").success().send(cx)?;
             }
             (_, "callSchemaComponentMethod") => return Ok(Some(self.schema_call(&params).await?)),
             (true, "mountAction") => {
-                if string_param(&params, 0).as_deref() != Some("delete") || !self.can_delete || !R::delete_visible(&self.record().await?).await? {
+                if string_param(&params, 0).as_deref() != Some("delete") {
                     return Err(laravel::abort(419));
+                }
+                if !self.can_delete || !R::delete_visible(&self.record().await?).await? {
+                    return Ok(Some(Value::Null));
                 }
                 let mut context = Map::new();
                 context.insert("recordKey".into(), Value::String(self.key.as_ref().map(ToString::to_string).unwrap_or_default()));
@@ -295,7 +310,7 @@ impl<R: Resource> FormPage<R> {
 }
 
 macro_rules! form_page {
-    ($page:ident, $name:ident, $edit:expr, $ability:expr) => {
+    ($page:ident, $name:ident, $edit:expr, $ability:expr, $urls:expr) => {
         impl<R: Resource> Default for $page<R> {
             fn default() -> Self {
                 $page(FormPage::new($edit))
@@ -304,7 +319,7 @@ macro_rules! form_page {
 
         impl<R: Resource> livewire::State for $page<R> {
             const NAME: &'static str = R::PAGES.$name;
-            const URLS: &'static [UrlProperty] = URLS;
+            const URLS: &'static [UrlProperty] = $urls;
 
             fn state_dehydrate(&self) -> Map<String, Value> {
                 self.0.dehydrate()
@@ -398,6 +413,7 @@ macro_rules! form_page {
             }
 
             async fn on_render(&mut self, cx: &mut Cx<'_>) -> laravel::Result<View> {
+                super::error_notifications(cx);
                 let user = <R::Admin as Admin>::user(cx.request()).await?.ok_or_else(|| laravel::abort(401))?;
                 self.0.view(cx, &user).await
             }
@@ -413,5 +429,5 @@ macro_rules! form_page {
     };
 }
 
-form_page!(CreatePage, create, false, Ability::Create);
-form_page!(EditPage, edit, true, Ability::Update);
+form_page!(CreatePage, create, false, Ability::Create, URLS);
+form_page!(EditPage, edit, true, Ability::Update, EDIT_URLS);

@@ -4,7 +4,7 @@ use laravel::view::View;
 use livewire::{Cx, PropertyError, UrlProperty, WireError};
 use serde_json::{Map, Value, json};
 
-use super::{Modal, header_key, record_action_key, MountedAction, actions_state, actor, authorize, clear_defaults, hydrate_mounted, modal_html, page_context, string_param, sync_modals};
+use super::{Modal, error_notifications, header_key, record_action_key, MountedAction, actions_state, actor, authorize, clear_defaults, hydrate_mounted, modal_html, page_context, string_param, sync_modals};
 use crate::notify::Notification;
 use crate::resource::{Ability, Admin, DeleteHook, Resource, title};
 use crate::table::{BulkAction, Direction, Pager, RecordAction, TableQuery, parse_sort};
@@ -332,6 +332,7 @@ impl<R: Resource> livewire::Component for ListPage<R> {
     }
 
     async fn on_render(&mut self, cx: &mut Cx<'_>) -> laravel::Result<View> {
+        error_notifications(cx);
         let table = R::table();
         let query = self.query();
         let records = R::records(&query).await?;
