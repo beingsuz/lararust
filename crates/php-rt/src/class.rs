@@ -363,15 +363,27 @@ impl Drop for Instance {
             return;
         }
         let address = self as *const Instance as usize;
-        if DESTRUCTED.with(|done| done.borrow_mut().remove(&address)) {
+        match DESTRUCTED.try_with(|done| done.try_borrow_mut().map(|mut done| done.remove(&address))) {
+            Ok(Ok(false)) => {}
+            _ => return,
+        }
+        if METHODS.try_with(|_| ()).is_err() {
             return;
         }
-        let Some(magic) = find_method(self.def.name, "__destruct") else { return };
+        let def = self.def;
         let props = std::mem::take(&mut *self.props.write().expect("props"));
         let uninit = std::mem::take(&mut *self.uninit.lock().expect("uninit"));
-        let def = self.def;
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || run_destructor(def, props, uninit)));
+    }
+}
+
+fn run_destructor(def: &'static ClassDef, props: Array, uninit: Vec<&'static str>) {
+    {
+        let Some(magic) = find_method(def.name, "__destruct") else { return };
         let revived = Arc::new_cyclic(|me| Instance { def, me: me.clone(), props: RwLock::new(props), uninit: std::sync::Mutex::new(uninit) });
-        DESTRUCTED.with(|done| done.borrow_mut().insert(Arc::as_ptr(&revived) as usize));
+        if DESTRUCTED.try_with(|done| done.borrow_mut().insert(Arc::as_ptr(&revived) as usize)).is_err() {
+            return;
+        }
         let value = revived.value();
         drop(revived);
         let ctx = Ctx { this: value, class: magic.class, static_class: Arc::from(def.name) };
