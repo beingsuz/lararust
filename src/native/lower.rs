@@ -1266,6 +1266,25 @@ impl<'a> Ctx<'a> {
             self.declare(var, V::place(name.clone(), model));
             return Ok(Some(format!("let Some({name}) = {name} else {{\n    {ret}\n}};")));
         }
+        if let Expr::Unary(op, inner) = cond
+            && op == "!"
+            && let Expr::Prop(owner, field, _) = &**inner
+            && let Expr::Var(name) = &**owner
+            && !rest.is_empty()
+            && let Some(local) = self.lookup(name)
+            && let Ty::Opt(model) = local.ty.clone()
+            && matches!(*model, Ty::Model(_))
+        {
+            self.depth += 1;
+            let ret = self.stmt(&body[0], false);
+            self.depth -= 1;
+            let ret = ret?.join(" ");
+            let rust = local.code.clone();
+            self.declare(name, V::place(rust.clone(), *model));
+            let check = Stmt::If(vec![(Expr::Unary("!".into(), Box::new(Expr::Prop(owner.clone(), field.clone(), false))), body.clone())], None);
+            let rest_check = self.stmt(&check, false)?.join("\n");
+            return Ok(Some(format!("let Some({rust}) = {rust} else {{\n    {ret}\n}};\n{rest_check}")));
+        }
         let (field, zero) = match cond {
             Expr::Call(f, args) if f == "empty" || f == "is_null" => match args.as_slice() {
                 [Arg { value: Expr::Prop(recv, field, _), .. }] if matches!(&**recv, Expr::Var(v) if v == "this") => {
@@ -1520,13 +1539,17 @@ impl<'a> Ctx<'a> {
                 let Some((rust, ty)) = info.field(name) else {
                     let sig = self
                         .other_signature(&model, &format!("attr:{name}"))?
-                        .filter(|s| s.receiver == Receiver::Ref && !s.is_async)
+                        .filter(|s| s.receiver == Receiver::Ref)
                         .ok_or_else(|| Gap::Unbound(format!("{model}::${name}")))?;
                     let call = self.call_on(&sig, Vec::new(), "m.")?;
                     let (method, ty) = match sig.ret.clone() {
                         ty @ Ty::Opt(_) => ("and_then", ty),
                         other => ("map", Ty::Opt(Box::new(other))),
                     };
+                    if sig.is_async {
+                        let some = if method == "and_then" { call.code.clone() } else { format!("Some({})", call.code) };
+                        return Ok(V::new(format!("match {}.as_ref() {{\n    Some(m) => {some},\n    None => None,\n}}", owner.wrapped()), ty));
+                    }
                     return Ok(V::new(format!("{}.as_ref().{method}(|m| {})", owner.wrapped(), call.code), ty));
                 };
                 if ty == Ty::Str {
@@ -1751,6 +1774,13 @@ impl<'a> Ctx<'a> {
             return self.call_signature(&sig, values);
         }
         let receiver = self.expr(recv, None)?;
+        if name == "exists" && args.is_empty() {
+            match &receiver.ty {
+                Ty::Opt(inner) if matches!(**inner, Ty::Model(_)) => return Ok(V::new(format!("{}.is_some()", receiver.wrapped()), Ty::Bool)),
+                Ty::Model(_) => return Ok(V::new("true", Ty::Bool)),
+                _ => {}
+            }
+        }
         if let Ty::Model(model) | Ty::Enum(model) = &receiver.ty
             && let Some(sig) = self.other_signature(model, name)?
             && (sig.receiver == Receiver::Ref || (sig.receiver == Receiver::Mut && receiver.place && matches!(recv, Expr::Var(_))))
@@ -2170,23 +2200,29 @@ impl<'a> Ctx<'a> {
             let Body::Block(body) = &closure.body else {
                 return Err(Gap::Unsupported("DB::transaction with an arrow closure".into()));
             };
-            if body.iter().any(|s| matches!(s, Stmt::Return(_))) {
-                return Err(Gap::Unsupported("DB::transaction closure that returns".into()));
-            }
-            let (async_before, fallible_before) = (self.is_async, self.fallible);
+            let returns_value = body.iter().any(|s| matches!(s, Stmt::Return(Some(_))));
+            let fallible_before = self.fallible;
+            let (saved_returns, saved_ret) = (std::mem::take(&mut self.returns), self.ret.take());
             self.depth += 1;
             self.scopes.push(BTreeMap::new());
             let lines = self.body(body);
             self.scopes.pop();
             self.depth -= 1;
+            let returned = std::mem::replace(&mut self.returns, saved_returns);
+            self.ret = saved_ret;
             self.fallible = fallible_before;
             self.is_async = true;
-            let _ = async_before;
-            let inner: Vec<String> = lines?.iter().map(|l| indent(l, 1)).collect();
-            return Ok(V::new(
-                format!("laravel::db::transaction(async |_tx| {{\n{}\n    Ok(())\n}})\n.await?", inner.join("\n")),
-                Ty::Unit,
-            ));
+            let lines = lines?;
+            let ty = match returned.first() {
+                Some(t) if returns_value && returned.iter().all(|r| r == t) && matches!(body.last(), Some(Stmt::Return(Some(_)))) => t.owned(),
+                _ if returns_value => return Err(Gap::Unsupported("DB::transaction closure with mixed returns".into())),
+                _ => Ty::Unit,
+            };
+            let mut inner: Vec<String> = lines.iter().map(|l| indent(l, 1)).collect();
+            if ty == Ty::Unit {
+                inner.push("    Ok(())".into());
+            }
+            return Ok(V::new(format!("laravel::db::transaction(async |_tx| {{\n{}\n}})\n.await?", inner.join("\n")), ty));
         }
         if short == "Auth" && method == "user" && args.is_empty() {
             self.ambient = true;
@@ -2647,6 +2683,30 @@ impl<'a> Ctx<'a> {
                 }
                 let arg = if loads.len() == 1 { loads[0].clone() } else { format!("({})", loads.join(", ")) };
                 Ok(V::new(format!("{}\n    .with({arg})", builder.code), Ty::Query(model.to_owned())))
+            }
+            "create" if builder.code.trim() == format!("{path}::query()") => {
+                let [Arg { value: Expr::Array(items), .. }] = args else { return Err(Gap::Untyped(format!("{model}::create() with computed attributes"))) };
+                let mut fields = Vec::new();
+                for (k, v) in items {
+                    let Some(Expr::Str(k)) = k else { return Err(Gap::Untyped("create() attribute key".into())) };
+                    let (rust, ty) = info.field(k).ok_or_else(|| Gap::Unbound(format!("{model}::${k}")))?;
+                    let v = self.expr(v, Some(&ty))?;
+                    let v = self.coerce(v, &ty)?;
+                    fields.push(format!("{rust}: {}", v.owned()));
+                }
+                self.is_async = true;
+                self.fallible = true;
+                Ok(V::new(format!("laravel::model::create!({path} {{ {} }}).await?", fields.join(", ")), Ty::Model(model.to_owned())))
+            }
+            "whereKey" => {
+                let [value] = args else { return Err(Gap::Unsupported("whereKey() arity".into())) };
+                let key = Arg { name: None, value: Expr::Str(info.key.clone()) };
+                let cond = self.condition(info, &path, "where", &[key, value.clone()])?;
+                Ok(filter(cond))
+            }
+            "lockForUpdate" | "sharedLock" if args.is_empty() => {
+                let lock = if name == "lockForUpdate" { "lock_for_update" } else { "shared_lock" };
+                Ok(V::new(format!("{}\n    .{lock}()", builder.code), Ty::Query(model.to_owned())))
             }
             "limit" | "take" => {
                 let [Arg { value: Expr::Int(n), .. }] = args else { return Err(Gap::Untyped(format!("{name}() of a computed count"))) };
