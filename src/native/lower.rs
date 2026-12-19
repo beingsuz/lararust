@@ -384,6 +384,10 @@ impl<'a> Ctx<'a> {
             self.returns.push(Ty::Bool);
             return Ok(vec![save, self.wrap_return("true".into(), tail)]);
         }
+        if matches!(value, Some(Expr::Null)) && self.ret.is_none() {
+            self.returns.push(Ty::Opt(Box::new(Ty::Infer)));
+            return Ok(vec![self.wrap_return("None".into(), tail)]);
+        }
         let v = match value {
             Some(e) => self.expr(e, self.ret.clone().as_ref())?,
             None if self.constructing => V::new("this", Ty::Model(self.model.name.clone())),
@@ -552,7 +556,11 @@ impl<'a> Ctx<'a> {
             return Err(Gap::Unsupported("attribute writes and save() in different blocks".into()));
         }
         if self.params.iter().any(|p| p.php == var) && !self.owned_params.contains(var) {
-            return Err(Gap::Unsupported("save() on a model passed by reference".into()));
+            let local = format!("mut {}", owner.code);
+            if !self.hoisted.iter().any(|(l, _)| *l == local) {
+                self.hoisted.push((local, format!("{}.clone()", owner.code)));
+                self.notes.insert(format!("{}: saving parameter ${var} updates a local copy; the caller's value is not refreshed", self.model.name));
+            }
         }
         if !self.params.iter().any(|p| p.php == var) {
             self.mut_locals.insert(owner.code.clone());
@@ -789,6 +797,13 @@ impl<'a> Ctx<'a> {
         if self.lookup(&name).is_some() || self.assigned.get(&name).copied().unwrap_or(0) != arms.len() + 1 {
             return Ok(None);
         }
+        if let [(cond, body)] = arms
+            && let (Some((n, then_value)), Some((_, else_value))) = (single(body), single(otherwise))
+            && n == name
+            && let Some(code) = self.present_chain(&name, cond, &then_value, &else_value)?
+        {
+            return Ok(Some(code));
+        }
         let mut values = Vec::new();
         for (cond, body) in arms {
             match single(body) {
@@ -825,6 +840,60 @@ impl<'a> Ctx<'a> {
         let rust = ident(&name);
         self.declare(&name, V::place(rust.clone(), ty));
         Ok(Some(format!("let {rust} = {code};")))
+    }
+
+    fn present_chain(&mut self, name: &str, cond: &Expr, absent: &Expr, present: &Expr) -> Lowered<Option<String>> {
+        let (subject, rest) = match cond {
+            Expr::Unary(op, x) if op == "!" => (&**x, None),
+            Expr::Binary(op, l, r) if op == "||" => match &**l {
+                Expr::Unary(op, x) if op == "!" => (&**x, Some(&**r)),
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let (Expr::Prop(owner, field, _), Expr::Prop(owner2, field2, _)) = (subject, present) else { return Ok(None) };
+        if field != field2 || !matches!((&**owner, &**owner2), (Expr::Var(a), Expr::Var(b)) if a == "this" && b == "this") {
+            return Ok(None);
+        }
+        let read = self.expr(subject, None)?;
+        let Ty::Opt(inner) = read.ty.clone() else { return Ok(None) };
+        let local = ident(field);
+        let guard = match rest {
+            Some(r) => {
+                let c = self.expr(r, Some(&Ty::Bool))?;
+                format!(" if !({})", self.truthy(&c)?)
+            }
+            None => String::new(),
+        };
+        let fallback = self.expr(absent, None)?;
+        let previous = self.narrowed.insert(field.clone(), V::place(local.clone(), (*inner).clone()));
+        let value = self.expr(present, None);
+        match previous {
+            Some(p) => {
+                self.narrowed.insert(field.clone(), p);
+            }
+            None => {
+                self.narrowed.remove(field);
+            }
+        }
+        let mut value = value?;
+        let mut fallback = fallback;
+        if value.ty != fallback.ty {
+            if fallback.ty == Ty::Zoned || fallback.ty == Ty::Timestamp {
+                value = self.coerce(value, &fallback.ty)?;
+            } else {
+                fallback = self.coerce(fallback, &value.ty)?;
+            }
+        }
+        let source = if inner.is_copy() { read.code.clone() } else { format!("{}.clone()", read.code) };
+        let ty = value.ty.clone();
+        let rust = ident(name);
+        self.declare(name, V::place(rust.clone(), ty));
+        Ok(Some(format!(
+            "let {rust} = match {source} {{\n    Some({local}){guard} => {},\n    _ => {},\n}};",
+            value.owned(),
+            fallback.owned()
+        )))
     }
 
     fn retyping_chain(
@@ -1648,6 +1717,7 @@ impl<'a> Ctx<'a> {
                 let v = self.expr(e, Some(&Ty::Int("i64")))?;
                 match v.ty {
                     Ty::Int(_) => Ok(v),
+                    Ty::Opt(ref inner) if matches!(**inner, Ty::Int(_)) => Ok(V::new(format!("{}.unwrap_or_default()", v.wrapped()), (**inner).clone())),
                     other => Err(Gap::Untyped(format!("{other} where an integer is expected"))),
                 }
             }
@@ -2802,6 +2872,12 @@ impl<'a> Ctx<'a> {
                 Ok(V::new(format!("Some({})", inner_v.owned()), to.clone()))
             }
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::StrRef && **b == Ty::Str => Ok(V::new(v.owned(), to.clone())),
+            (Ty::Date, Ty::Zoned) => {
+                self.fallible = true;
+                Ok(V::new(format!("{}.to_zoned_datetime(laravel::now().time_zone().clone())?", v.wrapped()), Ty::Zoned))
+            }
+            (Ty::Zoned, Ty::Date) => Ok(V::new(format!("{}.date()", v.wrapped()), Ty::Date)),
+            (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Zoned && **b == Ty::Date => Ok(V::new(format!("{}.map(|d| d.date())", v.wrapped()), to.clone())),
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Str && **b == Ty::StrRef => Ok(V::new(format!("{}.as_deref()", v.wrapped()), to.clone())),
             (_, Ty::Infer) => Ok(v),
             (a, b) => Err(Gap::Untyped(format!("{a} where {b} is expected"))),
