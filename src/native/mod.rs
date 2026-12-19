@@ -1695,6 +1695,8 @@ fn unify_returns(returns: &[Ty]) -> Result<Ty, Gap> {
             Some(t) if r == Ty::Opt(Box::new(Ty::Infer)) => Some(if t.is_opt() { t } else { Ty::Opt(Box::new(t)) }),
             Some(Ty::Opt(inner)) if *inner == r => Some(Ty::Opt(inner)),
             Some(t) if Ty::Opt(Box::new(t.clone())) == r => Some(r),
+            Some(Ty::Int(_)) if matches!(r, Ty::Float | Ty::Decimal) => Some(r),
+            Some(t @ (Ty::Float | Ty::Decimal)) if matches!(r, Ty::Int(_)) => Some(t),
             Some(t) => return Err(Gap::Untyped(format!("returns both {t} and {r}"))),
         };
     }

@@ -321,6 +321,7 @@ impl<'a> Ctx<'a> {
         if self.depth == 0 && self.model.is_model {
             out.extend(self.write_prelude()?);
         }
+        self.learn_nulls(stmts);
         let last = stmts.len().saturating_sub(1);
         for (i, stmt) in stmts.iter().enumerate() {
             let tail = i == last && self.depth == 0;
@@ -328,9 +329,30 @@ impl<'a> Ctx<'a> {
                 out.push(guard);
                 continue;
             }
+            if let Some(widened) = self.widen_numeric(stmt, &stmts[i + 1..]) {
+                out.push(widened);
+                continue;
+            }
             out.extend(self.stmt(stmt, tail)?);
+            if matches!(stmt, Stmt::Expr(Expr::Assign(_, value)) if matches!(**value, Expr::Null)) {
+                self.learn_nulls(&stmts[i + 1..]);
+            }
         }
         if self.depth == 0 {
+            for (php, v) in self.scopes.first().into_iter().flat_map(|s| s.iter()) {
+                let from = format!("let mut {} = None;", v.code);
+                if matches!(&v.ty, Ty::Opt(inner) if **inner != Ty::Infer)
+                    && stmts.iter().any(|s| matches!(s, Stmt::Expr(Expr::Assign(t, n)) if matches!(**n, Expr::Null) && matches!(&**t, Expr::Var(x) if x == php)))
+                    && let Some(line) = out.iter_mut().find(|l| **l == from)
+                {
+                    *line = format!("let mut {}: {} = None;", v.code, v.ty);
+                    if let Ty::Model(model) = v.ty.base()
+                        && *model != self.model.name
+                    {
+                        self.uses.insert(self.schema.path(model));
+                    }
+                }
+            }
             for name in std::mem::take(&mut self.mut_locals) {
                 let from = format!("let {name} = ");
                 if let Some(line) = out.iter_mut().find(|l| l.contains(&from)) {
@@ -478,8 +500,98 @@ impl<'a> Ctx<'a> {
         if tail { code } else { format!("return {code};") }
     }
 
+    fn learn_nulls(&mut self, stmts: &[Stmt]) {
+        let pending: Vec<String> = self
+            .scopes
+            .iter()
+            .flat_map(|s| s.iter())
+            .filter(|(_, v)| matches!(&v.ty, Ty::Opt(inner) if **inner == Ty::Infer))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in pending {
+            let saved = (self.uses.clone(), self.is_async, self.fallible, self.hoisted.len(), self.ambient, self.ambient_request, self.ambient_session);
+            let found = self.assigned_ty(stmts, &name);
+            (self.uses, self.is_async, self.fallible) = (saved.0, saved.1, saved.2);
+            (self.ambient, self.ambient_request, self.ambient_session) = (saved.4, saved.5, saved.6);
+            self.hoisted.truncate(saved.3);
+            if let Some(ty) = found.filter(|t| !t.to_string().contains('_')) {
+                let ty = match ty.owned() {
+                    Ty::Opt(inner) => Ty::Opt(inner),
+                    other => Ty::Opt(Box::new(other)),
+                };
+                self.refine(&name, ty);
+            }
+        }
+    }
+
+    fn widen_numeric(&mut self, stmt: &Stmt, rest: &[Stmt]) -> Option<String> {
+        let Stmt::Expr(Expr::Assign(target, value)) = stmt else { return None };
+        let (Expr::Var(name), Expr::Int(n)) = (&**target, &**value) else { return None };
+        if self.lookup(name).is_some() {
+            return None;
+        }
+        let saved = (self.uses.clone(), self.is_async, self.fallible, self.hoisted.len(), self.ambient, self.ambient_request, self.ambient_session);
+        let ty = self.assigned_ty(rest, name);
+        (self.uses, self.is_async, self.fallible) = (saved.0, saved.1, saved.2);
+        (self.ambient, self.ambient_request, self.ambient_session) = (saved.4, saved.5, saved.6);
+        self.hoisted.truncate(saved.3);
+        let (ty, code) = match ty?.base() {
+            Ty::Float => (Ty::Float, format!("{n}.0")),
+            Ty::Decimal => (Ty::Decimal, format!("laravel::numeric::Decimal::from({n})")),
+            _ => return None,
+        };
+        let rust = ident(name);
+        self.declare(name, V::place(rust.clone(), ty));
+        Some(format!("let mut {rust} = {code};"))
+    }
+
+    fn assigned_ty(&mut self, stmts: &[Stmt], name: &str) -> Option<Ty> {
+        for stmt in stmts {
+            let found = match stmt {
+                Stmt::Expr(Expr::Assign(target, value) | Expr::AssignOp(_, target, value))
+                    if matches!(&**target, Expr::Var(v) if v == name) && !matches!(&**value, Expr::Null | Expr::Int(_)) =>
+                {
+                    self.expr(value, None).ok().map(|v| v.ty)
+                }
+                Stmt::If(arms, otherwise) => arms
+                    .iter()
+                    .map(|(_, b)| b)
+                    .chain(otherwise.iter())
+                    .find_map(|b| self.assigned_ty(b, name)),
+                Stmt::Foreach(subject, None, var, body) => {
+                    let element = match self.expr(subject, None).ok().map(|v| v.ty) {
+                        Some(Ty::Models(model)) => Some(Ty::Model(model)),
+                        Some(Ty::List(inner)) => Some(*inner),
+                        _ => None,
+                    };
+                    match element {
+                        Some(element) => {
+                            self.scopes.push(BTreeMap::new());
+                            self.declare(var, V::place(ident(var), element));
+                            let found = self.assigned_ty(body, name);
+                            self.scopes.pop();
+                            found
+                        }
+                        None => None,
+                    }
+                }
+                _ => None,
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+
     fn assign(&mut self, target: &Expr, value: &Expr) -> Lowered<Vec<String>> {
         match target {
+            Expr::Var(name) if name != "this" && matches!(value, Expr::Null) && self.lookup(name).is_none() && self.depth == 0 => {
+                let rust = ident(name);
+                self.declare(name, V::place(rust.clone(), Ty::Opt(Box::new(Ty::Infer))));
+                Ok(vec![format!("let mut {rust} = None;")])
+            }
+
             Expr::Var(name) if name != "this" && matches!(value, Expr::Array(items) if items.is_empty()) && self.lookup(name).is_none() => {
                 let rust = ident(name);
                 let (init, ty) = match self.array_kinds.get(name).copied() {
@@ -540,7 +652,13 @@ impl<'a> Ctx<'a> {
                             self.declare(name, V::place(local.code.clone(), v.ty.owned()));
                             return Ok(vec![format!("let {} = {code};", local.code)]);
                         }
-                        let v = self.coerce(v, &local.ty)?;
+                        let v = match &v.ty {
+                            Ty::Opt(inner) if **inner == local.ty && matches!(local.ty, Ty::Float | Ty::Decimal) => {
+                                let source = if v.place && !v.ty.is_copy() { format!("{}.clone()", v.code) } else { v.wrapped() };
+                                V::new(format!("{source}.unwrap_or_default()"), local.ty.clone())
+                            }
+                            _ => self.coerce(v, &local.ty)?,
+                        };
                         Ok(vec![format!("{} = {};", local.code, v.owned())])
                     }
                     None => {
@@ -2955,6 +3073,13 @@ impl<'a> Ctx<'a> {
     }
 
     pub fn coerce(&mut self, v: V, to: &Ty) -> Lowered<V> {
+        if v.place
+            && matches!((&v.ty, to), (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::Infer && **b != Ty::Infer)
+            && let Some(name) = self.scopes.iter().flat_map(|s| s.iter()).find(|(_, l)| l.code == v.code).map(|(n, _)| n.clone())
+        {
+            self.refine(&name, to.clone());
+            return Ok(V { ty: to.clone(), ..v });
+        }
         match (&v.ty, to) {
             (a, b) if a == b => Ok(v),
             (Ty::StrRef, Ty::Str) => Ok(V::new(v.owned(), Ty::Str)),
