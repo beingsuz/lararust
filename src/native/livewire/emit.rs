@@ -86,8 +86,8 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
             None => return Err(Gap::Unbound(format!("trait {t}"))),
         }
     }
-    if let Some(func) = class.funcs.iter().find(|f| f.attrs.iter().any(|a| a.name == "Computed")) {
-        return Err(Gap::Unsupported(format!("#[Computed] {}(); the generator does not emit #[computed] methods yet", func.method.name)));
+    if let Some(func) = class.funcs.iter().find(|f| computed(f) && f.attrs.iter().any(|a| a.name == "On")) {
+        return Err(Gap::Unsupported(format!("#[Computed] {}() that also listens with #[On]", func.method.name)));
     }
     let mut fields = Vec::new();
     for prop in &class.props {
@@ -220,6 +220,20 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
             roots.push(Root { php: f.php.clone(), ty: view_ty.clone(), arg: if f.typed.ty.is_copy() { format!("self.{}", f.rust) } else { format!("self.{}.clone()", f.rust) } });
             this_names.insert(f.php.clone());
         }
+    }
+    for func in class.funcs.iter().filter(|f| computed(f)) {
+        let Some(callable) = callables.get(&func.method.name) else { continue };
+        let call = format!("self.{}(cx).await?", callable.rust);
+        let (ty, arg) = match &callable.ret {
+            Ty::Models(model) => (T::List(Box::new(T::Model(model.clone(), 0))), format!("&{call}")),
+            Ty::Model(model) => (T::Model(model.clone(), 0), format!("&{call}")),
+            other => match T::from_ty(other) {
+                Some(t) => (t, format!("(*{call}).clone()")),
+                None => return Err(Gap::Untyped(format!("#[Computed] {}() of type {other} in the view", func.method.name))),
+            },
+        };
+        roots.push(Root { php: func.method.name.clone(), ty, arg });
+        this_names.insert(func.method.name.clone());
     }
     let mut paginated = BTreeSet::new();
     let mut extra_values = Vec::new();
@@ -359,6 +373,10 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     }
     let lines = code.lines().count() + converted.outputs.values().map(|t| t.lines().count()).sum::<usize>();
     Ok(Unit { module: snake(&rust), rust, code, templates: converted.outputs, layout, notes, lines })
+}
+
+fn computed(func: &Func) -> bool {
+    func.attrs.iter().any(|a| a.name == "Computed")
 }
 
 fn rename_fn(code: &str, from: &str, to: &str) -> String {
@@ -529,7 +547,10 @@ fn lower(
     let hook_name = php.strip_prefix("updated").or_else(|| php.strip_prefix("updating"));
     let property_hook = hook_name.filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase())).map(|rest| {
         let prefix = if php.starts_with("updated") { "updated" } else { "updating" };
-        (prefix, snake(rest))
+        let mut chars = rest.chars();
+        let php_field: String = chars.next().map(|c| c.to_ascii_lowercase()).into_iter().chain(chars).collect();
+        let field = if info.fields.contains_key(&php_field) { php_field } else { snake(rest) };
+        (prefix, field)
     });
     let is_hook = HOOKS.contains(&php);
     if matches!(php, "updating" | "updated" | "hydrate" | "dehydrate" | "rendering" | "rendered" | "booted") {
@@ -540,7 +561,7 @@ fn lower(
         let ty = match (&property_hook, index) {
             (Some(_), 0) => match p.ty.as_deref() {
                 Some(t) => param_ty(Some(t), &p.name)?,
-                None => info.fields.get(&property_hook.as_ref().map(|(_, f)| f.clone()).unwrap_or_default()).map(|(_, t)| t.clone()).ok_or_else(|| Gap::Untyped(format!("${}", p.name)))?,
+                None => info.fields.get(&property_hook.as_ref().map(|(_, f)| f.clone()).unwrap_or_default()).map(|(_, t)| t.clone()).ok_or_else(|| Gap::Untyped(format!("${}", p.name)))?.owned(),
             },
             _ => param_ty(p.ty.as_deref(), &p.name)?,
         };
@@ -580,6 +601,7 @@ fn lower(
     let ret = match (&declared_ret, returns.first()) {
         (Some(t), _) => t.clone(),
         (None, None) => Ty::Unit,
+        (None, Some(t)) if computed(func) && returns.iter().all(|r| r == t) => t.owned(),
         (None, Some(t)) => return Err(Gap::Untyped(format!("an undeclared {t} return value"))),
     };
     if !matches!(body.last(), Some(Stmt::Return(_))) {
@@ -608,10 +630,21 @@ fn lower(
         shared.inline_rules.extend(inner.inline_rules);
     }
     let rust_name = match &property_hook {
-        Some((prefix, field)) => format!("{prefix}_{field}"),
+        Some((prefix, field)) => format!("{prefix}_{}", snake(field)),
         None => ident(&snake(php)),
     };
-    let vis = if func.vis == Vis::Public && !is_hook && property_hook.is_none() { "pub " } else { "" };
+    let mut vis = if func.vis == Vis::Public && !is_hook && property_hook.is_none() { "pub ".to_owned() } else { String::new() };
+    if computed(func) {
+        if ret == Ty::Unit {
+            return Err(Gap::Untyped("#[Computed] without a return value".into()));
+        }
+        vis = "#[computed]\n".to_owned();
+    } else if vis.starts_with("pub") {
+        for attr in func.attrs.iter().filter(|a| a.name == "On") {
+            let Some(Expr::Str(event)) = attr.arg(0, "event") else { return Err(Gap::Untyped("#[On] with a computed event".into())) };
+            vis = format!("#[on({})]\n{vis}", rust_string(event));
+        }
+    }
     let mut args = vec!["&mut self".to_owned(), "cx: &mut Cx<'_>".to_owned()];
     for p in &params {
         args.push(format!("{}: {}", p.rust, p.ty));
