@@ -1,0 +1,88 @@
+<div class="fi-global-search-ctn">
+<div
+x-data="filamentGlobalSearch({
+loadingMessage: 'Searching...',
+failureMessage: 'Search has not completed. Reload the page to try again.',
+})"
+x-on:input="if ($event.target === $refs.input) inputChanged($event.target.value)"
+x-on:focusin="if ($event.target === $refs.input) reopen()"
+x-on:focusout="focusLeft($event)"
+x-on:keydown="keydown($event)"
+x-on:click.outside="dismiss()"
+x-on:open-modal.window.capture="
+if ($refs.results.contains(document.activeElement)) {
+dismiss()
+restoreFocus()
+}
+"
+x-on:livewire:navigate.window="navigationStarted($event)"
+x-on:livewire:navigated.window="navigationCompleted()"
+class="fi-global-search"
+>
+<div class="fi-global-search-field">
+<label for="global-search-{{ id }}-input" class="fi-sr-only">
+Global search
+</label>
+<div
+class="fi-input-wrp" wire:loading.class.delay.default="fi-loading" wire:target="search"
+>
+<div
+x-on:click="! $event.target.closest('.fi-input-wrp-actions') && $dispatch('focus-input')"
+class="fi-input-wrp-prefix fi-input-wrp-prefix-has-content fi-inline"
+>
+<svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon">
+<path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.452 4.391l3.328 3.329a.75.75 0 1 1-1.06 1.06l-3.329-3.328A7 7 0 0 1 2 9Z" clip-rule="evenodd"/>
+</svg>
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default"></svg>
+</div>
+<div
+class="fi-input-wrp-content-ctn"
+>
+<input
+autocomplete="off"
+maxlength="1000"
+placeholder="Search"
+type="search"
+wire:key="global-search.field.input"
+id="global-search-{{ id }}-input"
+aria-controls="global-search-{{ id }}-results"
+aria-describedby="global-search-{{ id }}-instructions"
+x-ref="input"
+wire:model.live.debounce.500ms="search"
+x-mousetrap.global.command-k.ctrl-k="$refs.input?.focus()"
+class="fi-input fi-input-has-inline-prefix"
+/>
+</div>
+</div>
+</div>
+<p id="global-search-{{ id }}-instructions" class="fi-sr-only">
+Press Down arrow to browse results. Use Up and Down arrows to move between results, and Tab to reach result actions. Press Escape to close results.
+</p>
+<p
+wire:ignore
+role="status"
+aria-atomic="true"
+x-text="status"
+class="fi-sr-only"
+></p>
+<div
+id="global-search-{{ id }}-results"
+role="region"
+aria-label="Global search results"
+data-query=""
+data-has-results="false"
+data-message="No search results found."
+x-ref="results"
+x-show="isOpen"
+x-bind:inert="! isOpen"
+x-bind:aria-hidden="! isOpen"
+x-cloak
+x-on:mousedown.prevent
+x-on:click="linkActivated($event)"
+x-transition:enter-start="fi-transition-enter-start"
+x-transition:leave-end="fi-transition-leave-end"
+class="fi-global-search-results-ctn"
+>
+</div>
+</div>
+</div>

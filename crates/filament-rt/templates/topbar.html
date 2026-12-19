@@ -1,0 +1,166 @@
+<div
+x-data="filamentSidebarBackground"
+x-bind:inert="$store.sidebar.isOpenMobile && ! hasOpenModal"
+class="fi-topbar-ctn"
+>
+<nav
+aria-label="Topbar"
+class="fi-topbar"
+>
+<button
+class="fi-icon-btn fi-size-md fi-topbar-open-sidebar-btn" title="Expand sidebar" aria-label="Expand sidebar" type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" x-cloak="x-cloak" x-data="{}" aria-controls="fi-main-sidebar" x-bind:aria-expanded="$store.sidebar.isOpen" x-on:click="$store.sidebar.open($event.currentTarget)" x-show="! $store.sidebar.isOpen"
+>
+<svg class="fi-icon fi-size-lg" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true" data-slot="icon">
+<path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"/>
+</svg>
+</button>
+<button
+class="fi-icon-btn fi-size-md fi-topbar-close-sidebar-btn" title="Collapse sidebar" aria-label="Collapse sidebar" type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" x-cloak="x-cloak" x-data="{}" aria-controls="fi-main-sidebar" x-bind:aria-expanded="$store.sidebar.isOpen" x-on:click="$store.sidebar.close()" x-show="$store.sidebar.isOpen"
+>
+<svg class="fi-icon fi-size-lg" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true" data-slot="icon">
+<path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/>
+</svg>
+</button>
+<div class="fi-topbar-start">
+<a href="{{ base }}/admin" wire:navigate>
+<div
+class="fi-logo"
+>
+{{ brand }}
+</div>
+</a>
+</div>
+<div
+x-persist="topbar.end.panel-admin"
+class="fi-topbar-end"
+>
+{{ livewire("Filament\\Livewire\\GlobalSearch") }}
+<div
+x-data="filamentDropdown({ isMenu: true })"
+class="fi-dropdown fi-user-menu"
+>
+<div
+x-on:mousedown="$event.button === 0 && toggle($event)"
+class="fi-dropdown-trigger"
+>
+<button
+aria-label="User menu"
+type="button"
+class="fi-user-menu-trigger"
+>
+<img
+alt="Avatar of {{ user_name }}"
+class="fi-avatar fi-circular fi-size-md fi-user-avatar" src="{{ avatar }}" loading="lazy"
+/>
+</button>
+</div>
+<div
+x-cloak
+x-float.placement.bottom-end.flip.teleport.offset="{ offset: 8, }"
+x-ref="panel"
+x-transition:enter-start="fi-opacity-0"
+x-transition:leave-end="fi-opacity-0"
+role="menu"
+class="fi-dropdown-panel "
+style=""
+>
+<div
+class="fi-dropdown-header"
+>
+<svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon">
+<path fill-rule="evenodd" d="M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-5.5-2.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM10 12a5.99 5.99 0 0 0-4.793 2.39A6.483 6.483 0 0 0 10 16.5a6.483 6.483 0 0 0 4.793-2.11A5.99 5.99 0 0 0 10 12Z" clip-rule="evenodd"/>
+</svg>
+<span>
+{{ user_name }}
+</span>
+</div>
+<div class="fi-dropdown-list">
+<div
+x-data="{ theme: null }"
+x-init="
+$watch('theme', () => {
+$dispatch('theme-changed', theme)
+})
+theme = localStorage.getItem('filament:theme:mode') || 'system' "
+role="group"
+aria-label="Theme"
+class="fi-theme-switcher"
+>
+<button
+aria-label="Enable light theme"
+role="menuitemradio"
+tabindex="-1"
+type="button"
+x-on:click="(theme = 'light') && close()"
+x-tooltip="{
+content: 'Enable light theme',
+theme: $store.theme,
+}"
+x-bind:aria-checked="theme === 'light' ? 'true' : 'false'"
+x-bind:class="{ 'fi-active': theme === 'light' }"
+class="fi-theme-switcher-btn"
+>
+<svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon">
+<path d="M10 2a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 10 2ZM10 15a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 10 15ZM10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM15.657 5.404a.75.75 0 1 0-1.06-1.06l-1.061 1.06a.75.75 0 0 0 1.06 1.06l1.06-1.06ZM6.464 14.596a.75.75 0 1 0-1.06-1.06l-1.06 1.06a.75.75 0 0 0 1.06 1.06l1.06-1.06ZM18 10a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 18 10ZM5 10a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 5 10ZM14.596 15.657a.75.75 0 0 0 1.06-1.06l-1.06-1.061a.75.75 0 1 0-1.06 1.06l1.06 1.06ZM5.404 6.464a.75.75 0 0 0 1.06-1.06l-1.06-1.06a.75.75 0 1 0-1.061 1.06l1.06 1.06Z"/>
+</svg>
+</button>
+<button
+aria-label="Enable dark theme"
+role="menuitemradio"
+tabindex="-1"
+type="button"
+x-on:click="(theme = 'dark') && close()"
+x-tooltip="{
+content: 'Enable dark theme',
+theme: $store.theme,
+}"
+x-bind:aria-checked="theme === 'dark' ? 'true' : 'false'"
+x-bind:class="{ 'fi-active': theme === 'dark' }"
+class="fi-theme-switcher-btn"
+>
+<svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon">
+<path fill-rule="evenodd" d="M7.455 2.004a.75.75 0 0 1 .26.77 7 7 0 0 0 9.958 7.967.75.75 0 0 1 1.067.853A8.5 8.5 0 1 1 6.647 1.921a.75.75 0 0 1 .808.083Z" clip-rule="evenodd"/>
+</svg>
+</button>
+<button
+aria-label="Enable system theme"
+role="menuitemradio"
+tabindex="-1"
+type="button"
+x-on:click="(theme = 'system') && close()"
+x-tooltip="{
+content: 'Enable system theme',
+theme: $store.theme,
+}"
+x-bind:aria-checked="theme === 'system' ? 'true' : 'false'"
+x-bind:class="{ 'fi-active': theme === 'system' }"
+class="fi-theme-switcher-btn"
+>
+<svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon">
+<path fill-rule="evenodd" d="M2 4.25A2.25 2.25 0 0 1 4.25 2h11.5A2.25 2.25 0 0 1 18 4.25v8.5A2.25 2.25 0 0 1 15.75 15h-3.105a3.501 3.501 0 0 0 1.1 1.677A.75.75 0 0 1 13.26 18H6.74a.75.75 0 0 1-.484-1.323A3.501 3.501 0 0 0 7.355 15H4.25A2.25 2.25 0 0 1 2 12.75v-8.5Zm1.5 0a.75.75 0 0 1 .75-.75h11.5a.75.75 0 0 1 .75.75v7.5a.75.75 0 0 1-.75.75H4.25a.75.75 0 0 1-.75-.75v-7.5Z" clip-rule="evenodd"/>
+</svg>
+</button>
+</div>
+</div>
+<div class="fi-dropdown-list">
+<a href="/" wire:navigate class="fi-dropdown-list-item fi-ac-grouped-action " role="menuitem" tabindex="-1"><svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" data-slot="icon">
+<path fill-rule="evenodd" d="M9.53 2.47a.75.75 0 0 1 0 1.06L4.81 8.25H15a6.75 6.75 0 0 1 0 13.5h-3a.75.75 0 0 1 0-1.5h3a5.25 5.25 0 1 0 0-10.5H4.81l4.72 4.72a.75.75 0 1 1-1.06 1.06l-6-6a.75.75 0 0 1 0-1.06l6-6a.75.75 0 0 1 1.06 0Z" clip-rule="evenodd"/>
+</svg><span class="fi-dropdown-list-item-label">Exit Admin</span></a>
+<button type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" wire:click="mountAction('logout')" class="fi-dropdown-list-item fi-ac-grouped-action " role="menuitem" tabindex="-1"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" wire:loading.class.delay.default="fi-loading" wire:target="mountAction('logout')" class="fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default"></svg><svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon">
+<path fill-rule="evenodd" d="M3 4.25A2.25 2.25 0 0 1 5.25 2h5.5A2.25 2.25 0 0 1 13 4.25v2a.75.75 0 0 1-1.5 0v-2a.75.75 0 0 0-.75-.75h-5.5a.75.75 0 0 0-.75.75v11.5c0 .414.336.75.75.75h5.5a.75.75 0 0 0 .75-.75v-2a.75.75 0 0 1 1.5 0v2A2.25 2.25 0 0 1 10.75 18h-5.5A2.25 2.25 0 0 1 3 15.75V4.25Z" clip-rule="evenodd"/>
+<path fill-rule="evenodd" d="M19 10a.75.75 0 0 0-.75-.75H8.704l1.048-.943a.75.75 0 1 0-1.004-1.114l-2.5 2.25a.75.75 0 0 0 0 1.114l2.5 2.25a.75.75 0 1 0 1.004-1.114l-1.048-.943h9.546A.75.75 0 0 0 19 10Z" clip-rule="evenodd"/>
+</svg><span class="fi-dropdown-list-item-label">Sign out</span></button>
+</div>
+</div>
+</div>
+</div>
+</nav>
+<div
+wire:partial="action-modals"
+x-data="filamentActionModals({
+livewireId: '9kHovW5D9Iq0vba8ghVC',
+})"
+style="height: 0"
+>
+</div>
+</div>

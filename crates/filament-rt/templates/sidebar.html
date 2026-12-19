@@ -1,0 +1,97 @@
+<div>
+<div
+x-data="filamentSidebar({
+hasTopNavigation: false,
+isSidebarCollapsibleOnDesktop: false,
+isSidebarFullyCollapsibleOnDesktop: false,
+})"
+x-cloak="-lg"
+x-bind:class="{ 'fi-sidebar-open': $store.sidebar.isOpen }"
+x-bind:inert="isHidden"
+x-effect="focusInitialNavigation()"
+x-on:keydown.tab="handleTab($event)"
+x-on:keydown.escape.document="handleEscape($event)"
+id="fi-main-sidebar"
+class="fi-sidebar fi-main-sidebar"
+>
+<div class="fi-sidebar-header-ctn">
+<header
+class="fi-sidebar-header"
+>
+<div
+class="fi-sidebar-header-logo-ctn"
+>
+<a href="{{ base }}/admin" wire:navigate>
+<div
+class="fi-logo"
+>
+{{ brand }}
+</div>
+</a>
+</div>
+</header>
+</div>
+<nav
+aria-label="Sidebar navigation"
+class="fi-sidebar-nav"
+>
+<ul class="fi-sidebar-nav-groups">
+{% for group in groups %}<li
+x-data="{ label: '{{ group.label }}' }"
+data-group-label="{{ group.label }}"
+x-bind:class="{ 'fi-collapsed': $store.sidebar.groupIsCollapsed(label) }"
+class="fi-sidebar-group{% if group.active %} fi-active{% endif %} fi-collapsible"
+>
+{% if group.label %}<div
+x-on:click="$store.sidebar.toggleCollapsedGroup(label)"
+class="fi-sidebar-group-btn"
+>
+<span class="fi-sidebar-group-label">
+{{ group.label }}
+</span>
+<button
+class="fi-icon-btn fi-size-md fi-sidebar-group-collapse-btn" title="{{ group.label }}" aria-label="{{ group.label }}" type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" aria-controls="{{ group.id }}" x-bind:aria-expanded="! $store.sidebar.groupIsCollapsed(label)" x-on:click.stop="$store.sidebar.toggleCollapsedGroup(label)"
+>
+{% include "filament/icons/chevron_up.html" %}</button>
+</div>
+<ul
+id="{{ group.id }}"
+x-show="! $store.sidebar.groupIsCollapsed(label)"
+x-collapse.duration.200ms
+class="fi-sidebar-group-items"
+>
+{% else %}<ul
+class="fi-sidebar-group-items"
+>
+{% endif %}{% for item in group.items %}<li
+class="fi-sidebar-item{% if item.active %} fi-active{% endif %} fi-sidebar-item-has-url"
+>
+<a
+href="{{ item.url }}" wire:navigate
+{% if item.active %}aria-current="page"
+{% endif %}x-on:click="$store.sidebar.isMobile && $store.sidebar.close()"
+class="fi-sidebar-item-btn"
+>
+{{ item.icon | safe }}
+<span
+class="fi-sidebar-item-label"
+>
+{{ item.label }}
+</span>
+</a>
+</li>
+{% endfor %}</ul>
+</li>
+{% endfor %}</ul>
+{% include "filament/sidebar_footer.html" %}
+</nav>
+</div>
+<div
+wire:partial="action-modals"
+x-data="filamentActionModals({
+livewireId: '{{ id }}',
+})"
+style="height: 0"
+>
+</div>
+</div>
