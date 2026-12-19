@@ -485,6 +485,7 @@ pub fn adjust_helper(class: &mut Class, info: &mut ModelInfo) -> HelperPlan {
         ("getExtension", "the AnyGateway/AnyServer registry (from_config, load)"),
         ("hasFunction", "AnyGateway::has / AnyServer::has over GatewayFunction/ServerFunction"),
         ("settingsToArray", "crate::extensions::settings_map"),
+        ("recordAudit", "crate::extensions::record_audit"),
     ];
     for (name, how) in removed {
         if class.methods.iter().any(|m| m.name == name) {
@@ -494,12 +495,8 @@ pub fn adjust_helper(class: &mut Class, info: &mut ModelInfo) -> HelperPlan {
     class.methods.retain(|m| !removed.iter().any(|(n, _)| *n == m.name));
     for m in class.methods.iter_mut() {
         m.body = map_stmts(&m.body, &mut helper_rewrite);
-        let before = m.body.len();
-        m.body.retain(|s| !matches!(s, Stmt::Expr(Expr::Static(c, n, _)) if c == "self" && n == "recordAudit"));
-        if m.body.len() != before {
-            notes.push(format!("{HELPER}::{} does not write the OwenIt audit row (no binding for AuditCustom)", m.name));
-        }
     }
+    notes.push(format!("{HELPER}: recordAudit writes the audits row with the console request values (url, ip, user agent) and no user"));
     for m in class.methods.iter_mut() {
         m.body = guard_throws(&m.body);
     }
@@ -835,6 +832,13 @@ pub fn intercept(ctx: &mut super::lower::Ctx<'_>, e: &Expr, want: Option<&Ty>) -
         && let Some(done) = http::intercept(ctx, e, want)
     {
         return Some(done);
+    }
+    if ctx.model.name == HELPER
+        && let Expr::Static(class, name, args) = e
+        && class == "self"
+        && name == "recordAudit"
+    {
+        return Some(record_audit(ctx, args));
     }
     if ctx.model.name == HELPER
         && let Expr::Static(class, name, args) = e
@@ -1388,6 +1392,42 @@ fn body_struct(name: &str, fields: &[(String, String, String)]) -> String {
 const HTTP_RUNTIME: &str = "
 pub const NO_DATA: Option<&()> = None;
 
+fn php_json(pairs: &[(&str, &str)]) -> String {
+    if pairs.is_empty() {
+        return \"[]\".to_owned();
+    }
+    let map: indexmap::IndexMap<&str, &str> = pairs.iter().copied().collect();
+    serde_json::to_string(&map).unwrap_or_default().replace('/', \"\\\\/\")
+}
+
+pub async fn record_audit(
+    auditable_type: &str,
+    auditable_id: u64,
+    event: &str,
+    old: &[(&str, &str)],
+    new: &[(&str, &str)],
+) -> laravel::Result<()> {
+    if old.is_empty() && new.is_empty() {
+        return Ok(());
+    }
+    let now = laravel::now().timestamp();
+    laravel::db::table(\"audits\")
+        .insert(laravel::db::values! {
+            \"event\": event,
+            \"auditable_type\": auditable_type,
+            \"auditable_id\": auditable_id,
+            \"old_values\": php_json(old),
+            \"new_values\": php_json(new),
+            \"url\": \"console\",
+            \"ip_address\": \"127.0.0.1\",
+            \"user_agent\": \"Symfony\",
+            \"created_at\": now,
+            \"updated_at\": now,
+        })
+        .await?;
+    Ok(())
+}
+
 pub fn rawurlencode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
@@ -1613,4 +1653,36 @@ fn guard_reads(e: &Expr) -> Option<Expr> {
         }
         _ => None,
     }
+}
+
+fn audit_pairs(e: Option<&Arg>) -> Result<String, Gap> {
+    let items = match e.map(|a| &a.value) {
+        None => return Ok("&[]".into()),
+        Some(Expr::Array(items)) => items,
+        Some(_) => return Err(Gap::Untyped("audit values that are not a literal array".into())),
+    };
+    let mut pairs = Vec::new();
+    for (k, v) in items {
+        let (Some(Expr::Str(k)), Expr::Str(v)) = (k, v) else { return Err(Gap::Untyped("audit value that is not a literal string".into())) };
+        pairs.push(format!("({}, {})", rust_string(k), rust_string(v)));
+    }
+    Ok(format!("&[{}]", pairs.join(", ")))
+}
+
+fn record_audit(ctx: &mut super::lower::Ctx<'_>, args: &[Arg]) -> Result<super::lower::V, Gap> {
+    let [model_arg, Arg { value: Expr::Str(event), .. }, rest @ ..] = args else {
+        return Err(Gap::Untyped("recordAudit with a computed event".into()));
+    };
+    let v = ctx.expr(&model_arg.value, None)?;
+    let Ty::Model(m) = &v.ty else { return Err(Gap::Untyped(format!("audit of {}", v.ty))) };
+    let info = ctx.schema.model(m).ok_or_else(|| Gap::Unbound(m.clone()))?;
+    let (key, _) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{m} key")))?;
+    let fqcn = ctx.schema.by_fqcn.iter().find(|(_, short)| *short == m).map(|(f, _)| f.clone()).ok_or_else(|| Gap::Unbound(format!("{m} class")))?;
+    let (old, new) = (audit_pairs(rest.first())?, audit_pairs(rest.get(1))?);
+    ctx.is_async = true;
+    ctx.fallible = true;
+    Ok(value(
+        format!("crate::extensions::record_audit({}, {}.{key}, {}, {old}, {new}).await?", rust_string(&fqcn), wrap(&v), rust_string(event)),
+        Ty::Unit,
+    ))
 }
