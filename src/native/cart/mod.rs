@@ -196,7 +196,8 @@ fn signed_in(ctx: &mut Ctx<'_>, rhs: &Expr) -> Result<V, Gap> {
     ctx.pop_scope();
     let v = v?;
     let test = ctx.truthy(&v)?;
-    Ok(V::new(format!("match auth_user {{\n    Some(signed_in) => {test},\n    None => false,\n}}"), Ty::Bool))
+    let binding = if test.contains("signed_in") { "signed_in" } else { "_" };
+    Ok(V::new(format!("match auth_user {{\n    Some({binding}) => {test},\n    None => false,\n}}"), Ty::Bool))
 }
 
 fn contains_key(ctx: &mut Ctx<'_>, recv: &Expr, key: &Expr) -> Option<Result<V, Gap>> {
