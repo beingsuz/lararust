@@ -519,11 +519,7 @@ fn emit_events(
                 continue;
             }
             Some(Binding::Hook(hook, model)) => {
-                report.skipped.push((
-                    event.key.clone(),
-                    "event".into(),
-                    Gap::Hook(format!("raised from {model}'s {hook}() hook; laravel-rust has no before-write model event")),
-                ));
+                report.hooks.push((event.key.clone(), "event".into(), format!("raised in {model}'s {hook}() hook; its listeners run inside laravel-rust's {hook} hook")));
                 continue;
             }
             _ => {}
