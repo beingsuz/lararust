@@ -380,7 +380,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
                 }
             }
             if let Some(audit) = &persist.audit {
-                audit_overrides.push((f.name.clone(), dynamic, audit.clone()));
+                audit_overrides.push((f.name.clone(), dynamic, audit.clone(), persist.before.clone()));
             }
         }
         checks.push(format!("        filament::check(&Self::field({field}, data, operation, record).await?, &data.{name}, operation, &mut errors);"));
@@ -482,11 +482,13 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         let name = ident(&f.name);
         let field = rust_string(&f.name);
         let dynamic = f.dynamic.iter().any(|(which, _)| matches!(which, super::form::Dynamic::Visible | super::form::Dynamic::Hidden | super::form::Dynamic::Disabled));
-        let over = audit_overrides.iter().find(|(n, _, _)| *n == f.name).map(|(_, _, a)| a.clone());
+        let (over, before) = audit_overrides.iter().find(|(n, _, _, _)| *n == f.name).map(|(_, _, a, b)| (Some(a.clone()), b.clone())).unwrap_or_default();
         if let Some(over) = &over {
-            let fill_code = fill.iter().find_map(|c| c.strip_prefix(&format!("{name}: "))).unwrap_or_default();
-            number_before.push(format!("({field}, {fill_code}.value())"));
-            let value = if dynamic { format!("if Self::field({field}, data, Operation::Edit, Some(&record)).await?.dehydrated(Operation::Edit) {{ {over} }} else {{ {fill_code}.value() }}") } else { over.clone() };
+            if let Some(before) = &before {
+                number_before.push(format!("({field}, {before})"));
+            }
+            let kept = before.clone().unwrap_or_else(|| format!("serde_json::json!(record.{name})"));
+            let value = if dynamic { format!("if Self::field({field}, data, Operation::Edit, Some(&record)).await?.dehydrated(Operation::Edit) {{ {over} }} else {{ {kept} }}") } else { over.clone() };
             if f.disabled_on != Some("Edit") && f.hidden_on != Some("Edit") {
                 update_values.push(format!("({field}, {value})"));
             }
@@ -496,7 +498,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         }
         let value = match (&over, &f.kind) {
             (Some(over), _) => over.clone(),
-            (None, Kind::DatePicker) => format!("raw.iter().find(|(column, _)| *column == {field}).map(|(_, value)| value.clone()).unwrap_or_default()"),
+            (None, Kind::DatePicker | Kind::TagsInput { .. }) => format!("raw.iter().find(|(column, _)| *column == {field}).map(|(_, value)| value.clone()).unwrap_or_default()"),
             (None, _) => {
                 let record_field = info.field(&f.name).map(|(field, _)| field).unwrap_or_else(|| name.clone());
                 let save = create.iter().find_map(|c| c.strip_prefix(&format!("{record_field}: "))).unwrap_or_default();

@@ -148,6 +148,7 @@ pub struct Persist {
     pub fill: String,
     pub save: String,
     pub audit: Option<String>,
+    pub before: Option<String>,
     pub relation: Option<String>,
 }
 
@@ -155,19 +156,20 @@ pub fn persist(field: &Field, ty: Option<&Ty>, record_field: &str) -> Result<Per
     let name = ident(&field.name);
     let rec = record_field;
     let untyped = || Gap::Untyped(format!("{:?} field {} over a {} column", field.kind, field.name, ty.map(ToString::to_string).unwrap_or_else(|| "missing".into())));
-    let simple = |fill: String, save: String| Ok(Persist { fill, save, audit: None, relation: None });
+    let simple = |fill: String, save: String| Ok(Persist { fill, save, audit: None, before: None, relation: None });
     let Some(ty) = ty else {
         return match &field.kind {
             Kind::Select { multiple: true, .. } => Ok(Persist {
                 fill: format!("record.{rec}().get().await?.iter().map(|item| item.id.to_string()).collect()"),
                 save: String::new(),
                 audit: None,
+                before: None,
                 relation: Some(format!("record.{rec}().sync(data.{name}.iter().filter_map(|key| key.parse::<u64>().ok()).collect::<Vec<u64>>()).await?;")),
             }),
             _ => Err(untyped()),
         };
     };
-    let number = |save: String| Ok(Persist { fill: String::new(), save, audit: Some(format!("data.{name}.value()")), relation: None });
+    let number = |save: String| Ok(Persist { fill: String::new(), save, audit: Some(if field.numeric.is_some() { format!("data.{name}.cast()") } else { format!("data.{name}.value()") }), before: None, relation: None });
     match (&field.kind, ty) {
         (Kind::TextInput | Kind::NativeSelect { .. } | Kind::Textarea { .. } | Kind::MarkdownEditor, Ty::Str) => simple(format!("Some(record.{rec}.clone())"), format!("data.{name}.clone().unwrap_or_default()")),
         (Kind::TextInput | Kind::NativeSelect { .. } | Kind::Textarea { .. } | Kind::MarkdownEditor, Ty::Opt(inner)) if **inner == Ty::Str => simple(format!("record.{rec}.clone()"), format!("data.{name}.clone()")),
@@ -175,17 +177,17 @@ pub fn persist(field: &Field, ty: Option<&Ty>, record_field: &str) -> Result<Per
             format!("Some(record.{rec}.value().to_owned())"),
             format!("crate::enums::{e}::try_from_value(data.{name}.as_deref().unwrap_or_default()).ok_or_else(|| laravel::abort(422))?"),
         ),
-        (Kind::TextInput, Ty::Decimal) => number(format!("data.{name}.parse::<laravel::numeric::Decimal>().ok_or_else(|| laravel::abort(422))?")).map(|p| Persist { fill: format!("filament::Number::of_decimal(&record.{rec})"), ..p }),
-        (Kind::TextInput, Ty::Opt(inner)) if **inner == Ty::Float => number(format!("data.{name}.parse::<f64>()")).map(|p| Persist { fill: format!("record.{rec}.map(filament::Number::of_f64).unwrap_or_default()"), ..p }),
-        (Kind::TextInput, Ty::Float) => number(format!("data.{name}.parse::<f64>().ok_or_else(|| laravel::abort(422))?")).map(|p| Persist { fill: format!("filament::Number::of_f64(record.{rec})"), ..p }),
+        (Kind::TextInput, Ty::Decimal) => number(format!("data.{name}.parse::<laravel::numeric::Decimal>().ok_or_else(|| laravel::abort(422))?")).map(|p| with_fill(p, format!("filament::Number::of_decimal(&record.{rec})"))),
+        (Kind::TextInput, Ty::Opt(inner)) if **inner == Ty::Float => number(format!("data.{name}.parse::<f64>()")).map(|p| with_fill(p, format!("record.{rec}.map(filament::Number::of_f64).unwrap_or_default()"))),
+        (Kind::TextInput, Ty::Float) => number(format!("data.{name}.parse::<f64>().ok_or_else(|| laravel::abort(422))?")).map(|p| with_fill(p, format!("filament::Number::of_f64(record.{rec})"))),
         (Kind::TextInput, Ty::Opt(inner)) if matches!(**inner, Ty::Int(_)) => {
             let Ty::Int(int) = **inner else { unreachable!() };
-            number(format!("data.{name}.parse::<{int}>()")).map(|p| Persist { fill: format!("record.{rec}.map(filament::Number::of).unwrap_or_default()"), ..p })
+            number(format!("data.{name}.parse::<{int}>()")).map(|p| with_fill(p, format!("record.{rec}.map(filament::Number::of).unwrap_or_default()")))
         }
         (Kind::TextInput, Ty::Int(int)) => {
-            number(format!("data.{name}.parse::<{int}>().ok_or_else(|| laravel::abort(422))?")).map(|p| Persist { fill: format!("filament::Number::of(record.{rec})"), ..p })
+            number(format!("data.{name}.parse::<{int}>().ok_or_else(|| laravel::abort(422))?")).map(|p| with_fill(p, format!("filament::Number::of(record.{rec})")))
         }
-        (Kind::Toggle, Ty::Bool) => simple(format!("record.{rec}"), format!("data.{name}")),
+        (Kind::Toggle, Ty::Bool) => Ok(Persist { fill: format!("record.{rec}"), save: format!("data.{name}"), audit: Some(format!("serde_json::Value::Bool(data.{name})")), before: None, relation: None }),
         (Kind::DatePicker, Ty::Opt(inner)) if **inner == Ty::Timestamp => simple(format!("record.{rec}.as_ref().map(|value| filament::date_state(value, false))"), format!("filament::date_value(&data.{name})")),
         (Kind::TagsInput { separator: None, .. }, Ty::Opt(inner)) if **inner == Ty::Json => simple(
             format!("record.{rec}.as_ref().and_then(|value| value.as_array()).map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect()).unwrap_or_default()"),
@@ -201,6 +203,10 @@ pub fn persist(field: &Field, ty: Option<&Ty>, record_field: &str) -> Result<Per
         (Kind::FileUpload { .. }, Ty::Opt(inner)) if **inner == Ty::Str => simple(format!("filament::wire::Files::single(record.{rec}.as_deref())"), format!("data.{name}.first()")),
         _ => Err(untyped()),
     }
+}
+
+fn with_fill(persist: Persist, fill: String) -> Persist {
+    Persist { before: Some(format!("{fill}.value()")), fill, ..persist }
 }
 
 fn body(closure: &Closure) -> Vec<Stmt> {
