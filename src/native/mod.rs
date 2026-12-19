@@ -563,10 +563,15 @@ fn ensure_indexmap(rust_app: &Path) -> Result<()> {
     }
     let manifest = rust_app.join("Cargo.toml");
     let code = std::fs::read_to_string(&manifest)?;
+    let mut code = code;
     if needed && !code.lines().any(|l| l.starts_with("indexmap")) {
-        let code = code.replacen("[dependencies]\n", "[dependencies]\nindexmap = { version = \"2\", features = [\"serde\"] }\n", 1);
-        std::fs::write(&manifest, code)?;
+        code = code.replacen("[dependencies]\n", "[dependencies]\nindexmap = { version = \"2\", features = [\"serde\"] }\n", 1);
     }
+    let md5 = std::fs::read_to_string(rust_app.join("src/models/user.rs")).is_ok_and(|c| c.contains("md5::compute"));
+    if md5 && !code.lines().any(|l| l.starts_with("md5 =")) {
+        code = code.replacen("[dependencies]\n", "[dependencies]\nmd5 = \"0.7\"\n", 1);
+    }
+    std::fs::write(&manifest, code)?;
     Ok(())
 }
 

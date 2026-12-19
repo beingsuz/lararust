@@ -75,6 +75,8 @@ pub const FUNCTIONS: &[Binding] = &[
     bind!("str_starts_with", [Text, Text], "{0}.starts_with({1})", Bool),
     bind!("str_ends_with", [Text, Text], "{0}.ends_with({1})", Bool),
     bind!("str_contains", [Text, Text], "{0}.contains({1})", Bool),
+    bind!("md5", [Text], "format!(\"{:x}\", md5::compute({0}.as_bytes()))", Str),
+    bind!("urlencode", [Text], "form_urlencoded::byte_serialize({0}.as_bytes()).collect::<String>()", Str),
 ];
 
 pub const STATICS: &[Binding] = &[
