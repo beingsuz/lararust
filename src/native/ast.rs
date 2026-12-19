@@ -326,6 +326,7 @@ impl Reader<'_> {
                 Some(e) => Stmt::Expr(self.expr(e)),
                 None => Stmt::Unsupported("empty statement".into()),
             },
+            "unset_statement" => Stmt::Expr(Expr::Call("unset".into(), named(node).map(|e| Arg { name: None, value: self.expr(e) }).collect())),
             "if_statement" => {
                 let mut arms = Vec::new();
                 let mut otherwise = None;

@@ -908,6 +908,15 @@ impl<'a> Ctx<'a> {
 
     fn index(&mut self, base: &Expr, key: Option<&Expr>) -> Lowered<V> {
         let Some(key) = key else { return Err(Gap::Unsupported("reading $x[]".into())) };
+        if let Expr::Call(config, args) = base
+            && config == "config"
+            && let [Arg { value: Expr::Str(name), .. }] = args.as_slice()
+            && let Some(table) = self.schema.config_tables.get(name).cloned()
+        {
+            let v = self.text(key)?;
+            let needle = if v.ty == Ty::Str { format!("{}.as_str()", v.wrapped()) } else { v.code };
+            return Ok(V::new(format!("crate::support::{table}.iter().find(|(key, _)| *key == {needle}).map(|(_, value)| *value)"), Ty::Opt(Box::new(Ty::StrRef))));
+        }
         let list = self.expr(base, None)?;
         match list.ty.clone() {
             Ty::List(inner) => {
