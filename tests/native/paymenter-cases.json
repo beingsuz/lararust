@@ -2634,5 +2634,182 @@
   ],
   "php": "(function () { \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); return \\App\\Models\\Invoice::find(1)->status; })()",
   "rust": "{ app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await?; app::models::Invoice::find(1u64).await?.unwrap().status }"
+ },
+ {
+  "name": "refundLocally records the refund",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "IPN",
+     "extension": "PayPal_IPN",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "paid",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 7,
+     "invoice_id": 1,
+     "gateway_id": 1,
+     "amount": 10,
+     "transaction_id": "tr_1",
+     "status": "succeeded",
+     "is_credit_transaction": false,
+     "refunded_amount": 1.5,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { $error = ''; try { \\App\\Helpers\\ExtensionHelper::refundLocally(\\App\\Models\\InvoiceTransaction::find(7), 3.0); } catch (\\Throwable $e) { $error = $e->getMessage(); } return [$error, [\\Illuminate\\Support\\Facades\\DB::selectOne(\"SELECT printf('%.2f', refunded_amount) AS refunded FROM invoice_transactions WHERE id = 7\")->refunded, array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT type, printf('%.2f', amount) AS amount, description FROM adjustment_notes ORDER BY id\"))]]; })()",
+  "rust": "{ let error = match app::classes::ExtensionHelper::refund_locally(&app::models::InvoiceTransaction::find(7u64).await?.unwrap(), 3.0).await { Ok(_) => String::new(), Err(e) => e.to_string() }; let rows = { let refunded: String = laravel::db::query!(\"SELECT printf('%.2f', refunded_amount) AS refunded FROM invoice_transactions WHERE id = 7\").select_one().await?.unwrap().try_get(\"refunded\")?; let mut notes = Vec::new(); for row in laravel::db::query!(\"SELECT type, printf('%.2f', amount) AS amount, description FROM adjustment_notes ORDER BY id\").select().await? { let kind: String = row.try_get(\"type\")?; let amount: String = row.try_get(\"amount\")?; let description: Option<String> = row.try_get(\"description\")?; notes.push(serde_json::json!([kind, amount, description])); } serde_json::json!([refunded, notes]) }; serde_json::json!([error, rows]) }"
+ },
+ {
+  "name": "refundLocally rejects more than the refundable amount",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "IPN",
+     "extension": "PayPal_IPN",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "paid",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 7,
+     "invoice_id": 1,
+     "gateway_id": 1,
+     "amount": 10,
+     "transaction_id": "tr_1",
+     "status": "succeeded",
+     "is_credit_transaction": false,
+     "refunded_amount": 1.5,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { $error = ''; try { \\App\\Helpers\\ExtensionHelper::refundLocally(\\App\\Models\\InvoiceTransaction::find(7), 20.0); } catch (\\Throwable $e) { $error = $e->getMessage(); } return [$error, [\\Illuminate\\Support\\Facades\\DB::selectOne(\"SELECT printf('%.2f', refunded_amount) AS refunded FROM invoice_transactions WHERE id = 7\")->refunded, array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT type, printf('%.2f', amount) AS amount, description FROM adjustment_notes ORDER BY id\"))]]; })()",
+  "rust": "{ let error = match app::classes::ExtensionHelper::refund_locally(&app::models::InvoiceTransaction::find(7u64).await?.unwrap(), 20.0).await { Ok(_) => String::new(), Err(e) => e.to_string() }; let rows = { let refunded: String = laravel::db::query!(\"SELECT printf('%.2f', refunded_amount) AS refunded FROM invoice_transactions WHERE id = 7\").select_one().await?.unwrap().try_get(\"refunded\")?; let mut notes = Vec::new(); for row in laravel::db::query!(\"SELECT type, printf('%.2f', amount) AS amount, description FROM adjustment_notes ORDER BY id\").select().await? { let kind: String = row.try_get(\"type\")?; let amount: String = row.try_get(\"amount\")?; let description: Option<String> = row.try_get(\"description\")?; notes.push(serde_json::json!([kind, amount, description])); } serde_json::json!([refunded, notes]) }; serde_json::json!([error, rows]) }"
+ },
+ {
+  "name": "refund through a gateway without refunds",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "IPN",
+     "extension": "PayPal_IPN",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "paid",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "number": "INV-1",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 7,
+     "invoice_id": 1,
+     "gateway_id": 1,
+     "amount": 10,
+     "transaction_id": "tr_1",
+     "status": "succeeded",
+     "is_credit_transaction": false,
+     "refunded_amount": 1.5,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { $error = ''; try { \\App\\Helpers\\ExtensionHelper::refund(\\App\\Models\\InvoiceTransaction::find(7), 2.0); } catch (\\Throwable $e) { $error = $e->getMessage(); } return [$error, [\\Illuminate\\Support\\Facades\\DB::selectOne(\"SELECT printf('%.2f', refunded_amount) AS refunded FROM invoice_transactions WHERE id = 7\")->refunded, array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT type, printf('%.2f', amount) AS amount, description FROM adjustment_notes ORDER BY id\"))]]; })()",
+  "rust": "{ let error = match app::classes::ExtensionHelper::refund(&app::models::InvoiceTransaction::find(7u64).await?.unwrap(), 2.0).await { Ok(_) => String::new(), Err(e) => e.to_string() }; let rows = { let refunded: String = laravel::db::query!(\"SELECT printf('%.2f', refunded_amount) AS refunded FROM invoice_transactions WHERE id = 7\").select_one().await?.unwrap().try_get(\"refunded\")?; let mut notes = Vec::new(); for row in laravel::db::query!(\"SELECT type, printf('%.2f', amount) AS amount, description FROM adjustment_notes ORDER BY id\").select().await? { let kind: String = row.try_get(\"type\")?; let amount: String = row.try_get(\"amount\")?; let description: Option<String> = row.try_get(\"description\")?; notes.push(serde_json::json!([kind, amount, description])); } serde_json::json!([refunded, notes]) }; serde_json::json!([error, rows]) }"
  }
 ]
