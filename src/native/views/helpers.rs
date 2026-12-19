@@ -1,6 +1,6 @@
 use super::super::ast::{Arg, Expr};
 use super::super::lower::Gap;
-use super::context::{Source, T};
+use super::context::{Source, T, retarget};
 use super::date::strftime;
 use super::expr::{Env, Out, string};
 
@@ -136,9 +136,10 @@ impl Env<'_> {
                 let read = match key.as_str() {
                     "app.name" => Out::new("app_name", T::Str),
                     "app.url" => Out::new("app_url", T::Str),
-                    _ => match key.strip_prefix("settings.") {
-                        Some(setting) => self.setting(setting)?,
-                        None => return Err(Gap::Unbound(format!("config('{key}')"))),
+                    _ => match (key.strip_prefix("settings."), self.facts.config.get(&key)) {
+                        (Some(setting), _) => self.setting(setting)?,
+                        (None, Some(literal)) => Out::new(literal.clone(), if literal.starts_with('[') { T::List(Box::new(T::Str)) } else { T::Str }),
+                        (None, None) => return Err(Gap::Unbound(format!("config('{key}')"))),
                     },
                 };
                 match default {
@@ -151,7 +152,9 @@ impl Env<'_> {
             }
             "theme" => {
                 let key = self.literal_arg(args, 0, "theme key")?;
-                let read = self.setting(&format!("theme_default_{key}"))?;
+                let theme = self.ambient_id("theme", Source::AmbientTheme, T::Mixed);
+                self.tree.add(Some(theme), &crate::naming::snake(&key), Source::AmbientThemeKey(key.clone()), T::Opt(Box::new(T::Str)));
+                let read = Out::new(format!("ambient.theme.{}", crate::naming::snake(&key)), T::Opt(Box::new(T::Str)));
                 match args.get(1) {
                     Some(d) => {
                         let d = self.expr(&d.value)?;
@@ -238,6 +241,14 @@ impl Env<'_> {
                 Ok(Out::op(format!("{}|e", v.wrapped()), T::Html))
             }
             "csrf_token" => Ok(Out::new("csrf_token()", T::Str)),
+            "hook" => {
+                let name = self.literal_arg(args, 0, "hook name")?;
+                Ok(Out::new(format!("hook({})", string(&name)), T::Html))
+            }
+            "session" if args.len() == 1 => {
+                let key = self.literal_arg(args, 0, "session key")?;
+                Ok(self.session_value("get", &key))
+            }
             "old" => {
                 let key = arg(self, 0)?;
                 match args.get(1) {
@@ -318,9 +329,85 @@ impl Env<'_> {
                 }
                 Ok(Out::new(v.code, T::Html))
             }
+            ("Auth", "user" | "check" | "guest" | "id") => self.auth(name),
+            ("Navigation", "getLinks" | "getAccountDropdownLinks" | "getDashboardLinks") => {
+                let field = crate::naming::snake(name.trim_start_matches("get"));
+                Ok(self.ambient(&format!("navigation_{field}"), Source::AmbientSeam(format!("navigation_{field}")), T::List(Box::new(T::Map(Box::new(T::Mixed))))))
+            }
             _ => Err(Gap::Unbound(format!("{short}::{name}()"))),
         }
     }
+
+    pub(super) fn ambient(&mut self, key: &str, source: Source, ty: T) -> Out {
+        let root = self.tree.add(None, "ambient", Source::Ambient, T::Mixed);
+        let id = self.tree.add(Some(root), key, source, ty.clone());
+        Out::new(format!("ambient.{key}"), retarget(&ty, id))
+    }
+
+    pub(super) fn ambient_id(&mut self, key: &str, source: Source, ty: T) -> usize {
+        let root = self.tree.add(None, "ambient", Source::Ambient, T::Mixed);
+        self.tree.add(Some(root), key, source, ty)
+    }
+
+    fn session_value(&mut self, kind: &str, key: &str) -> Out {
+        let session = self.ambient_id("session", Source::AmbientSession, T::Mixed);
+        let field = format!("{kind}_{}", crate::naming::snake(&key.replace(['.', '-'], "_")));
+        let (source, ty) = if kind == "has" {
+            (Source::AmbientSessionHas(key.to_owned()), T::Bool)
+        } else {
+            (Source::AmbientSessionGet(key.to_owned()), T::Opt(Box::new(T::Mixed)))
+        };
+        self.tree.add(Some(session), &field, source, ty.clone());
+        Out::new(format!("ambient.session.{field}"), ty)
+    }
+
+    pub(super) fn auth(&mut self, name: &str) -> R {
+        let user = self.ambient("user", Source::AmbientUser, T::Opt(Box::new(T::Model("User".into(), 0))));
+        Ok(match name {
+            "user" => user,
+            "check" => Out::op("ambient.user is not none", T::Bool),
+            "guest" => Out::op("ambient.user is none", T::Bool),
+            _ => self.expr(&Expr::Prop(Box::new(Expr::Method(Box::new(Expr::Call("auth".into(), Vec::new())), "user".into(), Vec::new())), "id".into(), false))?,
+        })
+    }
+
+    pub(super) fn ambient_method(&mut self, recv: &Expr, name: &str, args: &[Arg]) -> Result<Option<Out>, Gap> {
+        let Expr::Call(f, fargs) = recv else { return Ok(None) };
+        if !fargs.is_empty() {
+            return Ok(None);
+        }
+        match (f.as_str(), name) {
+            ("auth", "user" | "check" | "guest" | "id") => self.auth(name).map(Some),
+            ("request", "routeIs" | "is") => {
+                let key = if name == "routeIs" { "route_name" } else { "path" };
+                self.ambient_id(key, Source::AmbientValue, T::Opt(Box::new(T::Str)));
+                let mut tests = Vec::new();
+                for a in args {
+                    let Expr::Str(pattern) = &a.value else { return Err(Gap::Unsupported(format!("request()->{name}() of a computed pattern"))) };
+                    tests.push(match pattern.strip_suffix('*') {
+                        Some(prefix) => format!("(ambient.{key} or \"\") is startingwith({})", string(prefix)),
+                        None => format!("ambient.{key} == {}", string(pattern)),
+                    });
+                }
+                Ok(Some(Out::op(tests.join(" or "), T::Bool)))
+            }
+            ("session", "has" | "get") if args.len() == 1 => {
+                let key = self.literal_arg(args, 0, "session key")?;
+                Ok(Some(self.session_value(name, &key)))
+            }
+            ("request", "url" | "fullUrl" | "path") => {
+                let key = match name {
+                    "url" => "url",
+                    "fullUrl" => "full_url",
+                    _ => "path",
+                };
+                self.ambient_id(key, Source::AmbientValue, T::Str);
+                Ok(Some(Out::new(format!("ambient.{key}"), T::Str)))
+            }
+            _ => Ok(None),
+        }
+    }
+
 }
 
 fn split_regex(pattern: &str) -> Option<(String, String)> {

@@ -36,7 +36,13 @@ pub struct Env<'a> {
     pub scopes: Vec<BTreeMap<String, T>>,
     pub helpers: &'a mut BTreeSet<String>,
     pub mixed_vars: bool,
-    pub decimals: &'a BTreeMap<(String, String), i64>,
+    pub facts: &'a Facts,
+}
+
+#[derive(Debug, Default)]
+pub struct Facts {
+    pub decimals: BTreeMap<(String, String), i64>,
+    pub config: BTreeMap<String, String>,
 }
 
 type R = Result<Out, Gap>;
@@ -250,7 +256,7 @@ impl Env<'_> {
         let key = crate::naming::snake(name);
         let code = format!("{}.{key}", base.wrapped());
         if let Some((rust, ty)) = info.field(name) {
-            if let (super::super::ty::Ty::Decimal, Some(places)) = (ty.base(), self.decimals.get(&(model.to_owned(), name.to_owned()))) {
+            if let (super::super::ty::Ty::Decimal, Some(places)) = (ty.base(), self.facts.decimals.get(&(model.to_owned(), name.to_owned()))) {
                 let t = if ty.is_opt() { T::Opt(Box::new(T::Str)) } else { T::Str };
                 self.tree.add(Some(node), &key, Source::Decimal(rust, *places, ty.is_opt()), t.clone());
                 return Ok(Out::new(code, t));
@@ -306,6 +312,9 @@ impl Env<'_> {
         {
             self.helpers.insert("locale".into());
             return Ok(Out::new("locale()", T::Str));
+        }
+        if let Some(out) = self.ambient_method(recv, name, args)? {
+            return Ok(out);
         }
         let base = self.expr(recv)?;
         match (base.ty.base().clone(), name) {

@@ -60,6 +60,15 @@ pub enum Source {
     Accessor(Signature, bool),
     Settings,
     Setting(String, bool),
+    Ambient,
+    AmbientUser,
+    AmbientValue,
+    AmbientTheme,
+    AmbientThemeKey(String),
+    AmbientSeam(String),
+    AmbientSession,
+    AmbientSessionHas(String),
+    AmbientSessionGet(String),
 }
 
 #[derive(Debug, Clone)]
@@ -131,7 +140,7 @@ pub fn emit(view: &str, tree: &Tree, schema: &Schema) -> Result<Emitted, Gap> {
     let mut needs_user = false;
     for (key, &id) in &tree.roots {
         let node = &tree.nodes[id];
-        if matches!(node.source, Source::Fixed) || (!tree.used.contains(key) && !matches!(node.source, Source::Settings)) {
+        if matches!(node.source, Source::Fixed | Source::Ambient) || (!tree.used.contains(key) && !matches!(node.source, Source::Settings)) {
             continue;
         }
         let field = ident(&crate::naming::snake(key));
@@ -209,7 +218,7 @@ pub fn shape(tree: &Tree) -> String {
     let mut fields = Vec::new();
     for (key, &id) in &tree.roots {
         let node = &tree.nodes[id];
-        if matches!(node.source, Source::Fixed) || (!tree.used.contains(key) && !matches!(node.source, Source::Settings)) {
+        if matches!(node.source, Source::Fixed | Source::Ambient) || (!tree.used.contains(key) && !matches!(node.source, Source::Settings)) {
             continue;
         }
         fields.push(format!("{}{}", crate::naming::snake(key), node_shape(tree, id)));
@@ -405,4 +414,94 @@ fn singular(word: &str) -> String {
         .map(|w| format!("{w}y"))
         .or_else(|| word.strip_suffix('s').map(str::to_owned))
         .unwrap_or_else(|| word.to_owned())
+}
+
+pub fn merge(src: &Tree, src_id: usize, dst: &mut Tree, parent: Option<usize>, key: &str) {
+    let node = &src.nodes[src_id];
+    let id = dst.add(parent, key, node.source.clone(), node.ty.clone());
+    if src.templates.contains(&src_id) {
+        dst.templates.insert(id);
+    }
+    for (child_key, &child) in &node.children {
+        merge(src, child, dst, Some(id), child_key);
+    }
+}
+
+pub fn emit_ambient(tree: &Tree, schema: &Schema) -> Result<String, Gap> {
+    let mut out = Emitter { tree, schema, code: String::new(), structs: 0 };
+    let mut fields = vec![
+        "    pub route_name: Option<String>,".to_owned(),
+        "    pub path: String,".to_owned(),
+        "    pub url: String,".to_owned(),
+        "    pub full_url: String,".to_owned(),
+    ];
+    let mut lets = Vec::new();
+    let mut inits = vec!["route_name".to_owned(), "path".to_owned(), "url".to_owned(), "full_url".to_owned()];
+    if let Some(&root) = tree.roots.get("ambient") {
+        for (key, &id) in &tree.nodes[root].children {
+            let node = &tree.nodes[id];
+            let field = ident(&crate::naming::snake(key));
+            match &node.source {
+                Source::AmbientUser => {
+                    out.model("AmbientUser", "User", id)?;
+                    fields.push(format!("    pub {field}: Option<AmbientUser>,"));
+                    inits.push(format!("{field}: match user {{ Some(m) => Some(AmbientUser::load(m, Some(m)).await?), None => None }}"));
+                }
+                Source::AmbientTheme => {
+                    let mut theme_fields = Vec::new();
+                    let mut theme_inits = Vec::new();
+                    for (k, &c) in &node.children {
+                        let Source::AmbientThemeKey(setting) = &tree.nodes[c].source else { continue };
+                        let f = ident(&crate::naming::snake(k));
+                        theme_fields.push(format!("    pub {f}: Option<String>,"));
+                        theme_inits.push(format!("{f}: crate::settings::text(&format!(\"theme_{{theme}}_{setting}\")).await?"));
+                    }
+                    out.structs += 1;
+                    let _ = write!(
+                        out.code,
+                        "\n#[derive(Debug, Clone, serde::Serialize)]\npub struct AmbientTheme {{\n{}\n}}\n",
+                        theme_fields.join("\n")
+                    );
+                    lets.push("let theme = crate::settings::text(\"theme\").await?.unwrap_or_else(|| \"default\".to_owned());".to_owned());
+                    fields.push(format!("    pub {field}: AmbientTheme,"));
+                    inits.push(format!("{field}: AmbientTheme {{ {} }}", theme_inits.join(", ")));
+                }
+                Source::AmbientSession => {
+                    let mut session_fields = Vec::new();
+                    let mut session_inits = Vec::new();
+                    for (k, &c) in &node.children {
+                        let f = ident(&crate::naming::snake(k));
+                        match &tree.nodes[c].source {
+                            Source::AmbientSessionHas(key) => {
+                                session_fields.push(format!("    pub {f}: bool,"));
+                                session_inits.push(format!("{f}: session.is_some_and(|s| s.has({}))", rust_string(key)));
+                            }
+                            Source::AmbientSessionGet(key) => {
+                                session_fields.push(format!("    pub {f}: Option<serde_json::Value>,"));
+                                session_inits.push(format!("{f}: session.and_then(|s| s.get::<serde_json::Value>({}))", rust_string(key)));
+                            }
+                            _ => {}
+                        }
+                    }
+                    out.structs += 1;
+                    let _ = write!(out.code, "\n#[derive(Debug, Clone, serde::Serialize)]\npub struct AmbientSession {{\n{}\n}}\n", session_fields.join("\n"));
+                    fields.push(format!("    pub {field}: AmbientSession,"));
+                    inits.push(format!("{field}: AmbientSession {{ {} }}", session_inits.join(", ")));
+                }
+                Source::AmbientSeam(seam) => {
+                    fields.push(format!("    pub {field}: serde_json::Value,"));
+                    inits.push(format!("{field}: super::ambient::{seam}(user).await?"));
+                }
+                _ => {}
+            }
+        }
+    }
+    let body = if lets.is_empty() { String::new() } else { format!("{}\n        ", lets.join("\n        ")) };
+    let mut code = format!(
+        "#[derive(Debug, Clone, serde::Serialize)]\npub struct Ambient {{\n{}\n}}\n\nimpl Ambient {{\n    #[allow(unused_variables)]\n    pub async fn load(user: Option<&crate::models::User>, session: Option<&laravel::session::Session>, route_name: Option<String>, path: String, url: String, full_url: String) -> laravel::Result<Self> {{\n        {body}Ok(Self {{ {} }})\n    }}\n}}\n",
+        fields.join("\n"),
+        inits.join(", ")
+    );
+    code.push_str(&out.code);
+    Ok(code)
 }
