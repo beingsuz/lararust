@@ -14,11 +14,17 @@ use php_serial::{Bridge, DateKind, Dates, Value};
 use serde_json::{Map, Value as Json};
 
 const DATES: &[(&str, &str)] = &[];
+const ROUTE_NAMES: &[(&str, &str)] = &[];
 const LOGIN_KEY_PREFIX: &str = "login_web_";
 const WRITE_ATTEMPTS: u64 = 40;
 
 tokio::task_local! {
-    static READS: Mutex<HashMap<String, Snapshot>>;
+    static READS: Mutex<Reads>;
+}
+
+struct Reads {
+    snapshots: HashMap<String, Snapshot>,
+    previous_route: Option<Json>,
 }
 
 #[derive(Clone)]
@@ -65,15 +71,33 @@ pub fn register(app: &mut laravel::container::Registrar) {
 
 #[laravel::http::middleware]
 pub async fn track_reads(request: Request, next: Next) -> Response {
-    READS.scope(Mutex::new(HashMap::new()), next.run(request)).await
+    let remembers = *request.method() == laravel::axum::http::Method::GET && request.current_route().is_some() && !request.ajax() && !request.prefetch();
+    let previous_route = remembers.then(|| route_name(&request));
+    READS.scope(Mutex::new(Reads { snapshots: HashMap::new(), previous_route }), Box::pin(next.run(request))).await
+}
+
+fn route_name(request: &Request) -> Json {
+    let uri = request.current_route().map(|route| route.uri().trim_matches('/')).unwrap_or_default();
+    ROUTE_NAMES.iter().find(|(pattern, _)| *pattern == uri).map_or(Json::Null, |(_, name)| Json::String((*name).to_owned()))
+}
+
+fn with_reads<T>(f: impl FnOnce(&mut Reads) -> T) -> Option<T> {
+    READS.try_with(|reads| f(&mut reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner))).ok()
 }
 
 fn remember(id: &str, snapshot: Snapshot) {
-    let _ = READS.try_with(|reads| reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id.to_owned(), snapshot));
+    with_reads(|reads| reads.snapshots.insert(id.to_owned(), snapshot));
 }
 
 fn recall(id: &str) -> Option<Snapshot> {
-    READS.try_with(|reads| reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(id)).ok().flatten()
+    with_reads(|reads| reads.snapshots.remove(id)).flatten()
+}
+
+fn note_previous_route(attributes: &mut Map<String, Json>) {
+    let Some(route) = with_reads(|reads| reads.previous_route.clone()).flatten() else { return };
+    if let Some(Json::Object(previous)) = attributes.get_mut("_previous") {
+        previous.insert("route".to_owned(), route);
+    }
 }
 
 fn now() -> i64 {
@@ -245,7 +269,8 @@ impl SessionStore for PhpSessions {
     }
 
     async fn write(&self, id: &str, payload: String, _lifetime: Duration, identity: &Identity, write: Write) -> laravel::Result<()> {
-        let mine: Map<String, Json> = serde_json::from_str(&payload)?;
+        let mut mine: Map<String, Json> = serde_json::from_str(&payload)?;
+        note_previous_route(&mut mine);
         match &self.backend {
             Backend::Files(directory) => self.write_file(directory, id, mine, write).await,
             Backend::Database { connection, table } => self.write_row(connection, table, id, &mine, identity, write).await,

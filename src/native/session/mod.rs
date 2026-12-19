@@ -72,7 +72,10 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     write_env(rust_app, &config, &php_env)?;
     ship(rust_app)?;
     let dates: String = report.dates.iter().map(|path| format!("({path:?}, {zone:?}), ")).collect();
-    let store = STORE.replacen("const DATES: &[(&str, &str)] = &[];", &format!("const DATES: &[(&str, &str)] = &[{}];", dates.trim_end_matches(", ")), 1);
+    let routes: String = route_names(rust_app).iter().map(|(uri, name)| format!("({uri:?}, {name:?}), ")).collect();
+    let store = STORE
+        .replacen("const DATES: &[(&str, &str)] = &[];", &format!("const DATES: &[(&str, &str)] = &[{}];", dates.trim_end_matches(", ")), 1)
+        .replacen("const ROUTE_NAMES: &[(&str, &str)] = &[];", &format!("const ROUTE_NAMES: &[(&str, &str)] = &[{}];", routes.trim_end_matches(", ")), 1);
     std::fs::write(rust_app.join("src/php_session.rs"), store)?;
     super::add_module(rust_app, "php_session")?;
     wire(rust_app, &mut report)?;
@@ -81,6 +84,20 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         config.files
     ));
     Ok(report)
+}
+
+fn route_names(rust_app: &Path) -> Vec<(String, String)> {
+    let Ok(text) = std::fs::read_to_string(rust_app.join(".lararust/probe.json")) else { return Vec::new() };
+    let Ok(probe) = serde_json::from_str::<crate::probe::Probe>(&text) else { return Vec::new() };
+    let mut names: Vec<(String, String)> = probe
+        .routes
+        .into_iter()
+        .filter(|route| route.methods.iter().any(|m| m == "GET"))
+        .filter_map(|route| Some((route.uri.trim_matches('/').to_owned(), route.name?)))
+        .collect();
+    names.sort();
+    names.dedup_by(|a, b| a.0 == b.0);
+    names
 }
 
 pub fn print(report: &Report) {
