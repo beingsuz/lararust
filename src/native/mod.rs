@@ -4,6 +4,7 @@ mod classes;
 pub mod diff;
 pub mod ext_check;
 mod extensions;
+pub mod http;
 mod lower;
 mod schema;
 mod ty;

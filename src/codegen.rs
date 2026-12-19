@@ -388,7 +388,7 @@ fn rust_path(route: &Route) -> String {
     format!("/{}", uri.trim_start_matches('/'))
 }
 
-fn pending_handler(function: &str, php_source: Option<&str>) -> String {
+pub fn pending_handler(function: &str, php_source: Option<&str>) -> String {
     let source = php_source
         .map(|s| format!("// Ported from {s}\n"))
         .unwrap_or_default();

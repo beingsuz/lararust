@@ -1,0 +1,677 @@
+mod guard;
+mod php;
+mod resource;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+
+use self::guard::{Authorizer, Guard, Helper};
+use self::php::{Classes, is_this, studly};
+use self::resource::Resources;
+use super::ast::{self, Arg, Expr, Stmt};
+use super::lower::Gap;
+use super::schema::Schema;
+use crate::naming::{ident, rust_string, snake};
+use crate::probe::{Probe, Route};
+use crate::state::State;
+
+const JSON_API: &str = include_str!("json_api.rs.in");
+
+#[derive(Debug, Default)]
+pub struct Report {
+    pub routes: Vec<Outcome>,
+    pub notes: BTreeSet<String>,
+    pub files: Vec<(String, usize)>,
+    pub support_lines: usize,
+    pub php_inputs: Vec<(String, usize)>,
+}
+
+#[derive(Debug)]
+pub struct Outcome {
+    pub key: String,
+    pub handler: String,
+    pub result: Result<(usize, usize), Gap>,
+    pub forwarded: Vec<String>,
+}
+
+struct Handler {
+    function: String,
+    code: String,
+    uses: BTreeSet<String>,
+    consts: BTreeSet<String>,
+    forwarded: Vec<String>,
+}
+
+enum Step {
+    Filters(Vec<String>),
+    Includes,
+    Sorts(Vec<String>),
+}
+
+enum Terminal {
+    Paginate(i64),
+    Find(String),
+}
+
+struct Plan {
+    model: String,
+    steps: Vec<Step>,
+    terminal: Terminal,
+    includes_const: Option<(String, Vec<String>)>,
+}
+
+struct Ctx<'a> {
+    schema: &'a Schema,
+    probe: &'a Probe,
+    classes: &'a Classes,
+    aliases: BTreeMap<String, String>,
+    guards: BTreeMap<String, Result<Guard, Gap>>,
+    authorizers: BTreeMap<String, Authorizer>,
+    helpers: BTreeMap<String, Helper>,
+    resources: Resources<'a>,
+}
+
+pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
+    let models = super::run(php_app, rust_app)?;
+    let probe: Probe = serde_json::from_str(&std::fs::read_to_string(rust_app.join(".lararust/probe.json"))?)
+        .context("reading probe.json")?;
+    let state = State::load(rust_app)?;
+    let classes = Classes::new(php_app);
+    let mut ctx = Ctx {
+        schema: &models.schema,
+        probe: &probe,
+        classes: &classes,
+        aliases: middleware_aliases(php_app),
+        guards: BTreeMap::new(),
+        authorizers: BTreeMap::new(),
+        helpers: BTreeMap::new(),
+        resources: Resources::new(&models.schema, &classes, &probe),
+    };
+    let mut report = Report::default();
+    let mut generated: BTreeMap<String, Handler> = BTreeMap::new();
+    for route in probe.app_routes().filter(|r| r.uri.starts_with("api/")) {
+        let Some(unit) = state.units.iter().find(|u| u.key == route.key()) else { continue };
+        let function = unit.handler.rsplit("::").next().unwrap_or_default().to_owned();
+        let result = ctx.handler(route, &function);
+        let mut forwarded = Vec::new();
+        let lines = match result {
+            Ok((handler, php_lines)) => {
+                let rust_lines = handler.code.lines().count();
+                forwarded = handler.forwarded.clone();
+                generated.insert(unit.key.clone(), handler);
+                Ok((php_lines, rust_lines))
+            }
+            Err(gap) => Err(gap),
+        };
+        report.routes.push(Outcome { key: unit.key.clone(), handler: unit.handler.clone(), result: lines, forwarded });
+    }
+    report.notes.extend(ctx.resources.notes.iter().cloned());
+    write(rust_app, &state, &ctx, &generated, &mut report)?;
+    Ok(report)
+}
+
+fn middleware_aliases(php_app: &Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Ok(source) = std::fs::read_to_string(php_app.join("bootstrap/app.php")) else { return out };
+    let uses: BTreeMap<String, String> = source
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("use ")?.strip_suffix(';').map(str::to_owned))
+        .map(|fqcn| (php::short(&fqcn).to_owned(), fqcn))
+        .collect();
+    fn walk(e: &Expr, uses: &BTreeMap<String, String>, out: &mut BTreeMap<String, String>) {
+        match e {
+            Expr::Method(recv, name, args) => {
+                if name == "alias"
+                    && let Some(Arg { value: Expr::Array(items), .. }) = args.first()
+                {
+                    for (key, value) in items {
+                        if let (Some(Expr::Str(alias)), Expr::ClassConst(class, c)) = (key, value)
+                            && c == "class"
+                        {
+                            out.insert(alias.clone(), uses.get(class).cloned().unwrap_or_else(|| class.clone()));
+                        }
+                    }
+                }
+                walk(recv, uses, out);
+                for arg in args {
+                    walk(&arg.value, uses, out);
+                }
+            }
+            Expr::Static(_, _, args) | Expr::Call(_, args) => args.iter().for_each(|a| walk(&a.value, uses, out)),
+            Expr::Closure(closure) => match &closure.body {
+                ast::Body::Expr(e) => walk(e, uses, out),
+                ast::Body::Block(stmts) => {
+                    for stmt in stmts {
+                        if let Stmt::Expr(e) | Stmt::Return(Some(e)) = stmt {
+                            walk(e, uses, out);
+                        }
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    if let Some(e) = ast::parse_return(&source) {
+        walk(&e, &uses, &mut out);
+    }
+    out
+}
+
+impl Ctx<'_> {
+    fn guard(&mut self, route: &Route) -> Result<Option<String>, Gap> {
+        let mut found = None;
+        for name in &route.middleware {
+            if name == "api" {
+                continue;
+            }
+            let fqcn = self.aliases.get(name).cloned().ok_or_else(|| Gap::Unbound(format!("middleware {name}")))?;
+            if found.is_some() {
+                return Err(Gap::Unsupported("more than one route middleware".into()));
+            }
+            let schema = self.schema;
+            let classes = self.classes;
+            let guard = self.guards.entry(fqcn.clone()).or_insert_with(|| guard::middleware(schema, classes, &fqcn));
+            if let Err(gap) = guard {
+                return Err(gap.clone());
+            }
+            found = Some(fqcn);
+        }
+        Ok(found)
+    }
+
+    fn handler(&mut self, route: &Route, function: &str) -> Result<(Handler, usize), Gap> {
+        if route.action != "controller" {
+            return Err(Gap::Unsupported(format!("{} route action", route.action)));
+        }
+        let (Some(controller), Some(method_name)) = (&route.controller, &route.method) else {
+            return Err(Gap::Unsupported("route without a controller method".into()));
+        };
+        let guard_fqcn = self.guard(route)?;
+        let (_, method) = self
+            .classes
+            .method(controller, method_name)
+            .ok_or_else(|| Gap::Unbound(format!("{controller}::{method_name}")))?;
+        let controller_class = self.classes.load(controller).ok_or_else(|| Gap::Unbound(controller.clone()))?;
+        let mut uses: BTreeSet<String> = BTreeSet::new();
+        let mut consts: BTreeSet<String> = BTreeSet::new();
+        let mut lines: Vec<String> = Vec::new();
+        let mut args = Vec::new();
+        let mut bound: BTreeMap<String, (String, String)> = BTreeMap::new();
+        let php_lines = method.lines;
+        for param in &route.params {
+            match param.kind.as_str() {
+                "form_request" => {}
+                "model" => {
+                    let model = php::short(param.types.first().map(String::as_str).unwrap_or_default()).to_owned();
+                    if self.schema.model(&model).is_none_or(|m| !m.is_model) {
+                        return Err(Gap::Unbound(format!("bound model {model}")));
+                    }
+                    bound.insert(param.name.clone(), (snake(&param.name), model));
+                }
+                other => return Err(Gap::Unsupported(format!("{other} handler parameter ${}", param.name))),
+            }
+        }
+        let guard = match &guard_fqcn {
+            Some(fqcn) => Some(self.guards[fqcn].clone()?),
+            None => None,
+        };
+        let guard = guard.as_ref();
+        if let Some(guard) = guard {
+            uses.insert(format!("crate::http::middleware::{}::{}", guard.module, guard.function));
+            lines.push(guard.call());
+        }
+        if let Some(request) = route.params.iter().find(|p| p.kind == "form_request") {
+            let fqcn = request.types.first().cloned().unwrap_or_default();
+            let guard = guard.ok_or_else(|| Gap::Unsupported("form request authorization without a middleware".into()))?;
+            let authorizer = guard::authorizer(self.schema, self.classes, guard, &fqcn)?;
+            let mut values = Vec::new();
+            for prop in &authorizer.props {
+                let Some(Expr::Str(value)) = self.classes.property(&fqcn, prop) else {
+                    return Err(Gap::Untyped(format!("{}::${prop} is not a string", php::short(&fqcn))));
+                };
+                values.push(rust_string(&value));
+            }
+            uses.insert(format!("crate::http::requests::{}", authorizer.module));
+            uses.insert("crate::http::json_api".into());
+            lines.push(format!(
+                "json_api::authorized({}::authorize(&api{})?)?;",
+                authorizer.module,
+                values.iter().map(|v| format!(", {v}")).collect::<String>()
+            ));
+            self.authorizers.entry(authorizer.module.clone()).or_insert(authorizer);
+        }
+        let body = method.body.as_slice();
+        let (query, ret) = match body {
+            [Stmt::Expr(Expr::Assign(var, query)), Stmt::Return(Some(ret))] => match &**var {
+                Expr::Var(var) => (Some((var.clone(), query.as_ref())), ret),
+                _ => return Err(Gap::Unsupported("controller body shape".into())),
+            },
+            [Stmt::Expr(Expr::Method(recv, delete, none)), Stmt::Return(Some(ret))] if delete == "delete" && none.is_empty() => {
+                let Expr::Var(var) = &**recv else { return Err(Gap::Unsupported("delete on a non-variable".into())) };
+                let (rust, model) = bound.get(var).cloned().ok_or_else(|| Gap::Untyped(format!("${var}")))?;
+                self.deletable(&model)?;
+                let Expr::Method(this, no_content, none) = ret else {
+                    return Err(Gap::Unsupported("destroy that returns something other than no content".into()));
+                };
+                if !is_this(this) || !none.is_empty() || !self.no_content(controller, no_content)? {
+                    return Err(Gap::Unsupported("destroy that returns something other than no content".into()));
+                }
+                uses.insert("crate::http::json_api".into());
+                lines.push(format!("{rust}.delete().await?;"));
+                lines.push("Ok(json_api::no_content())".into());
+                args.push(format!("{rust}: crate::models::{model}"));
+                args.push("request: Request".into());
+                let code = format!(
+                    "pub async fn {function}({}) -> laravel::Result<Response> {{\n    {}\n}}\n",
+                    args.join(", "),
+                    lines.join("\n    ")
+                );
+                return Ok((Handler { function: function.to_owned(), code, uses, consts, forwarded: Vec::new() }, php_lines));
+            }
+            _ => return Err(Gap::Unsupported("controller body shape".into())),
+        };
+        let Some((var, query)) = query else { unreachable!() };
+        let plan = self.plan(&controller_class, controller, query, &bound)?;
+        let (resource_class, collection) = match ret {
+            Expr::Static(class, method, args) if method == "collection" && matches!(args.as_slice(), [Arg { value: Expr::Var(v), .. }] if *v == var) => {
+                (php::resolve(&controller_class, class), true)
+            }
+            Expr::New(class, args) if matches!(args.as_slice(), [Arg { value: Expr::Var(v), .. }] if *v == var) => {
+                (php::resolve(&controller_class, class), false)
+            }
+            _ => return Err(Gap::Unsupported("controller return that is not a JSON:API resource".into())),
+        };
+        match (&plan.terminal, collection) {
+            (Terminal::Paginate(_), true) | (Terminal::Find(_), false) => {}
+            _ => return Err(Gap::Unsupported("resource shape does not match the query result".into())),
+        }
+        let module = function_module(route);
+        let prefix = studly(&module);
+        let includes = plan.includes_const.as_ref().map(|(_, list)| list.clone());
+        let tree = self.resources.tree(&prefix, &resource_class, &plan.model, includes.as_deref())?;
+        uses.insert("crate::http::json_api".into());
+        uses.insert("crate::http::json_api::Params".into());
+        lines.push("let params = Params::parse(&request);".into());
+        let model = &plan.model;
+        let table = self.probe.models.iter().find(|m| m.short == *model).map(|m| m.table.clone()).unwrap_or_default();
+        let paginated = matches!(plan.terminal, Terminal::Paginate(_));
+        if paginated {
+            lines.push(format!("let query = crate::models::{model}::query();"));
+        }
+        for step in &plan.steps {
+            match step {
+                Step::Filters(names) if paginated => lines.push(format!(
+                    "let query = params.filter(query, {}, &[{}])?;",
+                    rust_string(&table),
+                    names.iter().map(|n| rust_string(n)).collect::<Vec<_>>().join(", ")
+                )),
+                Step::Sorts(names) if paginated => lines.push(format!(
+                    "let query = params.sort(query, &[{}])?;",
+                    names.iter().map(|n| rust_string(n)).collect::<Vec<_>>().join(", ")
+                )),
+                Step::Includes => {
+                    let (const_name, _) = plan.includes_const.as_ref().expect("includes");
+                    let helper = self.helpers.values().next().map(|h| h.name.clone()).unwrap_or_default();
+                    uses.insert(format!("crate::http::api_controller::{helper}"));
+                    lines.push(format!("params.check_includes(&{helper}(&api, {const_name})?)?;"));
+                }
+                _ => return Err(Gap::Unsupported("filters or sorts on a single-model query".into())),
+            }
+        }
+        let render = |item: &str| match &tree.includes {
+            Some(_) => format!("includes.render({item}, params.fields())"),
+            None => format!("{}({item}, params.fields()).render()", tree.leaf),
+        };
+        if let Some(name) = &tree.includes {
+            uses.insert(format!("crate::http::resources::{name}"));
+        } else {
+            uses.insert(format!("crate::http::resources::{}", tree.leaf));
+        }
+        let fallible = tree.includes.as_ref().is_some_and(|name| self.resources.fallible(name));
+        match &plan.terminal {
+            Terminal::Paginate(default) => {
+                let rows = ident(&snake(&var));
+                lines.push(format!("let page = params.page({default})?;"));
+                let binding = if tree.includes.is_some() { format!("mut {rows}") } else { rows.clone() };
+                lines.push(format!("let ({binding}, more) = page.slice(page.apply(query).get().await?);"));
+                if let Some(name) = &tree.includes {
+                    lines.push(format!("let includes = {name}::parse(&params.includes());"));
+                    if !tree.forwarded.is_empty() {
+                        lines.push("if includes.forwards() {\n        return crate::http::front_door::forward(request).await;\n    }".into());
+                    }
+                    lines.push(format!("includes.load(&mut {rows}).await?;"));
+                }
+                let collect = if fallible { ".collect::<laravel::Result<Vec<_>>>()?" } else { ".collect()" };
+                lines.push(format!(
+                    "json_api::page(&request, &params, &page, {rows}.iter().map(|m| {}){collect}, more)",
+                    render("m")
+                ));
+                args.push("request: Request".into());
+            }
+            Terminal::Find(param) => {
+                let (rust, bound_model) = bound.get(param).cloned().ok_or_else(|| Gap::Untyped(format!("${param}")))?;
+                if bound_model != *model {
+                    return Err(Gap::Unsupported(format!("findOrFail of {model} with a {bound_model} key")));
+                }
+                let binding = if tree.includes.is_some() { format!("mut {rust}") } else { rust.clone() };
+                if let Some(name) = &tree.includes {
+                    lines.push(format!("let includes = {name}::parse(&params.includes());"));
+                    if !tree.forwarded.is_empty() {
+                        lines.push("if includes.forwards() {\n        return crate::http::front_door::forward(request).await;\n    }".into());
+                    }
+                    lines.push(format!("includes.load(std::slice::from_mut(&mut {rust})).await?;"));
+                }
+                let rendered = render(&format!("&{rust}"));
+                lines.push(format!("json_api::single(&params, {rendered}{})", if fallible { "?" } else { "" }));
+                args.push(format!("{binding}: crate::models::{model}"));
+                args.push("request: Request".into());
+            }
+        }
+        if let Some((const_name, list)) = &plan.includes_const {
+            consts.insert(format!(
+                "const {const_name}: &[&str] = &[{}];",
+                list.iter().map(|i| rust_string(i)).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        let code = format!(
+            "pub async fn {function}({}) -> laravel::Result<Response> {{\n    {}\n}}\n",
+            args.join(", "),
+            lines.join("\n    ")
+        );
+        let forwarded = tree.forwarded.iter().map(|f| format!("include {f}")).collect();
+        Ok((Handler { function: function.to_owned(), code, uses, consts, forwarded }, php_lines))
+    }
+
+    fn plan(&mut self, class: &ast::Class, controller: &str, query: &Expr, bound: &BTreeMap<String, (String, String)>) -> Result<Plan, Gap> {
+        let (base, calls) = php::chain(query);
+        let Expr::Static(builder, start, start_args) = base else {
+            return Err(Gap::Unsupported("query that does not start at QueryBuilder::for".into()));
+        };
+        if php::resolve(class, builder) != "Spatie\\QueryBuilder\\QueryBuilder" || start != "for" {
+            return Err(Gap::Unbound(format!("{builder}::{start}")));
+        }
+        let [Arg { value: Expr::ClassConst(model, c), .. }] = start_args.as_slice() else {
+            return Err(Gap::Unsupported("QueryBuilder::for without a model class".into()));
+        };
+        if c != "class" {
+            return Err(Gap::Unsupported("QueryBuilder::for without a model class".into()));
+        }
+        let model = php::short(&php::resolve(class, model)).to_owned();
+        let mut steps = Vec::new();
+        let mut terminal = None;
+        let mut includes_const = None;
+        let names = |args: &[Arg]| -> Result<Vec<String>, Gap> {
+            match args {
+                [Arg { value, .. }] => php::strings(value).ok_or_else(|| Gap::Unsupported("allowed names that are not a literal list".into())),
+                _ => Err(Gap::Unsupported("allowed names that are not a literal list".into())),
+            }
+        };
+        for (i, (name, args)) in calls.iter().enumerate() {
+            let last = i + 1 == calls.len();
+            match *name {
+                "allowedFilters" => steps.push(Step::Filters(names(args)?)),
+                "allowedSorts" => steps.push(Step::Sorts(names(args)?.iter().map(|s| s.trim_start_matches('-').to_owned()).collect())),
+                "allowedIncludes" => {
+                    let [Arg { value: Expr::Method(this, helper, helper_args), .. }] = *args else {
+                        return Err(Gap::Unsupported("allowedIncludes without the controller's permission filter".into()));
+                    };
+                    let [Arg { value: Expr::ClassConst(owner, const_name), .. }] = helper_args.as_slice() else {
+                        return Err(Gap::Unsupported("allowedIncludes helper without a class constant".into()));
+                    };
+                    if !is_this(this) || (owner != "self" && owner != "static") {
+                        return Err(Gap::Unsupported("allowedIncludes helper on another object".into()));
+                    }
+                    let list = self
+                        .classes
+                        .constant(controller, const_name)
+                        .and_then(|e| php::strings(&e))
+                        .ok_or_else(|| Gap::Unsupported(format!("{const_name} is not a list of include names")))?;
+                    let (owner, method) = self
+                        .classes
+                        .method(controller, helper)
+                        .ok_or_else(|| Gap::Unbound(format!("{controller}::{helper}")))?;
+                    if !self.helpers.contains_key(helper) {
+                        let guard = self
+                            .guards
+                            .values()
+                            .find_map(|g| g.as_ref().ok())
+                            .ok_or_else(|| Gap::Unsupported("include permissions without a middleware".into()))?;
+                        let lowered = guard::includes_helper(self.schema, self.classes, guard, &owner, &method)?;
+                        self.helpers.insert(helper.to_owned(), lowered);
+                    }
+                    steps.push(Step::Includes);
+                    includes_const = Some((const_name.clone(), list));
+                }
+                "simplePaginate" if last => {
+                    let default = match args {
+                        [] => 15,
+                        [Arg { value: Expr::Call(request, request_args), .. }] if request == "request" => match request_args.as_slice() {
+                            [Arg { value: Expr::Str(key), .. }, Arg { value: Expr::Int(default), .. }] if key == "per_page" => *default,
+                            _ => return Err(Gap::Unsupported("simplePaginate size from another input".into())),
+                        },
+                        _ => return Err(Gap::Unsupported("simplePaginate with a computed size".into())),
+                    };
+                    terminal = Some(Terminal::Paginate(default));
+                }
+                "findOrFail" if last => {
+                    let [Arg { value: Expr::Prop(recv, key, _), .. }] = *args else {
+                        return Err(Gap::Unsupported("findOrFail with a computed key".into()));
+                    };
+                    let Expr::Var(var) = &**recv else {
+                        return Err(Gap::Unsupported("findOrFail with a computed key".into()));
+                    };
+                    let info = self.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
+                    if *key != info.key || !bound.contains_key(var) {
+                        return Err(Gap::Unsupported("findOrFail with a key other than the bound model's".into()));
+                    }
+                    terminal = Some(Terminal::Find(var.clone()));
+                }
+                other => return Err(Gap::Unbound(format!("QueryBuilder::{other}"))),
+            }
+        }
+        let terminal = terminal.ok_or_else(|| Gap::Unsupported("QueryBuilder chain without simplePaginate or findOrFail".into()))?;
+        Ok(Plan { model, steps, terminal, includes_const })
+    }
+
+    fn deletable(&self, model: &str) -> Result<(), Gap> {
+        let probe = self.probe.models.iter().find(|m| m.short == model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
+        if let Some(t) = probe.traits.iter().find(|t| t.contains("Auditing") || t.ends_with("\\Auditable")) {
+            return Err(Gap::Unbound(format!("deleting {model} writes an audit through {t}")));
+        }
+        Ok(())
+    }
+
+    fn no_content(&self, controller: &str, method: &str) -> Result<bool, Gap> {
+        let (_, method) = self.classes.method(controller, method).ok_or_else(|| Gap::Unbound(format!("{controller}::{method}")))?;
+        Ok(matches!(method.body.as_slice(), [Stmt::Return(Some(Expr::New(class, args)))]
+            if class == "Response" && matches!(args.as_slice(), [Arg { value: Expr::Str(empty), .. }, _] if empty.is_empty())))
+    }
+}
+
+fn function_module(route: &Route) -> String {
+    let path: Vec<&str> = route.uri.split('/').filter(|s| !s.starts_with('{') && !s.is_empty()).collect();
+    path.last().map(|s| snake(s)).unwrap_or_default()
+}
+
+fn write(rust_app: &Path, state: &State, ctx: &Ctx<'_>, generated: &BTreeMap<String, Handler>, report: &mut Report) -> Result<()> {
+    let http = rust_app.join("src/http");
+    let mut files: Vec<(String, String)> = Vec::new();
+    files.push(("src/http/json_api.rs".into(), JSON_API.to_owned()));
+    report.support_lines = JSON_API.lines().count();
+    let mut modules = vec!["json_api"];
+    let mut middleware_mods = Vec::new();
+    for (fqcn, guard) in &ctx.guards {
+        if let Ok(guard) = guard
+            && generated.values().any(|h| h.uses.iter().any(|u| u.contains(&format!("middleware::{}::", guard.module))))
+        {
+            files.push((format!("src/http/middleware/{}.rs", guard.module), guard.code.clone()));
+            middleware_mods.push(guard.module.clone());
+            report.php_inputs.push((fqcn.clone(), guard.php_lines));
+        }
+    }
+    if !ctx.authorizers.is_empty() {
+        let mut code = String::from("use crate::http::json_api::in_array;\n");
+        for authorizer in ctx.authorizers.values() {
+            code.push('\n');
+            code.push_str(&authorizer.code.replace("crate::http::json_api::in_array", "super::in_array"));
+            report.php_inputs.push((format!("request {}", authorizer.module), authorizer.php_lines));
+        }
+        files.push(("src/http/requests.rs".into(), code));
+        modules.push("requests");
+    }
+    if !ctx.helpers.is_empty() {
+        let code: Vec<String> = ctx.helpers.values().map(|h| h.code.clone()).collect();
+        for h in ctx.helpers.values() {
+            report.php_inputs.push((format!("ApiController::{}", h.name), h.php_lines));
+        }
+        files.push(("src/http/api_controller.rs".into(), code.join("\n")));
+        modules.push("api_controller");
+    }
+    files.push(("src/http/resources.rs".into(), ctx.resources.code()));
+    for (class, lines) in &ctx.resources.php_lines {
+        report.php_inputs.push((class.clone(), *lines));
+    }
+    modules.push("resources");
+    let mut by_file: BTreeMap<&str, Vec<&crate::state::Unit>> = BTreeMap::new();
+    for unit in &state.units {
+        by_file.entry(unit.file.as_str()).or_default().push(unit);
+    }
+    for (file, units) in by_file {
+        if !units.iter().any(|u| generated.contains_key(&u.key)) {
+            continue;
+        }
+        let mut uses: BTreeSet<String> = BTreeSet::new();
+        let mut consts: BTreeSet<String> = BTreeSet::new();
+        let mut items = Vec::new();
+        let mut seen = BTreeSet::new();
+        for unit in units {
+            let function = unit.handler.rsplit("::").next().unwrap_or_default();
+            if !seen.insert(function.to_owned()) {
+                continue;
+            }
+            match generated.get(&unit.key) {
+                Some(handler) => {
+                    uses.extend(handler.uses.iter().cloned());
+                    consts.extend(handler.consts.iter().cloned());
+                    items.push(handler.code.clone());
+                    let _ = &handler.function;
+                }
+                None => items.push(crate::codegen::pending_handler(function, unit.php_source.as_deref())),
+            }
+        }
+        let mut code = imports(&uses);
+        if !consts.is_empty() {
+            code.push('\n');
+            for c in &consts {
+                let _ = writeln!(code, "{c}");
+            }
+        }
+        for item in items {
+            code.push('\n');
+            code.push_str(&item);
+        }
+        files.push((file.to_owned(), code));
+    }
+    for (path, code) in &files {
+        let full = rust_app.join(path);
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&full, code)?;
+        report.files.push((path.clone(), code.lines().count()));
+    }
+    let mod_rs = http.join("mod.rs");
+    let mut text = std::fs::read_to_string(&mod_rs).unwrap_or_default();
+    for m in modules {
+        if !text.lines().any(|l| l.trim() == format!("pub mod {m};")) {
+            let _ = writeln!(text, "pub mod {m};");
+        }
+    }
+    std::fs::write(&mod_rs, text)?;
+    let mw = http.join("middleware/mod.rs");
+    let mut text = std::fs::read_to_string(&mw).unwrap_or_default();
+    for m in middleware_mods {
+        if !text.lines().any(|l| l.trim() == format!("pub mod {m};")) {
+            text = format!("pub mod {m};\n{text}");
+        }
+    }
+    std::fs::write(&mw, text)?;
+    dependencies(rust_app)?;
+    Ok(())
+}
+
+fn imports(uses: &BTreeSet<String>) -> String {
+    let mut groups: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for path in uses {
+        let is_module = uses.iter().any(|other| other.starts_with(&format!("{path}::")));
+        if is_module {
+            groups.entry(path.clone()).or_default().insert("self".into());
+        } else if let Some((parent, name)) = path.rsplit_once("::") {
+            groups.entry(parent.to_owned()).or_default().insert(name.to_owned());
+        }
+    }
+    let mut out = String::from("use laravel::prelude::*;\n\n");
+    for (path, names) in groups {
+        let mut names: Vec<String> = names.into_iter().collect();
+        names.sort_by_key(|n| (n != "self", n.clone()));
+        if names.len() == 1 {
+            if names[0] == "self" {
+                let _ = writeln!(out, "use {path};");
+            } else {
+                let _ = writeln!(out, "use {path}::{};", names[0]);
+            }
+        } else {
+            let _ = writeln!(out, "use {path}::{{{}}};", names.join(", "));
+        }
+    }
+    out
+}
+
+fn dependencies(rust_app: &Path) -> Result<()> {
+    let path = rust_app.join("Cargo.toml");
+    let mut manifest = std::fs::read_to_string(&path)?;
+    for (name, line) in [
+        ("form_urlencoded", "form_urlencoded = \"1\""),
+        ("hex", "hex = \"0.4\""),
+        ("sha2", "sha2 = \"0.10\""),
+    ] {
+        if !manifest.lines().any(|l| l.starts_with(&format!("{name} ="))) {
+            manifest = manifest.replacen("[dependencies]\n", &format!("[dependencies]\n{line}\n"), 1);
+        }
+    }
+    manifest = manifest.replace("serde_json = \"1\"", "serde_json = { version = \"1\", features = [\"preserve_order\"] }");
+    std::fs::write(path, manifest)?;
+    Ok(())
+}
+
+pub fn print(report: &Report) {
+    let generated: Vec<&Outcome> = report.routes.iter().filter(|o| o.result.is_ok()).collect();
+    let php: usize = generated.iter().map(|o| o.result.as_ref().map_or(0, |r| r.0)).sum();
+    let rust: usize = generated.iter().map(|o| o.result.as_ref().map_or(0, |r| r.1)).sum();
+    println!("API routes: {}, generated {}, forwarded {}", report.routes.len(), generated.len(), report.routes.len() - generated.len());
+    for outcome in &report.routes {
+        match &outcome.result {
+            Ok((php, rust)) => {
+                println!("  generated  {:<52} {} ({php} PHP -> {rust} Rust lines)", outcome.key, outcome.handler);
+                for f in &outcome.forwarded {
+                    println!("             forwards to PHP when the request asks for {f}");
+                }
+            }
+            Err(gap) => println!("  forwarded  {:<52} {}: {}", outcome.key, gap.category(), gap.detail()),
+        }
+    }
+    println!(
+        "Handlers: {php} PHP -> {rust} Rust lines ({:.2} Rust per PHP line)",
+        if php == 0 { 0.0 } else { rust as f64 / php as f64 }
+    );
+    let inputs: usize = report.php_inputs.iter().map(|(_, l)| l).sum();
+    let outputs: usize = report.files.iter().filter(|(f, _)| !f.ends_with("json_api.rs") && !f.contains("/handlers/")).map(|(_, l)| l).sum();
+    println!("Middleware, requests, base controller and resources: {inputs} PHP -> {outputs} Rust lines");
+    println!("Support binding (spatie/laravel-query-builder, timacdonald/json-api subset): {} lines, written once", report.support_lines);
+    for note in &report.notes {
+        println!("  note: {note}");
+    }
+}
