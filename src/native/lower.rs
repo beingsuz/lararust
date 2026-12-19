@@ -2409,6 +2409,18 @@ impl<'a> Ctx<'a> {
                     Ty::Str,
                 ))
             }
+            "array_key_exists" => {
+                let [needle, Arg { value: Expr::Call(config, cargs), .. }] = args else {
+                    return Err(Gap::Untyped("array_key_exists over a computed list".into()));
+                };
+                let Some(Arg { value: Expr::Str(key), .. }) = cargs.first().filter(|_| config == "config") else {
+                    return Err(Gap::Untyped("array_key_exists over a computed list".into()));
+                };
+                let table = self.schema.config_tables.get(key).cloned().ok_or_else(|| Gap::Unbound(format!("config('{key}') is not a literal table")))?;
+                let v = self.text(&needle.value)?;
+                let needle = if v.ty == Ty::Str { format!("{}.as_str()", v.wrapped()) } else { v.code };
+                Ok(V::new(format!("crate::support::{table}.iter().any(|(key, _)| *key == {needle})"), Ty::Bool))
+            }
             "array_search" => {
                 let [needle, Arg { value: Expr::Call(config, cargs), .. }] = args else {
                     return Err(Gap::Untyped("array_search over a computed list".into()));
