@@ -1,3 +1,4 @@
+mod carbon;
 mod checksum;
 mod component;
 mod config;
@@ -20,6 +21,7 @@ pub use http::{LivewireServiceProvider, endpoint_prefix, update as update_endpoi
 pub use lifecycle::{BoxFuture, Call, Mounted, Parent, Registry, mount, update};
 pub use pagination::{Links, Paginators};
 pub use livewire_rt_macros::{State, component};
+pub use carbon::{Carbon, CarbonType, DateValue};
 pub use record::{Find, Record};
 pub use synth::{BackedEnum, Synth, Synthetic};
 pub use wire::{Wire, WireError};
