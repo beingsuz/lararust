@@ -1,7 +1,7 @@
 use super::super::lower::{Ctx, Gap, V};
 use super::super::ty::Ty;
 use super::FIELDS;
-use super::passes::{CHANGES_HAS, CHANGES_OLD};
+use super::passes::{CHANGES_HAS, CHANGES_OLD, MORPH_AS, MORPH_IS};
 use super::ast::{Arg, Expr};
 
 pub(super) fn value(code: impl Into<String>, ty: Ty) -> V {
@@ -149,21 +149,59 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
             ctx.uses.insert(ctx.schema.path(&rel.related));
             Some(Ok(value(format!("{}.{}()", wrap(&owner), rel.field), Ty::Query(rel.related))))
         }
-        Expr::Binary(op, l, r) if matches!(op.as_str(), "==" | "===" | "!=" | "!==") && matches!(&**r, Expr::ClassConst(_, c) if c == "class") => {
-            let Expr::ClassConst(class, _) = &**r else { return None };
-            let key = unit_key(ctx, class).or_else(|| ctx.schema.model(class.trim_start_matches('\\').rsplit('\\').next()?).map(|m| m.name.clone()))?;
+        Expr::Call(f, args) if f == MORPH_AS => {
+            let [Arg { value: Expr::Prop(owner, rel, _), .. }, Arg { value: Expr::Str(class), .. }] = args.as_slice() else { return None };
+            let key = unit_key(ctx, class).or_else(|| ctx.schema.model(class.rsplit('\\').next()?).map(|m| m.name.clone()))?;
+            let o = match ctx.expr(owner, None) {
+                Ok(o) => o,
+                Err(gap) => return Some(Err(gap)),
+            };
+            let Ty::Model(m) = &o.ty else { return None };
+            let info = ctx.schema.model(m)?;
+            if info.relation(rel).is_none_or(|r| r.kind != "MorphTo") {
+                return None;
+            }
+            let (kind, kind_ty) = info.field(&format!("{rel}_type"))?;
+            let (id, id_ty) = info.field(&format!("{rel}_id"))?;
+            ctx.uses.insert(ctx.schema.path(&key));
+            ctx.is_async = true;
+            ctx.fallible = true;
+            let pattern = match (kind_ty.is_opt(), id_ty.is_opt()) {
+                (true, true) => "(Some(t), Some(id))",
+                (true, false) => "(Some(t), id)",
+                (false, true) => "(t, Some(id))",
+                (false, false) => "(t, id)",
+            };
+            Some(Ok(value(
+                format!("match ({0}.{kind}, {0}.{id}) {{\n    {pattern} if t.is::<{key}>() => {key}::find(id).await?,\n    _ => None,\n}}", wrap(&o)),
+                Ty::Opt(Box::new(Ty::Model(key))),
+            )))
+        }
+        Expr::Call(f, args) if f == MORPH_IS => {
+            let [l, Arg { value: Expr::Str(class), .. }] = args.as_slice() else { return None };
+            let key = unit_key(ctx, class).or_else(|| ctx.schema.model(class.rsplit('\\').next()?).map(|m| m.name.clone()))?;
             if !ctx.schema.model(&key)?.is_model {
                 return None;
             }
-            let v = ctx.expr(l, None).ok()?;
-            let shown = v.ty.to_string();
-            if !shown.contains("MorphType<") {
-                return None;
+            let v = match ctx.expr(&l.value, None) {
+                Ok(v) => v,
+                Err(gap) => return Some(Err(gap)),
+            };
+            let morph_column = match &l.value {
+                Expr::Prop(owner, column, _) => column.strip_suffix("_type").is_some_and(|name| {
+                    ctx.expr(owner, None).ok().is_some_and(|o| match &o.ty {
+                        Ty::Model(m) => ctx.schema.model(m).and_then(|i| i.relation(name)).is_some_and(|r| r.kind == "MorphTo"),
+                        _ => false,
+                    })
+                }),
+                _ => false,
+            };
+            if !morph_column && !v.ty.to_string().contains("MorphType<") {
+                return Some(Err(Gap::Untyped(format!("{} compared with {class}::class", v.ty))));
             }
             ctx.uses.insert(ctx.schema.path(&key));
             let test = if v.ty.is_opt() { format!("{}.is_some_and(|t| t.is::<{key}>())", wrap(&v)) } else { format!("{}.is::<{key}>()", wrap(&v)) };
-            let test = if op.starts_with('!') { format!("!{test}") } else { test };
-            Some(Ok(V { code: test, ty: Ty::Bool, atom: !op.starts_with('!'), place: false }))
+            Some(Ok(value(test, Ty::Bool)))
         }
         Expr::Method(recv, name, args) if name == "getMessage" && args.is_empty() => {
             let Expr::Var(_) = &**recv else { return None };

@@ -558,11 +558,105 @@ pub(super) fn shared_tail(bodies: &[Vec<Stmt>]) -> Option<(String, Vec<Stmt>)> {
     Some((var?, tail?.1))
 }
 
+pub(super) const MORPH_IS: &str = "__morph_is";
+
 pub fn rewrite(mut class: Class) -> Class {
     for method in &mut class.methods {
-        method.body = fold_arrays(&each_loops(&method.body));
+        method.body = simplify(&morph_parents(&morph_tests(&fold_arrays(&each_loops(&method.body)))));
     }
     class
+}
+
+pub(super) const MORPH_AS: &str = "__morph_as";
+
+fn instanceof_targets(body: &[Stmt], var: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let _ = map_stmts(body, &mut |e| {
+        if let Expr::Binary(op, l, r) = e
+            && op == "instanceof"
+            && matches!(&**l, Expr::Var(v) if v == var)
+            && let Expr::Name(c) | Expr::ClassConst(c, _) = &**r
+        {
+            out.insert(c.clone());
+        }
+        None
+    });
+    out
+}
+
+fn morph_parents(body: &[Stmt]) -> Vec<Stmt> {
+    let mut out = body.to_vec();
+    let assigned: Vec<(String, Expr)> = all_stmts(body)
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::Expr(Expr::Assign(l, r)) => match (&**l, &**r) {
+                (Expr::Var(v), Expr::Prop(owner, _, _)) if matches!(&**owner, Expr::Var(_)) => Some((v.clone(), (**r).clone())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    for (var, read) in assigned {
+        let targets = instanceof_targets(&out, &var);
+        let [class] = targets.iter().collect::<Vec<_>>()[..] else { continue };
+        let shown = format!("{read:?}");
+        out = map_stmts(&out, &mut |e| match e {
+            Expr::Assign(l, r) if matches!(&**l, Expr::Var(v) if *v == var) && format!("{r:?}") == shown => Some(Expr::Assign(
+                l.clone(),
+                Box::new(Expr::Call(MORPH_AS.into(), vec![Arg { name: None, value: read.clone() }, Arg { name: None, value: Expr::Str(class.clone()) }])),
+            )),
+            Expr::Binary(op, l, _) if op == "instanceof" && matches!(&**l, Expr::Var(v) if *v == var) => Some(Expr::Var(var.clone())),
+            _ => None,
+        });
+    }
+    out
+}
+
+fn same(a: &Expr, b: &Expr) -> bool {
+    format!("{a:?}") == format!("{b:?}")
+}
+
+fn simplify_expr(e: &Expr) -> Expr {
+    match e {
+        Expr::Unary(op, inner) if op == "!" => match simplify_expr(inner) {
+            Expr::Unary(op2, x) if op2 == "!" => *x,
+            Expr::Binary(o, l, r) if o == "||" => simplify_expr(&Expr::Binary(
+                "&&".into(),
+                Box::new(Expr::Unary("!".into(), l)),
+                Box::new(Expr::Unary("!".into(), r)),
+            )),
+            other => Expr::Unary("!".into(), Box::new(other)),
+        },
+        Expr::Binary(op, l, r) if op == "&&" || op == "||" => {
+            let (l, r) = (simplify_expr(l), simplify_expr(r));
+            if same(&l, &r) { l } else { Expr::Binary(op.clone(), Box::new(l), Box::new(r)) }
+        }
+        other => other.clone(),
+    }
+}
+
+fn simplify(body: &[Stmt]) -> Vec<Stmt> {
+    body.iter()
+        .map(|s| match s {
+            Stmt::If(arms, otherwise) => Stmt::If(
+                arms.iter().map(|(c, b)| (simplify_expr(c), simplify(b))).collect(),
+                otherwise.as_ref().map(|b| simplify(b)),
+            ),
+            Stmt::Foreach(e, k, v, b) => Stmt::Foreach(e.clone(), k.clone(), v.clone(), simplify(b)),
+            other => other.clone(),
+        })
+        .collect()
+}
+
+fn morph_tests(body: &[Stmt]) -> Vec<Stmt> {
+    map_stmts(body, &mut |e| match e {
+        Expr::Binary(op, l, r) if matches!(op.as_str(), "==" | "===" | "!=" | "!==") && matches!(&**r, Expr::ClassConst(_, c) if c == "class") => {
+            let Expr::ClassConst(class, _) = &**r else { return None };
+            let test = Expr::Call(MORPH_IS.into(), vec![Arg { name: None, value: map_expr(l, &mut |_| None) }, Arg { name: None, value: Expr::Str(class.clone()) }]);
+            Some(if op.starts_with('!') { Expr::Unary("!".into(), Box::new(test)) } else { test })
+        }
+        _ => None,
+    })
 }
 
 fn each_loops(body: &[Stmt]) -> Vec<Stmt> {
