@@ -59,15 +59,17 @@ class="fi-ta-ctn fi-ta-ctn-with-footer fi-ta-ctn-with-header"
 >
 <div class="fi-ta-main">
 <div
-wire:key="{{ id }}.table.header.visible"
+{% if table.bulk %}x-show="true || false || (getSelectedRecordsCount() && 1)"
+{% endif %}wire:key="{{ id }}.table.header.visible"
 class="fi-ta-header-ctn"
 >
 <div
-wire:key="{{ id }}.table.header-toolbar.visible"
+{% if table.bulk %}x-show="true || false || (getSelectedRecordsCount() && 1)"
+{% endif %}wire:key="{{ id }}.table.header-toolbar.visible"
 class="fi-ta-header-toolbar"
 >
 <div class="fi-ta-actions fi-align-start fi-wrapped">
-</div>
+{% if table.bulk %}{% include "filament/bulk_actions.html" %}{% endif %}</div>
 {% if table.searchable %}<div>
 <div x-id="['input']" class="fi-ta-search-field"><label x-bind:for="$id('input')" class="fi-sr-only">Search</label> <div
 wire:loading.class.delay.default="fi-loading" wire:target="tableSearch" class="fi-input-wrp">
@@ -81,7 +83,36 @@ class="fi-input-wrp-content-ctn"><input class="fi-input fi-input-has-inline-pref
 </div>
 {% endif %}</div>
 </div>
-{% if table.search %}<div class="fi-ta-filter-indicators"><div><span class="fi-ta-filter-indicators-label"> Active filters </span><div class="fi-ta-filter-indicators-badges-ctn" role="list"><span class="fi-color fi-color-primary fi-text-color-600 dark:fi-text-color-200 fi-badge fi-size-md" role="listitem"><span class="fi-badge-label-ctn"><span class="fi-badge-label"> Search: {{ table.search }} </span></span><button data-prevent-disabled-clicks type="button" class="fi-badge-delete-btn" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" wire:loading.class.delay.default="fi-loading" wire:target="removeTableFilter" wire:click="resetTableSearch"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-xs fi-loading-indicator-default"></svg><span aria-hidden="true" class="fi-badge-delete-btn-icon"></span><span class="fi-sr-only">Remove filter</span></button></span></div></div><button x-tooltip="{ content: 'Remove all filters', theme: $store.theme, allowHTML: false, }" aria-label="Remove all filters" type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" wire:loading.class.delay.default="fi-loading" wire:target="removeTableFilters,removeTableFilter" class="fi-ac-icon-btn-action fi-icon-btn fi-size-sm" wire:click="removeTableFilters"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default"></svg><svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon"><path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z"/></svg></button></div>
+{% if table.bulk %}<div
+x-cloak
+role="status"
+aria-live="polite"
+aria-atomic="true"
+x-bind:hidden="! getSelectedRecordsCount()"
+x-show="getSelectedRecordsCount()"
+wire:key="{{ id }}.table.selection.indicator"
+class="fi-ta-selection-indicator"
+>
+<div>
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" x-show="isLoading" class="fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default"></svg>
+<span
+x-text="getSelectedRecordsCountLabel('1 record selected|:count records selected', 'en')"
+></span>
+</div>
+<div>
+<div class="fi-ta-selection-indicator-actions-ctn">
+<button class="fi-color fi-color-primary fi-text-color-600 dark:fi-text-color-300 fi-link fi-size-md" type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" x-on:click="selectAllRecords" x-show="canSelectAllRecords()" wire:key="{{ id }}table.selection.indicator.actions.select-all.{{ table.total }}.{{ pager.page }}" >
+<span class="fi-link-label">
+Select all {{ table.total }} </span>
+</button>
+<button class="fi-color fi-color-danger fi-text-color-600 dark:fi-text-color-300 fi-link fi-size-md" type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" wire:target="getAllSelectableTableRecordKeys" x-on:click="deselectAllRecords" >
+<span class="fi-link-label">
+Deselect all </span>
+</button>
+</div>
+</div>
+</div>
+{% endif %}{% if table.search %}<div class="fi-ta-filter-indicators"><div><span class="fi-ta-filter-indicators-label"> Active filters </span><div class="fi-ta-filter-indicators-badges-ctn" role="list"><span class="fi-color fi-color-primary fi-text-color-600 dark:fi-text-color-200 fi-badge fi-size-md" role="listitem"><span class="fi-badge-label-ctn"><span class="fi-badge-label"> Search: {{ table.search }} </span></span><button data-prevent-disabled-clicks type="button" class="fi-badge-delete-btn" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" wire:loading.class.delay.default="fi-loading" wire:target="removeTableFilter" wire:click="resetTableSearch"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-xs fi-loading-indicator-default"></svg><span aria-hidden="true" class="fi-badge-delete-btn-icon"></span><span class="fi-sr-only">Remove filter</span></button></span></div></div><button x-tooltip="{ content: 'Remove all filters', theme: $store.theme, allowHTML: false, }" aria-label="Remove all filters" type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" wire:loading.class.delay.default="fi-loading" wire:target="removeTableFilters,removeTableFilter" class="fi-ac-icon-btn-action fi-icon-btn fi-size-sm" wire:click="removeTableFilters"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default"></svg><svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon"><path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z"/></svg></button></div>
 {% endif %}<div
 wire:loading.attr="aria-busy"
 wire:target="activeTab,applyTableFilters,gotoPage,nextPage,previousPage,removeTableFilter,removeTableFilters,reorderTable,resetTableColumnSearch,resetTableFiltersForm,resetTableSearch,setPage,sortTable,tableColumnSearches,tableFilters,tableGrouping,tableRecordsPerPage,tableSearch,tableSort,toggleTableReordering"
@@ -109,7 +140,23 @@ class="fi-ta-table"
 >
 <thead>
 <tr>
-{% for column in table.columns %}<th
+{% if table.bulk %}<th
+scope="col"
+class="fi-ta-cell fi-ta-selection-cell"
+>
+<input
+aria-label="Select/deselect all items for bulk actions."
+type="checkbox"
+autocomplete="off"
+x-bind:checked="syncSelectRecordsOnPageCheckbox($el)"
+x-on:click="toggleSelectRecordsOnPage"
+wire:key="{{ id }}.table.bulk-select-page.checkbox.{{ table.random }}"
+wire:loading.attr="disabled"
+wire:target="activeTab,applyTableFilters,gotoPage,nextPage,previousPage,removeTableFilter,removeTableFilters,reorderTable,resetTableColumnSearch,resetTableFiltersForm,resetTableSearch,setPage,sortTable,tableColumnSearches,tableFilters,tableGrouping,tableRecordsPerPage,tableSearch,tableSort,toggleTableReordering"
+class="fi-ta-page-checkbox fi-checkbox-input"
+/>
+</th>
+{% endif %}{% for column in table.columns %}<th
 {% if column.sortable %}aria-sort="{{ column.aria_sort }}"
 {% endif %}scope="col"
 class="fi-ta-header-cell fi-ta-header-cell-{{ column.css }}{% if column.sorted %} fi-ta-header-cell-sorted{% endif %}">
@@ -138,15 +185,34 @@ class="fi-ta-records"
 >
 {% for row in table.rows %}<tr
 wire:key="{{ id }}.table.records.{{ row.key }}"
-class="fi-ta-row{% if row.url %} fi-clickable{% endif %}"
+{% if table.bulk %}x-bind:class="{
+'fi-selected': true && isRecordSelected('{{ row.key }}'),
+}"
+{% endif %}class="fi-ta-row{% if row.url %} fi-clickable{% endif %}"
 >
-{% for cell in row.cells %}<td
+{% if table.bulk %}<td
+class="fi-ta-cell fi-ta-selection-cell"
+>
+<input
+aria-label="Select/deselect item {{ row.key }} for bulk actions."
+type="checkbox"
+autocomplete="off"
+value="{{ row.key }}"
+x-on:click="toggleSelectedRecord('{{ row.key }}')"
+x-bind:checked="isRecordSelected('{{ row.key }}') ? 'checked' : null"
+data-group=""
+wire:loading.attr="disabled"
+wire:target="activeTab,applyTableFilters,gotoPage,nextPage,previousPage,removeTableFilter,removeTableFilters,reorderTable,resetTableColumnSearch,resetTableFiltersForm,resetTableSearch,setPage,sortTable,tableColumnSearches,tableFilters,tableGrouping,tableRecordsPerPage,tableSearch,tableSort,toggleTableReordering"
+class="fi-ta-record-checkbox fi-checkbox-input"
+/>
+</td>
+{% endif %}{% for cell in row.cells %}<td
 wire:key="{{ id }}.table.record.{{ row.key }}.column.{{ cell.name }}"
 class="fi-ta-cell fi-ta-cell-{{ cell.css }}">
 {% if row.url %}<a href="{{ row.url }}" x-on:click="if (! ($event.altKey || $event.ctrlKey || $event.metaKey || $event.shiftKey)) { $event.preventDefault(); Alpine.navigate($el.getAttribute('href')) }" class="fi-ta-col"
 >
-<div class="fi-ta-text fi-ta-text-item fi-size-sm">{{ cell.text }}</div> </a>
-{% else %}<div class="fi-ta-col"><div class="fi-ta-text fi-ta-text-item fi-size-sm">{{ cell.text }}</div></div>
+{% include "filament/cell.html" %} </a>
+{% else %}<div class="fi-ta-col">{% include "filament/cell.html" %}</div>
 {% endif %}</td>
 {% endfor %}<td class="fi-ta-cell">
 <div

@@ -1,0 +1,39 @@
+<div
+x-data="filamentDropdown"
+x-cloak="x-cloak" x-show="getSelectedRecordsCount()" class="fi-dropdown" >
+<div
+x-on:mousedown="if ($event.button === 0) toggle($event)"
+class="fi-dropdown-trigger"
+>
+<button title="Bulk actions" aria-label="Bulk actions" type="button" class="fi-ac-btn-group fi-icon-btn fi-size-md" >
+<svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon">
+<path d="M10 3a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM10 8.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM11.5 15.5a1.5 1.5 0 1 0-3 0 1.5 1.5 0 0 0 3 0Z"/>
+</svg>
+</button>
+<button type="button" class="fi-ac-btn-group fi-btn fi-size-md fi-labeled-from-sm" >
+<svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon">
+<path d="M10 3a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM10 8.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM11.5 15.5a1.5 1.5 0 1 0-3 0 1.5 1.5 0 0 0 3 0Z"/>
+</svg>
+Bulk actions
+</button>
+</div>
+<div
+x-cloak
+x-float.placement.bottom-start.flip.offset="{ offset: 8 }"
+x-ref="panel"
+x-transition:enter-start="fi-opacity-0"
+x-transition:leave-end="fi-opacity-0"
+role="menu"
+class="fi-dropdown-panel" >
+<div class="fi-dropdown-list" role="group">
+<button role="menuitem" tabindex="-1" type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" wire:loading.class.delay.default="fi-loading" wire:target="mountAction('delete', {}, JSON.parse('{\u0022table\u0022:true,\u0022bulk\u0022:true}'))" class="fi-ac-grouped-action fi-dropdown-list-item fi-color fi-color-danger fi-text-color-600 hover:fi-text-color-700 dark:fi-text-color-400 dark:hover:fi-text-color-400" x-cloak="x-cloak" x-show="getSelectedRecordsCount()" x-on:click="mountAction('delete', {}, JSON.parse('{\u0022table\u0022:true,\u0022bulk\u0022:true}'))" >
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default"></svg> <svg class="fi-color fi-color-danger fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon">
+<path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 0 0 6 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 1 0 .23 1.482l.149-.022.841 10.518A2.75 2.75 0 0 0 7.596 19h4.807a2.75 2.75 0 0 0 2.742-2.53l.841-10.52.149.023a.75.75 0 0 0 .23-1.482A41.03 41.03 0 0 0 14 4.193V3.75A2.75 2.75 0 0 0 11.25 1h-2.5ZM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4ZM8.58 7.72a.75.75 0 0 0-1.5.06l.3 7.5a.75.75 0 1 0 1.5-.06l-.3-7.5Zm4.34.06a.75.75 0 1 0-1.5-.06l-.3 7.5a.75.75 0 1 0 1.5.06l.3-7.5Z" clip-rule="evenodd"/>
+</svg>
+<span class="fi-dropdown-list-item-label">
+Delete selected
+</span>
+</button>
+</div>
+</div>
+</div>

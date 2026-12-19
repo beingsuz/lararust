@@ -78,7 +78,20 @@ class="fi-sidebar-item-label"
 >
 {{ item.label }}
 </span>
-</a>
+{% if item.badge %}<span
+class="fi-sidebar-item-badge-ctn"
+>
+<span
+class="fi-color fi-color-{{ item.badge_color }} fi-text-color-700 dark:fi-text-color-200 fi-badge fi-size-md"
+>
+<span class="fi-badge-label-ctn">
+<span class="fi-badge-label">
+{{ item.badge }}
+</span>
+</span>
+</span>
+</span>
+{% endif %}</a>
 </li>
 {% endfor %}</ul>
 </li>

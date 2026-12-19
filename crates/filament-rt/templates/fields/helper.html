@@ -1,0 +1,13 @@
+{% if field.helper %}<div id="{{ field.key }}-helper-text" class="fi-sc fi-inline fi-sc-has-gap fi-sc-dense">
+<div x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:null,\u0022exposedMethods\u0022:[],\u0022path\u0022:\u0022{{ field.path }}\u0022,\u0022containerPath\u0022:\u0022data\u0022}'))"
+>
+<div
+class="fi-sc-component"
+>
+<span
+class="fi-sc-text" >
+{{ field.helper }} </span>
+</div>
+</div>
+</div>
+{% endif %}
