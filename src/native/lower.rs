@@ -1723,6 +1723,9 @@ impl<'a> Ctx<'a> {
                     .ok_or_else(|| Gap::Unsupported(format!("{}() missing an argument", sig.name)))?,
             };
             let ty = sig.params[i].1.clone();
+            if ty == Ty::Unit {
+                continue;
+            }
             values.push(self.arg_value(expr, &ty)?);
         }
         Ok(values)
@@ -1800,7 +1803,7 @@ impl<'a> Ctx<'a> {
             return Err(Gap::Unsupported("call to a mutating method".into()));
         }
         let mut lowered = Vec::new();
-        for (i, (v, (_, ty))) in args.into_iter().zip(&sig.params).enumerate() {
+        for (i, (v, (_, ty))) in args.into_iter().zip(sig.params.iter().filter(|(_, t)| *t != Ty::Unit)).enumerate() {
             let temporary = v.ty == Ty::Str && !v.place;
             let v = self.coerce(v, ty)?;
             if temporary && *ty == Ty::StrRef {

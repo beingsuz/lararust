@@ -1352,6 +1352,7 @@ fn lower_method(
     let once = cart::memo::split(&body, &names);
     let body = once.as_ref().map_or(body, |o| o.body.clone());
     let mut params = Vec::new();
+    let body_text = format!("{body:?}");
     for (index, p) in method.params.iter().enumerate() {
         let mut ty = match (p.ty.as_deref(), info.inputs.get(&p.name)) {
             (None, Some(input)) => Ty::Opt(Box::new(Ty::Model(input.clone()))),
@@ -1407,6 +1408,10 @@ fn lower_method(
                 Some(Expr::Bool(_)) => Ty::Bool,
                 _ => Ty::Infer,
             };
+        }
+        if ty == Ty::Infer && p.ty.is_none() && !body_text.contains(&format!("Var({:?})", p.name)) {
+            params.push(ParamInfo { php: p.name.clone(), rust: ident(&p.name), ty: Ty::Unit, refined: false });
+            continue;
         }
         let lenient = info.param_hints.contains_key(&format!("{}:{index}:default", method.name));
         if let (Some(Expr::Int(_)), Ty::Float | Ty::Opt(_)) | (Some(Expr::Null), Ty::Opt(_)) = (&p.default, &ty) {
@@ -1506,7 +1511,7 @@ fn lower_method(
     let assigned = assigned_names(&body);
     let body_code = lines.join("\n");
     let mut owned = Vec::new();
-    for p in &params {
+    for p in params.iter().filter(|p| p.ty != Ty::Unit) {
         let without_lets = body_code.replace(&format!("let {} =", p.rust), "");
         let written = regex::Regex::new(&format!(r"(^|[^.\w]){}( [-+*/]?= [^=]|\.push_str\()", regex::escape(&p.rust)))
             .is_ok_and(|r| r.is_match(&without_lets));

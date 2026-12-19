@@ -465,6 +465,21 @@ fn specialize(class: &mut Class, method: &str, param: usize) -> BTreeSet<String>
     literals
 }
 
+fn undeclared_functions(stmts: &[Stmt], declared: &BTreeSet<String>) -> Vec<Stmt> {
+    let mut out = Vec::new();
+    for stmt in stmts {
+        match stmt {
+            Stmt::If(arms, otherwise) if arms.len() == 1 && matches!(&arms[0].0, Expr::Static(c, n, a) if c == "self" && n == "hasFunction" && matches!(a.get(1).map(|a| &a.value), Some(Expr::Str(f)) if matches!(helper_intercept(n, a), Some(("absent", _, _))) && !declared.contains(f))) => {
+                out.push(Stmt::Expr(arms[0].0.clone()));
+                out.extend(undeclared_functions(otherwise.as_deref().unwrap_or_default(), declared));
+            }
+            Stmt::Foreach(e, k, v, b) => out.push(Stmt::Foreach(e.clone(), k.clone(), v.clone(), undeclared_functions(b, declared))),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
 pub struct HelperPlan {
     pub replaced: Vec<(String, String)>,
     pub notes: Vec<String>,
@@ -521,7 +536,7 @@ pub fn helper_intercept(name: &str, args: &[Arg]) -> Option<(&'static str, Kind,
                 (Some(spec), _) if spec.base => Some(("base", Kind::Gateway, None)),
                 (Some(spec), _) => Some(("has", Kind::Gateway, Some(super::classes::studly(spec.php)))),
                 (_, Some(spec)) => Some(("has", Kind::Server, Some(super::classes::studly(spec.php)))),
-                _ => None,
+                _ => Some(("absent", Kind::Gateway, Some(function.clone()))),
             }
         }
         ("settingsToArray", [_]) => Some(("settings", Kind::Server, None)),
@@ -688,6 +703,10 @@ type Plans<'a> = Vec<(&'a super::classes::AppClass, super::classes::ClassPlan, C
 
 pub fn adjust(schema: &mut Schema, plans: &mut Plans<'_>) -> Option<HelperPlan> {
     let (_, plan, class) = plans.iter_mut().find(|(app, _, _)| app.key == HELPER)?;
+    let declared: BTreeSet<String> = schema.models.values().filter(|m| m.dir.starts_with("extensions")).flat_map(|m| m.declared.iter().cloned()).collect();
+    for m in class.methods.iter_mut() {
+        m.body = undeclared_functions(&m.body, &declared);
+    }
     let out = adjust_helper(class, &mut plan.info);
     schema.models.insert(HELPER.into(), plan.info.clone());
     Some(out)
@@ -901,6 +920,9 @@ fn helper_call(ctx: &mut super::lower::Ctx<'_>, what: &str, _kind: Kind, functio
         other => return Err(Gap::Untyped(format!("hasFunction on {other}"))),
     };
     let _ = kind;
+    if what == "absent" && ctx.schema.models.values().any(|m| m.dir.starts_with("extensions") && function.as_ref().is_some_and(|f| m.declared.contains(f))) {
+        return Err(Gap::Unbound(format!("hasFunction() of {}, which a bundled extension declares outside the extension traits", function.unwrap_or_default())));
+    }
     ctx.is_async = true;
     ctx.fallible = true;
     ctx.uses.insert(format!("crate::extensions::{}", kind.any()));
