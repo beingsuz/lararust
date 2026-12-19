@@ -75,6 +75,10 @@ pub async fn page_with<T: Component, R: Registry>(
 }
 
 impl<A: Registry, B: Registry> Registry for (A, B) {
+    fn knows(name: &str) -> bool {
+        A::knows(name) || B::knows(name)
+    }
+
     fn mount<'a>(
         request: &'a Http,
         name: &'a str,
@@ -117,6 +121,10 @@ macro_rules! components {
         $vis struct $name;
 
         impl $crate::Registry for $name {
+            fn knows(name: &str) -> bool {
+                false $(|| name == <$component as $crate::State>::NAME)*
+            }
+
             fn mount<'a>(
                 request: &'a $crate::Http,
                 name: &'a str,

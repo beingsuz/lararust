@@ -22,6 +22,47 @@ struct UpdatePayload {
     components: Vec<ComponentPayload>,
 }
 
+type FallbackFn = dyn Fn(laravel::axum::extract::Request) -> BoxFuture<'static, laravel::Result<Response>> + Send + Sync;
+
+static FALLBACK: OnceLock<Arc<FallbackFn>> = OnceLock::new();
+
+fn component_name(snapshot: &str) -> Option<String> {
+    let snapshot: Value = serde_json::from_str(snapshot).ok()?;
+    Some(snapshot.get("memo")?.get("name")?.as_str()?.to_owned())
+}
+
+fn rebuilt(request: &Http, body: Vec<u8>) -> laravel::axum::extract::Request {
+    let mut parts = request.parts().clone();
+    parts.headers.remove(laravel::axum::http::header::CONTENT_LENGTH);
+    laravel::axum::http::Request::from_parts(parts, laravel::axum::body::Body::from(body))
+}
+
+async fn forward_unknown<R: Registry>(request: &Http, body: &[u8], payload: &UpdatePayload) -> laravel::Result<Result<Vec<Option<Value>>, Response>> {
+    let Some(fallback) = FALLBACK.get() else { return Ok(Ok(vec![None; payload.components.len()])) };
+    let unknown: Vec<bool> = payload.components.iter().map(|c| component_name(&c.snapshot).is_some_and(|name| !R::knows(&name))).collect();
+    if !unknown.contains(&true) {
+        return Ok(Ok(vec![None; payload.components.len()]));
+    }
+    if !unknown.contains(&false) {
+        return Ok(Err(fallback(rebuilt(request, body.to_vec())).await?));
+    }
+    let mut raw: Map<String, Value> = serde_json::from_slice(body).map_err(|_| laravel::abort(404))?;
+    let components = match raw.remove("components") {
+        Some(Value::Array(items)) => items,
+        _ => return Err(laravel::abort(404)),
+    };
+    let picked: Vec<Value> = components.into_iter().zip(&unknown).filter(|(_, u)| **u).map(|(c, _)| c).collect();
+    raw.insert("components".into(), Value::Array(picked));
+    let response = fallback(rebuilt(request, serde_json::to_vec(&raw).unwrap_or_default())).await?;
+    if response.status() != StatusCode::OK {
+        return Ok(Err(response));
+    }
+    let bytes = laravel::axum::body::to_bytes(response.into_http().into_body(), usize::MAX).await.map_err(|_| laravel::abort(502))?;
+    let answered: Value = serde_json::from_slice(&bytes).map_err(|_| laravel::abort(502))?;
+    let mut answers = answered.get("components").and_then(Value::as_array).cloned().unwrap_or_default().into_iter();
+    Ok(Ok(unknown.iter().map(|u| if *u { answers.next() } else { None }).collect()))
+}
+
 #[derive(Deserialize)]
 struct ComponentPayload {
     snapshot: String,
@@ -99,10 +140,18 @@ pub async fn update<R: Registry>(request: Request) -> laravel::Result<Response> 
     if payload.components.is_empty() {
         return Err(laravel::abort(404));
     }
+    let forwarded = match forward_unknown::<R>(&request, &body, &payload).await? {
+        Ok(forwarded) => forwarded,
+        Err(response) => return Ok(response),
+    };
     let key = request.encrypter()?.key().to_vec();
     let mut components = Vec::with_capacity(payload.components.len());
     let mut last_route = None;
-    for component in payload.components {
+    for (component, forwarded) in payload.components.into_iter().zip(forwarded) {
+        if let Some(answer) = forwarded {
+            components.push(answer);
+            continue;
+        }
         let snapshot: Map<String, Value> = serde_json::from_str(&component.snapshot).map_err(|_| laravel::abort(404))?;
         if !valid_structure(&snapshot) {
             return Err(laravel::abort(404));
@@ -226,6 +275,15 @@ impl<R: Registry> LivewireServiceProvider<R> {
 
     pub fn progress_color(mut self, color: impl Into<String>) -> Self {
         self.progress_color = color.into();
+        self
+    }
+
+    pub fn fallback<F, Fut>(self, forward: F) -> Self
+    where
+        F: Fn(laravel::axum::extract::Request) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = laravel::Result<Response>> + Send + 'static,
+    {
+        let _ = FALLBACK.set(Arc::new(move |request| Box::pin(forward(request))));
         self
     }
 

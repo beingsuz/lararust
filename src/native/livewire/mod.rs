@@ -360,7 +360,7 @@ fn write(rust_app: &Path, probe: &Probe, schema: &super::schema::Schema, units: 
     }
     code.push_str("];\n\n");
     let names = |pick: fn(&PageRoute) -> bool| -> String { pages.iter().filter(|p| pick(p)).map(|p| rust_string(&p.uri)).collect::<Vec<_>>().join(", ") };
-    let mut provider = String::from("pub fn provider<R: livewire::Registry>() -> livewire::LivewireServiceProvider<R> {\n    livewire::LivewireServiceProvider::new()\n        .update_uri(\"/paymenter/update\")\n        .release(\"a-a-a\")\n        .progress_color(\"hsl(var(--color-primary))\")");
+    let mut provider = String::from("pub fn provider<R: livewire::Registry>() -> livewire::LivewireServiceProvider<R> {\n    livewire::LivewireServiceProvider::new()\n        .update_uri(\"/paymenter/update\")\n        .release(\"a-a-a\")\n        .progress_color(\"hsl(var(--color-primary))\")\n        .fallback(crate::http::front_door::forward)");
     let (signed_in, verified) = (names(|p| p.authenticated), names(|p| p.verified));
     if !signed_in.is_empty() {
         let _ = write!(provider, "\n        .persistent_middleware(&[{signed_in}], signed_in)");
