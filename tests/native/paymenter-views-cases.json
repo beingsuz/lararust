@@ -1016,5 +1016,17 @@
   "data": {
    "text": "<div class=\"action\">\n<a href=\"x\">Go</a>\n</div>\n\n# Title\n\n> quote\n\n```php\necho 1;\n```"
   }
+ },
+ {
+  "name": "semantics: string zero, loose comparison and float echo",
+  "blade": "@if($zero) zero is true @else zero is false @endif @if(!$zero) not zero @endif @if($n == '3') loose @endif @if($n === 3) strict @endif {{ $f }} {{ $g }} {{ $yes }}|{{ $no }}",
+  "data": {
+   "zero": "0",
+   "n": 3,
+   "f": 2.5,
+   "g": 0.1,
+   "yes": true,
+   "no": false
+  }
  }
 ]
