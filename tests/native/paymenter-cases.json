@@ -1208,5 +1208,887 @@
   "settings": {},
   "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"1\".parse().unwrap()), setup_fee: Some(\"0\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.has_setup_fee",
   "php": "(new \\App\\Classes\\Price(['price' => '1', 'setup_fee' => '0', 'currency' => $cur]))->has_setup_fee"
+ },
+ {
+  "name": "Invoice total",
+  "rows": [
+   {
+    "table": "currencies",
+    "values": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": "",
+     "format": "1.000,00"
+    }
+   },
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "number": "INV-1",
+     "user_id": 1,
+     "currency_code": "EUR",
+     "status": "pending"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": "19.99",
+     "quantity": 3,
+     "description": "a"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "price": "0.15",
+     "quantity": 7,
+     "description": "b"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-1",
+     "amount": "5.10",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "type": "credit",
+     "number": "C-1",
+     "amount": "-2.25",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 3,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-2",
+     "amount": "100.00",
+     "status": "voided"
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "amount": "30.00",
+     "refunded_amount": "4.50",
+     "fee": "0",
+     "status": "succeeded",
+     "is_credit_transaction": false
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "amount": "999.00",
+     "refunded_amount": "0",
+     "fee": "0",
+     "status": "failed",
+     "is_credit_transaction": false
+    }
+   }
+  ],
+  "settings": {},
+  "rust": "app::models::Invoice::find(1).await?.unwrap().total().await?",
+  "php": "\\App\\Models\\Invoice::find(1)->total"
+ },
+ {
+  "name": "Invoice remaining",
+  "rows": [
+   {
+    "table": "currencies",
+    "values": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": "",
+     "format": "1.000,00"
+    }
+   },
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "number": "INV-1",
+     "user_id": 1,
+     "currency_code": "EUR",
+     "status": "pending"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": "19.99",
+     "quantity": 3,
+     "description": "a"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "price": "0.15",
+     "quantity": 7,
+     "description": "b"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-1",
+     "amount": "5.10",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "type": "credit",
+     "number": "C-1",
+     "amount": "-2.25",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 3,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-2",
+     "amount": "100.00",
+     "status": "voided"
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "amount": "30.00",
+     "refunded_amount": "4.50",
+     "fee": "0",
+     "status": "succeeded",
+     "is_credit_transaction": false
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "amount": "999.00",
+     "refunded_amount": "0",
+     "fee": "0",
+     "status": "failed",
+     "is_credit_transaction": false
+    }
+   }
+  ],
+  "settings": {},
+  "rust": "app::models::Invoice::find(1).await?.unwrap().remaining().await?",
+  "php": "\\App\\Models\\Invoice::find(1)->remaining"
+ },
+ {
+  "name": "Invoice current balance",
+  "rows": [
+   {
+    "table": "currencies",
+    "values": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": "",
+     "format": "1.000,00"
+    }
+   },
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "number": "INV-1",
+     "user_id": 1,
+     "currency_code": "EUR",
+     "status": "pending"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": "19.99",
+     "quantity": 3,
+     "description": "a"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "price": "0.15",
+     "quantity": 7,
+     "description": "b"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-1",
+     "amount": "5.10",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "type": "credit",
+     "number": "C-1",
+     "amount": "-2.25",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 3,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-2",
+     "amount": "100.00",
+     "status": "voided"
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "amount": "30.00",
+     "refunded_amount": "4.50",
+     "fee": "0",
+     "status": "succeeded",
+     "is_credit_transaction": false
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "amount": "999.00",
+     "refunded_amount": "0",
+     "fee": "0",
+     "status": "failed",
+     "is_credit_transaction": false
+    }
+   }
+  ],
+  "settings": {},
+  "rust": "app::models::Invoice::find(1).await?.unwrap().current_balance().await?",
+  "php": "\\App\\Models\\Invoice::find(1)->current_balance"
+ },
+ {
+  "name": "Invoice formatted total",
+  "rows": [
+   {
+    "table": "currencies",
+    "values": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": "",
+     "format": "1.000,00"
+    }
+   },
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "number": "INV-1",
+     "user_id": 1,
+     "currency_code": "EUR",
+     "status": "pending"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": "19.99",
+     "quantity": 3,
+     "description": "a"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "price": "0.15",
+     "quantity": 7,
+     "description": "b"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-1",
+     "amount": "5.10",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "type": "credit",
+     "number": "C-1",
+     "amount": "-2.25",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 3,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-2",
+     "amount": "100.00",
+     "status": "voided"
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "amount": "30.00",
+     "refunded_amount": "4.50",
+     "fee": "0",
+     "status": "succeeded",
+     "is_credit_transaction": false
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "amount": "999.00",
+     "refunded_amount": "0",
+     "fee": "0",
+     "status": "failed",
+     "is_credit_transaction": false
+    }
+   }
+  ],
+  "settings": {},
+  "rust": "app::models::Invoice::find(1).await?.unwrap().formatted_total(None).await?.to_string()",
+  "php": "(string) \\App\\Models\\Invoice::find(1)->formatted_total"
+ },
+ {
+  "name": "Invoice formatted remaining",
+  "rows": [
+   {
+    "table": "currencies",
+    "values": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": "",
+     "format": "1.000,00"
+    }
+   },
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "number": "INV-1",
+     "user_id": 1,
+     "currency_code": "EUR",
+     "status": "pending"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": "19.99",
+     "quantity": 3,
+     "description": "a"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "price": "0.15",
+     "quantity": 7,
+     "description": "b"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-1",
+     "amount": "5.10",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "type": "credit",
+     "number": "C-1",
+     "amount": "-2.25",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 3,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-2",
+     "amount": "100.00",
+     "status": "voided"
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "amount": "30.00",
+     "refunded_amount": "4.50",
+     "fee": "0",
+     "status": "succeeded",
+     "is_credit_transaction": false
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "amount": "999.00",
+     "refunded_amount": "0",
+     "fee": "0",
+     "status": "failed",
+     "is_credit_transaction": false
+    }
+   }
+  ],
+  "settings": {},
+  "rust": "app::models::Invoice::find(1).await?.unwrap().formatted_remaining(None).await?.formatted",
+  "php": "\\App\\Models\\Invoice::find(1)->formatted_remaining->formatted"
+ },
+ {
+  "name": "Invoice tax without snapshot",
+  "rows": [
+   {
+    "table": "currencies",
+    "values": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": "",
+     "format": "1.000,00"
+    }
+   },
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "number": "INV-1",
+     "user_id": 1,
+     "currency_code": "EUR",
+     "status": "pending"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": "19.99",
+     "quantity": 3,
+     "description": "a"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "price": "0.15",
+     "quantity": 7,
+     "description": "b"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-1",
+     "amount": "5.10",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "type": "credit",
+     "number": "C-1",
+     "amount": "-2.25",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 3,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-2",
+     "amount": "100.00",
+     "status": "voided"
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "amount": "30.00",
+     "refunded_amount": "4.50",
+     "fee": "0",
+     "status": "succeeded",
+     "is_credit_transaction": false
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "amount": "999.00",
+     "refunded_amount": "0",
+     "fee": "0",
+     "status": "failed",
+     "is_credit_transaction": false
+    }
+   },
+   {
+    "table": "tax_rates",
+    "values": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  ],
+  "settings": {},
+  "rust": "app::models::Invoice::find(1).await?.unwrap().tax(None).await?.map(|t| t.rate.to_string())",
+  "php": "optional(\\App\\Models\\Invoice::find(1)->tax ?: null)?->rate"
+ },
+ {
+  "name": "Price exclusive tax from the tax_rates table",
+  "rows": [
+   {
+    "table": "currencies",
+    "values": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": "",
+     "format": "1.000,00"
+    }
+   },
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "number": "INV-1",
+     "user_id": 1,
+     "currency_code": "EUR",
+     "status": "pending"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": "19.99",
+     "quantity": 3,
+     "description": "a"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "price": "0.15",
+     "quantity": 7,
+     "description": "b"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-1",
+     "amount": "5.10",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "type": "credit",
+     "number": "C-1",
+     "amount": "-2.25",
+     "status": "active"
+    }
+   },
+   {
+    "table": "adjustment_notes",
+    "values": {
+     "id": 3,
+     "invoice_id": 1,
+     "type": "debit",
+     "number": "D-2",
+     "amount": "100.00",
+     "status": "voided"
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "amount": "30.00",
+     "refunded_amount": "4.50",
+     "fee": "0",
+     "status": "succeeded",
+     "is_credit_transaction": false
+    }
+   },
+   {
+    "table": "invoice_transactions",
+    "values": {
+     "id": 2,
+     "invoice_id": 1,
+     "amount": "999.00",
+     "refunded_amount": "0",
+     "fee": "0",
+     "status": "failed",
+     "is_credit_transaction": false
+    }
+   },
+   {
+    "table": "tax_rates",
+    "values": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  ],
+  "settings": {
+   "tax_enabled": [
+    "1",
+    "boolean"
+   ],
+   "tax_type": [
+    "exclusive",
+    "string"
+   ]
+  },
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"100\".parse().unwrap()), setup_fee: None, currency: None, tax: None }), false, false, true, None, None).await?.tax",
+  "php": "(new \\App\\Classes\\Price(['price' => '100', 'currency' => null], apply_exclusive_tax: true))->tax"
+ },
+ {
+  "name": "DashboardPeriod label",
+  "rust": "app::enums::DashboardPeriod::Week.label()",
+  "php": "\\App\\Enums\\DashboardPeriod::Week->label()"
+ },
+ {
+  "name": "DashboardPeriod interval",
+  "rust": "app::enums::DashboardPeriod::Year.interval()",
+  "php": "\\App\\Enums\\DashboardPeriod::Year->interval()"
+ },
+ {
+  "name": "DashboardPeriod date format",
+  "rust": "app::enums::DashboardPeriod::Month.date_format()",
+  "php": "\\App\\Enums\\DashboardPeriod::Month->dateFormat()"
+ },
+ {
+  "name": "DashboardPeriod default",
+  "rust": "app::enums::DashboardPeriod::default()",
+  "php": "\\App\\Enums\\DashboardPeriod::default()"
+ },
+ {
+  "name": "DashboardPeriod from value",
+  "rust": "app::enums::DashboardPeriod::from_value(Some(\"today\"))",
+  "php": "\\App\\Enums\\DashboardPeriod::fromValue('today')"
+ },
+ {
+  "name": "DashboardPeriod from bad value",
+  "rust": "app::enums::DashboardPeriod::from_value(Some(\"nope\"))",
+  "php": "\\App\\Enums\\DashboardPeriod::fromValue('nope')"
+ },
+ {
+  "name": "DashboardPeriod from null",
+  "rust": "app::enums::DashboardPeriod::from_value(None)",
+  "php": "\\App\\Enums\\DashboardPeriod::fromValue(null)"
+ },
+ {
+  "name": "DashboardPeriod options",
+  "rust": "app::enums::DashboardPeriod::options()",
+  "php": "\\App\\Enums\\DashboardPeriod::options()"
+ },
+ {
+  "name": "DashboardPeriod start",
+  "rust": "app::enums::DashboardPeriod::Month.start(Some(\"2026-03-31T10:00:00+00:00[UTC]\".parse().unwrap()))?.strftime(\"%Y-%m-%d %H:%M:%S\").to_string()",
+  "php": "\\App\\Enums\\DashboardPeriod::Month->start(\\Carbon\\Carbon::parse('2026-03-31 10:00:00', 'UTC'))->format('Y-m-d H:i:s')"
+ },
+ {
+  "name": "DashboardPeriod start of a week",
+  "rust": "app::enums::DashboardPeriod::Week.start(Some(\"2026-03-04T23:59:00+00:00[UTC]\".parse().unwrap()))?.strftime(\"%Y-%m-%d %H:%M:%S\").to_string()",
+  "php": "\\App\\Enums\\DashboardPeriod::Week->start(\\Carbon\\Carbon::parse('2026-03-04 23:59:00', 'UTC'))->format('Y-m-d H:i:s')"
  }
 ]

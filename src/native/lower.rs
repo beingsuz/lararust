@@ -1458,6 +1458,22 @@ impl<'a> Ctx<'a> {
     }
 
     fn date_method(&mut self, receiver: V, name: &str, args: &[Arg]) -> Lowered<V> {
+        if let Some((sign, unit)) = month_shift(name) {
+            if receiver.ty != Ty::Zoned {
+                return Err(Gap::Unbound(format!("{}::{name}()", receiver.ty)));
+            }
+            let amount = match args {
+                [] => "1".to_owned(),
+                [arg] => {
+                    let v = self.arg(&arg.value, bind::Arg::Int)?;
+                    v.wrapped()
+                }
+                _ => return Err(Gap::Unsupported(format!("{name}() arity"))),
+            };
+            let months = if unit == "year" { format!("{sign}{amount} * 12") } else { format!("{sign}{amount}") };
+            self.fallible = true;
+            return Ok(V::new(format!("crate::support::add_months_with_overflow(&{}, {months})?", receiver.wrapped()), Ty::Zoned));
+        }
         if matches!(name, "startOfDay" | "endOfDay") && args.is_empty() {
             return match receiver.ty {
                 Ty::Zoned => {
@@ -2721,6 +2737,16 @@ impl<'a> Ctx<'a> {
             other => return Err(Gap::Untyped(format!("truthiness of {other}"))),
         })
     }
+}
+
+fn month_shift(name: &str) -> Option<(&'static str, &'static str)> {
+    let (sign, rest) = if let Some(r) = name.strip_prefix("sub") { ("-", r) } else { ("", name.strip_prefix("add")?) };
+    let unit = match rest {
+        "Month" | "Months" => "month",
+        "Year" | "Years" => "year",
+        _ => return None,
+    };
+    Some((sign, unit))
 }
 
 fn strip_outer(code: &str) -> &str {

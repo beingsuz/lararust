@@ -399,7 +399,18 @@ pub async fn flag(key: &str) -> laravel::Result<Option<bool>> {
 }
 ";
 
-const SUPPORT_RS: &str = "pub async fn relation<T: Clone>(
+const SUPPORT_RS: &str = "pub fn add_months_with_overflow(
+    value: &laravel::time::ZonedDateTime,
+    months: i64,
+) -> laravel::Result<laravel::time::ZonedDateTime> {
+    use laravel::time::ToSpan as _;
+    let day = i64::from(value.day());
+    let first = value.with().day(1).build()?;
+    let shifted = first.checked_add(months.months())?;
+    Ok(shifted.checked_add((day - 1).days())?)
+}
+
+pub async fn relation<T: Clone>(
     loaded: Option<&T>,
     query: impl std::future::Future<Output = laravel::Result<T>>,
 ) -> laravel::Result<T> {

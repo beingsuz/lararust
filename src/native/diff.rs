@@ -27,7 +27,15 @@ pub struct Case {
     #[serde(default)]
     pub models: std::collections::BTreeMap<String, Fixture>,
     #[serde(default)]
+    pub rows: Vec<Row>,
+    #[serde(default)]
     pub settings: std::collections::BTreeMap<String, (String, String)>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Row {
+    pub table: String,
+    pub values: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,6 +80,45 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
                 settings.push(format!("{} => {}", php_string(key), php_string(value)));
             }
             let _ = write!(php_setup, "config(['settings' => [{}]]); ", settings.join(", "));
+            let mut tables: Vec<&str> = Vec::new();
+            for row in &case.rows {
+                if !tables.contains(&row.table.as_str()) {
+                    tables.push(&row.table);
+                }
+            }
+            for table in tables.iter().rev() {
+                let _ = writeln!(rust_setup, "laravel::db::table({}).delete().await?;", rust_string(table));
+                let _ = write!(php_setup, "\\Illuminate\\Support\\Facades\\DB::table({})->delete(); ", php_string(table));
+            }
+            for row in &case.rows {
+                let mut rust_values = Vec::new();
+                let mut php_values = Vec::new();
+                for (column, value) in &row.values {
+                    let rust = match value {
+                        Value::String(v) => rust_string(v),
+                        Value::Bool(b) => b.to_string(),
+                        Value::Number(n) => n.to_string(),
+                        other => bail!("row value {other} is not supported"),
+                    };
+                    rust_values.push(format!("{}: {rust}", rust_string(column)));
+                    php_values.push(format!("{} => {}", php_string(column), match value {
+                        Value::String(v) => php_string(v),
+                        other => other.to_string(),
+                    }));
+                }
+                let _ = writeln!(
+                    rust_setup,
+                    "laravel::db::table({}).insert(laravel::db::values! {{ {} }}).await?;",
+                    rust_string(&row.table),
+                    rust_values.join(", ")
+                );
+                let _ = write!(
+                    php_setup,
+                    "\\Illuminate\\Support\\Facades\\DB::table({})->insert([{}]); ",
+                    php_string(&row.table),
+                    php_values.join(", ")
+                );
+            }
             for (var, fixture) in &case.models {
                 let info = report.schema.model(&fixture.model).with_context(|| format!("fixture model {}", fixture.model))?;
                 let _ = writeln!(rust_setup, "let {var} = {};", struct_literal(info, &fixture.attrs)?);
@@ -86,7 +133,7 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
                 "{{\n            app::models::Setting::query().delete().await?;\n            {rust_setup}            serde_json::to_value({}).unwrap()\n        }}",
                 case.rust
             ));
-            php_calls.push(format!("(function () {{ {php_setup}return {}; }})()", case.php));
+            php_calls.push(format!("(function () {{ \\Illuminate\\Support\\Once::flush(); {php_setup}return {}; }})()", case.php));
             continue;
         }
         let (sig, attr) = report
