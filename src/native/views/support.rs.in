@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use laravel::config::Config;
 use laravel::view::ViewConfig;
-use laravel::view::minijinja::value::{Kwargs, Rest, Value, ValueKind};
-use laravel::view::minijinja::{Error, ErrorKind};
+use laravel::view::minijinja::value::{Kwargs, Object, Rest, Value, ValueKind};
+use laravel::view::minijinja::{Error, ErrorKind, State};
 
 pub fn configure(views: &mut ViewConfig, config: &Config) {
     let locale = std::env::var("APP_LOCALE").unwrap_or_else(|_| "en".to_owned());
@@ -33,6 +33,26 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
         environment.add_function("named_route", move |name: &str, args: Rest<Value>, params: Kwargs| named_route(&base, name, &args, &params));
         environment.add_function("now", || laravel::now().to_string());
         environment.add_filter("markdown", markdown);
+        environment.add_function("css_classes", |list: Value| -> Result<String, Error> {
+            let mut classes = Vec::new();
+            for item in list.try_iter()? {
+                if item.kind() == ValueKind::Map {
+                    for key in item.try_iter()? {
+                        if item.get_item(&key)?.is_true() {
+                            classes.push(key.to_string());
+                        }
+                    }
+                } else if item.is_true() {
+                    classes.push(item.to_string());
+                }
+            }
+            Ok(classes.join(" "))
+        });
+        environment.add_function("attribute_bag", |given: Option<Value>| Bag::from_value(given.as_ref(), false));
+        environment.add_filter("attributes_html", |bag: Value| -> Result<Value, Error> {
+            let bag = bag.downcast_object_ref::<Bag>().ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "not an attribute bag"))?;
+            Ok(Value::from_safe_string(bag.markup()))
+        });
         environment.add_function("hook", |_name: &str| Value::from_safe_string(String::new()));
         environment.add_function("livewire_styles", || Value::from_safe_string(String::new()));
         environment.add_function("livewire_scripts", || Value::from_safe_string(String::new()));
@@ -194,4 +214,148 @@ fn theme_vite(public: &std::path::Path, root: &str, entries: &[String], build: &
     tags.sort_by_key(|(css, _)| !css);
     let html: String = preloads.into_iter().chain(tags).map(|(_, tag)| tag).collect();
     Ok(Value::from_safe_string(html))
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#039;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone)]
+enum Item {
+    Text(String),
+    Flag(bool),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Bag(Vec<(String, Item)>);
+
+impl Bag {
+    fn item(value: &Value, escape_text: bool) -> Item {
+        match value.kind() {
+            ValueKind::Undefined | ValueKind::None => Item::Flag(false),
+            ValueKind::Bool => Item::Flag(value.is_true()),
+            _ if value.is_safe() || !escape_text => Item::Text(value.to_string()),
+            _ => Item::Text(escape(&value.to_string())),
+        }
+    }
+
+    fn from_value(given: Option<&Value>, escape_text: bool) -> Result<Value, Error> {
+        if let Some(bag) = given.and_then(|v| v.downcast_object_ref::<Bag>()) {
+            return Ok(Value::from_object(bag.clone()));
+        }
+        let mut bag = Bag::default();
+        if let Some(map) = given.filter(|v| v.kind() == ValueKind::Map) {
+            for key in map.try_iter()? {
+                let value = map.get_item(&key)?;
+                bag.0.push((key.to_string(), Self::item(&value, escape_text || !value.is_safe())));
+            }
+        }
+        Ok(Value::from_object(bag))
+    }
+
+    fn get(&self, key: &str) -> Option<&Item> {
+        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    fn set(entries: &mut Vec<(String, Item)>, key: &str, value: Item) {
+        match entries.iter_mut().find(|(k, _)| k == key) {
+            Some(slot) => slot.1 = value,
+            None => entries.push((key.to_owned(), value)),
+        }
+    }
+
+    fn merge(&self, defaults: &Value, escape_defaults: bool) -> Result<Bag, Error> {
+        let mut base: Vec<(String, Item)> = Vec::new();
+        if defaults.kind() == ValueKind::Map {
+            for key in defaults.try_iter()? {
+                let value = defaults.get_item(&key)?;
+                base.push((key.to_string(), Self::item(&value, escape_defaults)));
+            }
+        }
+        let text = |item: Option<&Item>| match item {
+            Some(Item::Text(t)) => t.clone(),
+            _ => String::new(),
+        };
+        let mut merged: Vec<(String, Item)> = Vec::new();
+        for (key, value) in self.0.iter().filter(|(k, _)| k == "class" || k == "style") {
+            let mut given = text(Some(value));
+            if key == "style" && !given.ends_with(';') {
+                given.push(';');
+            }
+            let default = text(base.iter().find(|(k, _)| k == key).map(|(_, v)| v));
+            let mut parts: Vec<String> = Vec::new();
+            for part in [default, given] {
+                if !part.is_empty() && !parts.contains(&part) {
+                    parts.push(part);
+                }
+            }
+            merged.push((key.clone(), Item::Text(parts.join(" "))));
+        }
+        for (key, value) in self.0.iter().filter(|(k, _)| k != "class" && k != "style") {
+            merged.push((key.clone(), value.clone()));
+        }
+        for (key, value) in merged {
+            Self::set(&mut base, &key, value);
+        }
+        Ok(Bag(base))
+    }
+
+    fn markup(&self) -> String {
+        let mut out = Vec::new();
+        for (key, value) in &self.0 {
+            let text = match value {
+                Item::Flag(false) => continue,
+                Item::Flag(true) if key == "x-data" || key.starts_with("wire:") => String::new(),
+                Item::Flag(true) => key.clone(),
+                Item::Text(t) => t.trim().replace('"', "\\\""),
+            };
+            out.push(format!("{key}=\"{text}\""));
+        }
+        out.join(" ")
+    }
+}
+
+impl Object for Bag {
+    fn is_true(self: &std::sync::Arc<Self>) -> bool {
+        !self.0.is_empty()
+    }
+
+    fn call_method(self: &std::sync::Arc<Self>, _: &State<'_, '_>, method: &str, args: &[Value]) -> Result<Value, Error> {
+        let names = || -> Vec<String> {
+            args.iter()
+                .flat_map(|a| if a.kind() == ValueKind::Seq { a.try_iter().map(|i| i.collect::<Vec<_>>()).unwrap_or_default() } else { vec![a.clone()] })
+                .map(|v| v.to_string())
+                .collect()
+        };
+        Ok(match method {
+            "merge" => Value::from_object(self.merge(args.first().unwrap_or(&Value::from(())), true)?),
+            "merge_raw" => Value::from_object(self.merge(args.first().unwrap_or(&Value::from(())), false)?),
+            "only" => {
+                let keep = names();
+                Value::from_object(Bag(self.0.iter().filter(|(k, _)| keep.contains(k)).cloned().collect()))
+            }
+            "except" => {
+                let drop = names();
+                Value::from_object(Bag(self.0.iter().filter(|(k, _)| !drop.contains(k)).cloned().collect()))
+            }
+            "has" => Value::from(args.iter().all(|a| self.get(&a.to_string()).is_some())),
+            "get" => match self.get(&args.first().map(|a| a.to_string()).unwrap_or_default()) {
+                Some(Item::Text(t)) => Value::from(t.clone()),
+                Some(Item::Flag(f)) => Value::from(*f),
+                None => args.get(1).cloned().unwrap_or(Value::from(())),
+            },
+            _ => return Err(Error::from(ErrorKind::UnknownMethod)),
+        })
+    }
 }

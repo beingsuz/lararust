@@ -149,6 +149,9 @@ impl Converter<'_, '_> {
         }
         for (prop, default) in &component.props {
             let var = Env::var_name(prop);
+            if passed.contains(&var) {
+                continue;
+            }
             let kebab = crate::naming::snake(prop).replace('_', "-");
             let found = given.iter().position(|a| a.name == *prop || a.name == kebab);
             let value = match found {
@@ -196,8 +199,8 @@ impl Converter<'_, '_> {
         }
         let map = format!("{{{}}}", pairs.join(", "));
         let attrs_code = match spread {
-            Some(parent) => format!("{parent}.merge({map})"),
-            None => format!("attributes({map})"),
+            Some(parent) => format!("{parent}.merge_raw({map})"),
+            None => format!("attribute_bag({map})"),
         };
         with.push(format!("attrs={attrs_code}"));
         scope.insert("attrs".into(), T::Attrs);
@@ -325,7 +328,7 @@ impl Converter<'_, '_> {
         pairs.extend(class);
         let target = target.ok_or_else(|| Gap::Unsupported("<x-dynamic-component> without :component".into()))?;
         Ok(format!(
-            "{{% with slot=\"\", attrs=attributes({{{}}}) %}}{{% include \"icons.ri.\" ~ {}[3:] %}}{{% endwith %}}",
+            "{{% with slot=\"\", attrs=attribute_bag({{{}}}) %}}{{% include \"icons.ri.\" ~ {}[3:] %}}{{% endwith %}}",
             pairs.join(", "),
             target.wrapped()
         ))

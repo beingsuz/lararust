@@ -129,7 +129,8 @@ impl Converter<'_, '_> {
         Ok(match (v.ty.base(), raw) {
             (T::Bool, _) => format!("{{{{ \"1\" if {} else \"\" }}}}", v.wrapped()),
             (T::Float, _) => format!("{{{{ {}|php_float }}}}", v.wrapped()),
-            (T::Html | T::Attrs, _) | (_, false) => format!("{{{{ {} }}}}", v.code),
+            (T::Attrs, _) => format!("{{{{ {}|attributes_html }}}}", v.wrapped()),
+            (T::Html, _) | (_, false) => format!("{{{{ {} }}}}", v.code),
             (_, true) => format!("{{{{ {}|safe }}}}", v.wrapped()),
         })
     }
@@ -186,7 +187,7 @@ impl Converter<'_, '_> {
         match name {
             "if" | "unless" => {
                 let cond = self.cond(args)?;
-                let mut out = if name == "if" { format!("{{% if {} %}}", cond.code) } else { format!("{{% if not {} %}}", cond.wrapped()) };
+                let mut out = if name == "if" { format!("{{% if {} %}}", cond.wrapped()) } else { format!("{{% if not {} %}}", cond.wrapped()) };
                 let end = if name == "if" { "endif" } else { "endunless" };
                 loop {
                     let (body, term) = self.block(c, &["elseif", "else", end])?;
@@ -196,7 +197,7 @@ impl Converter<'_, '_> {
                             let Some(Token::Directive(_, a)) = c.toks.get(c.i).cloned() else { unreachable!() };
                             c.i += 1;
                             let cond = self.cond(a.as_deref())?;
-                            out.push_str(&format!("{{% elif {} %}}", cond.code));
+                            out.push_str(&format!("{{% elif {} %}}", cond.wrapped()));
                         }
                         Some("else") => {
                             c.i += 1;
@@ -263,7 +264,7 @@ impl Converter<'_, '_> {
             "class" => {
                 let Expr::Array(items) = parse(args.unwrap_or_default())? else { return Err(Gap::Unsupported("@class of a computed value".into())) };
                 let list = self.env.class_list(&items)?;
-                Ok(format!("{{{{ attributes({{\"class\": {list}}}) }}}}"))
+                Ok(format!("class=\"{{{{ css_classes({list}) }}}}\""))
             }
             "checked" | "selected" | "disabled" | "required" | "readonly" => {
                 let cond = self.cond(args)?;

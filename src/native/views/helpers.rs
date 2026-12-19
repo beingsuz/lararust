@@ -23,7 +23,7 @@ impl Env<'_> {
                     Some(other) => self.expr(other)?.code,
                     None => return Err(Gap::Unsupported("$attributes->class()".into())),
                 };
-                code(format!("{}.merge(class={classes})", base.wrapped()))
+                code(format!("{}.merge({{\"class\": css_classes({classes})}})", base.wrapped()))
             }
             "only" | "except" => {
                 let names = match args.first().map(|a| &a.value) {
@@ -240,7 +240,10 @@ impl Env<'_> {
                 let v = arg(self, 0)?;
                 Ok(Out::op(format!("{}|e", v.wrapped()), T::Html))
             }
-            "csrf_token" => Ok(Out::new("csrf_token()", T::Str)),
+            "csrf_token" => {
+                self.ambient_id("csrf_token", Source::AmbientValue, T::Opt(Box::new(T::Str)));
+                Ok(Out::new("ambient.csrf_token", T::Opt(Box::new(T::Str))))
+            }
             "hook" => {
                 let name = self.literal_arg(args, 0, "hook name")?;
                 Ok(Out::new(format!("hook({})", string(&name)), T::Html))
