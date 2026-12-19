@@ -1,3 +1,5 @@
+mod bind;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -10,6 +12,8 @@ use super::lower::{Gap, Receiver, Signature};
 use super::schema::{ModelInfo, Schema};
 use super::ty::Ty;
 use crate::naming::{ident, snake};
+
+pub use bind::intercept;
 
 const MODEL_EVENTS: &[(&str, &str)] = &[("created", "Created"), ("updated", "Updated"), ("deleted", "Deleted")];
 

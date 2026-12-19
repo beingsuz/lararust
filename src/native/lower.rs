@@ -913,6 +913,9 @@ impl<'a> Ctx<'a> {
         if let Some(v) = super::extensions::intercept(self, e, want) {
             return v;
         }
+        if let Some(v) = super::events::intercept(self, e, want) {
+            return v;
+        }
         match e {
             Expr::Int(n) => Ok(match want.map(Ty::base) {
                 Some(Ty::Float) => V::new(format!("{n}.0"), Ty::Float),
