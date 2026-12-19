@@ -675,6 +675,49 @@ fn dynamic_methods(body: &[Stmt], closed: &BTreeMap<String, Vec<String>>) -> Vec
     })
 }
 
+fn chain_arms(body: &[Stmt]) -> Option<usize> {
+    match body {
+        [Stmt::If(arms, _)] => Some(arms.len()),
+        [Stmt::Foreach(_, _, _, inner)] => chain_arms(inner),
+        _ => None,
+    }
+}
+
+fn replace_arms(body: &[Stmt], drop: &[usize], label: &str) -> Vec<Stmt> {
+    match body {
+        [Stmt::If(arms, otherwise)] => vec![Stmt::If(
+            arms.iter()
+                .enumerate()
+                .map(|(i, (c, b))| {
+                    if drop.contains(&(i + 1)) {
+                        let message = format!("{label} branch {} is not translated", i + 1);
+                        (c.clone(), vec![Stmt::Expr(Expr::Throw(Box::new(Expr::New("RuntimeException".into(), vec![Arg { name: None, value: Expr::Str(message) }]))))])
+                    } else {
+                        (c.clone(), b.clone())
+                    }
+                })
+                .collect(),
+            otherwise.clone(),
+        )],
+        [Stmt::Foreach(e, k, v, inner)] => vec![Stmt::Foreach(e.clone(), k.clone(), v.clone(), replace_arms(inner, drop, label))],
+        other => other.to_vec(),
+    }
+}
+
+pub fn without_arms(method: &ast::Method, label: &str, drop: &[usize]) -> ast::Method {
+    ast::Method { body: replace_arms(&method.body, drop, label), ..method.clone() }
+}
+
+pub fn degrade(method: &ast::Method, label: &str) -> Vec<(ast::Method, Vec<usize>)> {
+    let Some(n) = chain_arms(&method.body).filter(|n| (2..=6).contains(n)) else { return Vec::new() };
+    let mut subsets: Vec<Vec<usize>> = (1..(1u32 << n) - 1).map(|mask| (0..n).filter(|i| mask & (1 << i) != 0).map(|i| i + 1).collect()).collect();
+    subsets.sort_by_key(Vec::len);
+    subsets
+        .into_iter()
+        .map(|drop| (ast::Method { body: replace_arms(&method.body, &drop, label), ..method.clone() }, drop))
+        .collect()
+}
+
 pub fn closed_sets(tables: &BTreeMap<String, crate::migrations::TableDef>) -> BTreeMap<String, Vec<String>> {
     let mut seen: BTreeMap<String, Option<Vec<String>>> = BTreeMap::new();
     for table in tables.values() {

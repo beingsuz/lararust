@@ -967,11 +967,35 @@ fn lower_all(schema: &Schema, units: &[(&ModelInfo, &Pending<'_>)], report: &mut
                 }
             }
         }
-        if !progress {
+        if !progress && !degrade(schema, units, report, &mut state) {
             break;
         }
     }
     state
+}
+
+fn degrade(schema: &Schema, units: &[(&ModelInfo, &Pending<'_>)], report: &mut Report, state: &mut Lowered) -> bool {
+    for (info, pending) in units.iter().filter(|(i, _)| i.dir == "app/Services") {
+        for (method, attr) in pending.iter() {
+            let key = format!("{}::{}", info.name, method.name);
+            let Some(gap) = state.failures.get(&key).cloned() else { continue };
+            for (variant, arms) in events::degrade(method, &format!("{}::{}", info.name, method.name)) {
+                let Ok((sig, emitted, method_uses, notes)) = lower_method(schema, info, &variant, attr.as_deref(), &state.signatures) else { continue };
+                state.signatures.insert(key.clone(), sig);
+                state.done.insert(key.clone(), (emitted, method_uses));
+                state.failures.remove(&key);
+                report.notes.extend(notes);
+                for arm in &arms {
+                    let others: Vec<usize> = arms.iter().copied().filter(|a| a != arm).collect();
+                    let alone = events::without_arms(method, &key, &others);
+                    let reason = lower_method(schema, info, &alone, attr.as_deref(), &state.signatures).err().unwrap_or_else(|| gap.clone());
+                    report.skipped.push((info.name.clone(), format!("{} branch {arm}", method.name), reason));
+                }
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn emit_unit(
