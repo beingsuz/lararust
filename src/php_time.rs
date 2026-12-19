@@ -44,6 +44,11 @@ const EDITS: &[(&str, &str, &str)] = &[
     ),
     (
         "src/db/driver/mysql.rs",
+        "use jiff::tz::Offset;\n",
+        "",
+    ),
+    (
+        "src/db/driver/mysql.rs",
         "            wrapper.execute_simple(\"SET time_zone = '+00:00'\").await?;\n",
         "            if let Some(zone) = std::env::var(\"DB_SESSION_TIME_ZONE\").ok().filter(|zone| !zone.is_empty()) {\n                wrapper.execute_simple(&format!(\"SET time_zone = '{}'\", zone.replace('\\'', \"\"))).await?;\n            }\n",
     ),
