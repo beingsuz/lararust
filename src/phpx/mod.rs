@@ -258,6 +258,8 @@ pub fn collect_traits_from(source: &str, file_id: &str, into: &mut Traits) {
                             | "type_list"
                             | "attribute"
                             | "catch_clause"
+                            | "base_clause"
+                            | "class_interface_clause"
                     ) || (parent == "binary_expression" && child.prev_sibling().is_some_and(|op| file.text(op) == "instanceof"));
                     let scoped_target = parent == "scoped_call_expression" || parent == "class_constant_access_expression" || parent == "scoped_property_access_expression";
                     let is_scope_side = !scoped_target || child.parent().and_then(|p| p.child_by_field_name("scope")).is_some_and(|s| s.id() == child.id()) || (parent == "class_constant_access_expression" && child.prev_named_sibling().is_none());
