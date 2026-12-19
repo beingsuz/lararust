@@ -9,6 +9,11 @@ const FORWARDED_HEADERS: &[&str] = &["forwarded", "x-forwarded-for", "x-forwarde
 pub async fn forward(request: laravel::axum::extract::Request) -> laravel::Result<Response> {
     let php = std::env::var("LARAVEL_PHP_URL").unwrap_or_else(|_| "http://127.0.0.1:8001".to_owned());
     let request = Request::from_http(request);
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && let Some(file) = public_file(request.uri().path())
+    {
+        return Ok(laravel::http::File::new(file).into_response());
+    }
     let origin = request.origin();
     let (scheme, authority) = origin.split_once("://").unwrap_or(("http", origin.as_str()));
     let forwarded = [
@@ -65,4 +70,21 @@ fn spoofed(parts: &laravel::axum::http::request::Parts, content_type: &str, body
         || parts.uri.query().is_some_and(|query| field(query.as_bytes()))
         || (content_type.starts_with("application/x-www-form-urlencoded") && field(body))
         || (content_type.starts_with("multipart/form-data") && body.windows(14).any(|window| window == b"name=\"_method\""))
+}
+
+#[laravel::http::middleware]
+pub async fn root(request: Request, next: laravel::http::Next) -> laravel::Result<Response> {
+    if request.uri().path() == "/" && !matches!(*request.method(), Method::GET | Method::HEAD) {
+        return forward(request.into_http()).await;
+    }
+    Ok(next.run(request).await)
+}
+
+fn public_file(path: &str) -> Option<std::path::PathBuf> {
+    let relative = path.trim_start_matches('/');
+    if relative.is_empty() || relative.split('/').any(|s| s.is_empty() || s.starts_with('.') || s.contains(['%', '\\'])) {
+        return None;
+    }
+    let file = std::env::var("APP_BASE_PATH").map(std::path::PathBuf::from).unwrap_or_default().join("public").join(relative);
+    file.is_file().then_some(file)
 }

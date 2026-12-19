@@ -172,6 +172,7 @@ pub fn scaffold(php_app: &Path, rust_app: &Path, skeleton: &Path, probe: &Probe)
         &mut report,
     )?;
     register_front_door(rust_app)?;
+    yield_public_files(php_app, rust_app)?;
 
     for route in probe.app_routes() {
         if route.uri.contains('?') {
@@ -453,6 +454,16 @@ fn front_door_routes(units: &[Unit]) -> String {
     code
 }
 
+fn yield_public_files(php_app: &Path, rust_app: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(rust_app.join("public"))? {
+        let path = entry?.path();
+        if path.is_file() && path.file_name().is_some_and(|name| php_app.join("public").join(name).is_file()) {
+            std::fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
 fn register_front_door(rust_app: &Path) -> Result<()> {
     let app = rust_app.join("src/app.rs");
     let code = std::fs::read_to_string(&app)?;
@@ -463,6 +474,12 @@ fn register_front_door(rust_app: &Path) -> Result<()> {
         };
         let line = format!("{}\n{}.routes(routes::front_door::routes)", &found[0], &found[1]);
         std::fs::write(&app, code.replacen(&found[0], &line, 1))?;
+    }
+    let code = std::fs::read_to_string(&app)?;
+    let anchor = ".with_middleware(|middleware, _| {\n";
+    if !code.contains("crate::http::front_door::root") && code.contains(anchor) {
+        let line = format!("{anchor}            middleware.prepend(crate::http::front_door::root);\n");
+        std::fs::write(&app, code.replacen(anchor, &line, 1))?;
     }
     let mods = rust_app.join("src/routes/mod.rs");
     let code = std::fs::read_to_string(&mods)?;
