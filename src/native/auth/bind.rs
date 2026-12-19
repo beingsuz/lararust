@@ -255,7 +255,8 @@ impl Lower<'_> {
             ("App", "setLocale", [locale]) => {
                 let locale = self.expr(&locale.value)?;
                 match locale.ty {
-                    Ty::Str | Ty::StrRef => Ok(Val::new(format!("crate::support::set_locale(&{})", locale.code), Ty::Unit)),
+                    Ty::Str => Ok(Val::new(format!("crate::support::set_locale(&{})", locale.code), Ty::Unit)),
+                    Ty::StrRef => Ok(Val::new(format!("crate::support::set_locale({})", locale.code), Ty::Unit)),
                     Ty::Opt(inner) if *inner == Ty::Str => Ok(Val::new(format!("crate::support::set_locale({}.as_deref().unwrap_or_default())", locale.code), Ty::Unit)),
                     other => Err(Gap::Untyped(format!("{other:?} passed to App::setLocale()"))),
                 }

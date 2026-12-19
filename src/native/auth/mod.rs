@@ -634,9 +634,9 @@ mod tests {
 
     #[test]
     fn skips_a_body_with_an_unbound_facade() {
-        let php = "<?php\nclass SetLocale {\n    public function execute(): void\n    {\n        App::setLocale('en');\n    }\n}\n";
+        let php = "<?php\nclass Boot {\n    public function execute(): void\n    {\n        App::environment('local');\n    }\n}\n";
         let gap = lowered(php, "execute", Kind::Action).expect_err("skipped");
-        assert_eq!(gap.detail(), "App::setLocale()");
+        assert_eq!(gap.detail(), "App::environment()");
     }
 
     #[test]
