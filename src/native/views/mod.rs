@@ -11,7 +11,7 @@ mod helpers;
 mod inventory;
 mod mail;
 pub(crate) mod notify;
-mod write;
+pub(crate) mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

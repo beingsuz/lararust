@@ -831,7 +831,8 @@ impl<'a> Ctx<'a> {
             return Err(Gap::Unsupported("try with several catch clauses".into()));
         };
         let broad = types.iter().all(|t| matches!(t.rsplit('\\').next().unwrap_or(t), "Exception" | "Throwable" | "Error"));
-        if !broad {
+        let display = types.iter().all(|t| t.rsplit('\\').next() == Some("DisplayException"));
+        if !broad && !display {
             return Err(Gap::Unsupported(format!("catching only {}", types.join("|"))));
         }
         if body.iter().any(|s| matches!(s, Stmt::Return(_)) || matches!(s, Stmt::Expr(Expr::Assign(t, _)) if matches!(&**t, Expr::Var(v) if self.lookup(v).is_none()))) {
@@ -863,6 +864,15 @@ impl<'a> Ctx<'a> {
         };
         let handler = self.block(handler);
         self.scopes.pop();
+        if display {
+            let error = if binding == "_" { "error".to_owned() } else { binding.clone() };
+            let handler = handler?;
+            let handler = handler.trim_start_matches('{').trim_end_matches('}').trim_end();
+            return Ok(vec![
+                attempt,
+                format!("if let Err({error}) = attempt {{\n    if {error}.downcast_ref::<crate::support::DisplayException>().is_none() {{\n        return Err({error});\n    }}{handler}\n}}"),
+            ]);
+        }
         Ok(vec![attempt, format!("if let Err({binding}) = attempt {}", handler?)])
     }
 
@@ -1269,7 +1279,7 @@ impl<'a> Ctx<'a> {
     fn guard(&mut self, stmt: &Stmt, rest: &[Stmt]) -> Lowered<Option<String>> {
         let Stmt::If(arms, None) = stmt else { return Ok(None) };
         let [(cond, body)] = arms.as_slice() else { return Ok(None) };
-        let [Stmt::Return(_)] = body.as_slice() else { return Ok(None) };
+        let Some(Stmt::Return(_)) = body.last() else { return Ok(None) };
         let tested = match cond {
             Expr::Unary(op, inner) if op == "!" => Some(&**inner),
             Expr::Call(f, args) if f == "is_null" && args.len() == 1 => Some(&args[0].value),
@@ -1285,9 +1295,11 @@ impl<'a> Ctx<'a> {
         {
             let model = (**model).clone();
             self.depth += 1;
-            let ret = self.stmt(&body[0], false);
+            self.scopes.push(BTreeMap::new());
+            let ret = self.body(body);
+            self.scopes.pop();
             self.depth -= 1;
-            let ret = ret?.join(" ");
+            let ret = ret?.join("\n    ");
             let name = local.code.clone();
             self.declare(var, V::place(name.clone(), model));
             return Ok(Some(format!("let Some({name}) = {name} else {{\n    {ret}\n}};")));
@@ -1320,7 +1332,7 @@ impl<'a> Ctx<'a> {
             },
             _ => return Ok(None),
         };
-        if self.is_static || rest.is_empty() {
+        if self.is_static || rest.is_empty() || body.len() != 1 {
             return Ok(None);
         }
         let Some((rust, Ty::Opt(inner))) = self.model.field(&field) else { return Ok(None) };
@@ -2732,7 +2744,7 @@ impl<'a> Ctx<'a> {
                 "first" => Ty::Opt(Box::new(Ty::Model(model.to_owned()))),
                 "first_or_fail" => Ty::Model(model.to_owned()),
                 "get" => Ty::Models(model.to_owned()),
-                "count" => Ty::Int("u64"),
+                "count" | "delete" => Ty::Int("u64"),
                 _ => Ty::Bool,
             };
             let sep = if builder.code.contains('\n') { "\n    ." } else { "." };
@@ -2940,6 +2952,9 @@ impl<'a> Ctx<'a> {
                 }
                 self.refine_param(&value.value, &ty);
                 let v = self.expr(&value.value, Some(ty.base()))?;
+                if matches!(ty.base(), Ty::Ulid | Ty::Uuid) && matches!(v.ty.base(), Ty::Str | Ty::StrRef) {
+                    return Ok(format!("laravel::db::col({}).{method}({})", rust_string(&column), v.borrowed()));
+                }
                 let v = self.column_value(v, &ty, &column)?;
                 Ok(format!("{col}.{method}({v})"))
             }

@@ -204,6 +204,7 @@ pub const ELOQUENT_TERMINALS: &[(&str, &str)] = &[
     ("count", "count"),
     ("exists", "exists"),
     ("doesntExist", "exists"),
+    ("delete", "delete"),
 ];
 
 pub const FRAMEWORK_HOOKS: &[&str] = &[

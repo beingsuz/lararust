@@ -280,6 +280,10 @@ fn session(ctx: &mut Ctx<'_>, args: &[Arg]) -> Result<V, Gap> {
             let fallback = if *inner == Ty::Str { wrap(&default) } else { format!("{}.map(str::to_owned)", wrap(&default)) };
             value(format!("match {read} {{ Some(v) => v, None => {fallback}.unwrap_or_default() }}"), Ty::Str)
         }
+        Ty::Str | Ty::StrRef if default.code.contains(".await") => {
+            let fallback = if default.ty == Ty::Str { default.code.clone() } else { format!("{}.to_owned()", wrap(&default)) };
+            value(format!("match {read} {{ Some(v) => v, None => {fallback} }}"), Ty::Str)
+        }
         Ty::Str | Ty::StrRef => value(format!("{read}.unwrap_or_else(|| {}.to_owned())", wrap(&default)), Ty::Str),
         other => return Err(Gap::Untyped(format!("session() default of {other}"))),
     })

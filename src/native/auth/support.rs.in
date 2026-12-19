@@ -94,7 +94,7 @@ fn auth_logout(session: &Session) {
 #[derive(Clone, Default)]
 struct QueuedCookies(Arc<Mutex<Vec<Cookie>>>);
 
-fn queue_cookie(request: &Request, cookie: impl Into<Cookie>) -> laravel::Result<()> {
+pub(crate) fn queue_cookie(request: &Request, cookie: impl Into<Cookie>) -> laravel::Result<()> {
     let queued = request
         .extension::<QueuedCookies>()
         .ok_or_else(|| laravel::Error::msg("queueing a cookie needs crate::auth::queue_cookies in the web group"))?;

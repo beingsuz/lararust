@@ -107,7 +107,7 @@ fn dependencies(rust_app: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_lang(php_app: &Path, rust_app: &Path) -> Result<Vec<String>> {
+pub(crate) fn write_lang(php_app: &Path, rust_app: &Path) -> Result<Vec<String>> {
     let mut notes = Vec::new();
     let dir = php_app.join("lang");
     let out = rust_app.join("lang");

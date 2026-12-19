@@ -93,6 +93,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     clock::write(php_app, rust_app, rust_app.join("src/settings.rs").exists())?;
     let tables_code = config_tables(php_app, &mut schema);
     write_support(rust_app, &tables_code)?;
+    views::write::write_lang(php_app, rust_app)?;
     let mut report = Report::default();
     write_enums(&schema, rust_app, &mut report)?;
     *report.dir_totals.entry("app/Enums".into()).or_default() += 0;
@@ -119,7 +120,13 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         }
     }
     let taken: BTreeSet<String> = schema.models.keys().chain(schema.enums.keys()).cloned().collect();
-    let apps = classes::load(php_app, &taken);
+    let apps: Vec<_> = classes::load(php_app, &taken)
+        .into_iter()
+        .map(|mut app| {
+            app.class = cart::guards::rewrite(app.class);
+            app
+        })
+        .collect();
     let (apps, bases) = extensions::split_bases(apps);
     let mut exts = extensions::load(php_app);
     extensions::register(&mut schema, &exts, &probe.routes, php_app);
@@ -605,7 +612,7 @@ fn ensure_indexmap(rust_app: &Path) -> Result<()> {
 }
 
 fn write_support(rust_app: &Path, tables: &str) -> Result<()> {
-    std::fs::write(rust_app.join("src/support.rs"), format!("{SUPPORT_RS}\n{}\n{tables}", cart::memo::SUPPORT))?;
+    std::fs::write(rust_app.join("src/support.rs"), format!("{SUPPORT_RS}\n{}\n{tables}", cart::support()))?;
     add_module(rust_app, "support")
 }
 
