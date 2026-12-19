@@ -14,7 +14,7 @@ export LARARUST_PHP="$php" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}"
 mkdir -p "$work"
 
 usage() {
-    echo "usage: verify.sh [all|build|reset|serve|protocol|flows|shop|stack|stop]"
+    echo "usage: verify.sh [all|build|reset|serve|protocol|flows|shop|client|stack|stop]"
     echo "  LW_WORK=$work, ports LW_PHP_PORT=$php_port LW_RUST_PORT=$rust_port LW_BACKEND_PORT=$backend_port"
     echo "  LW_PAYMENTER=$paymenter LW_SCAFFOLD=$scaffold LW_KEEP=1 leaves the servers running"
 }
@@ -153,6 +153,10 @@ shop() {
     done
 }
 
+client() {
+    flow client.js "select id, user_id, currency_code, status from invoices where id > 23 order by id; select invoice_id, price, quantity, description, reference_type from invoice_items where invoice_id > 23 order by id; select user_id, currency_code, amount from credits order by id;" "$verify/db/client.sql"
+}
+
 stack() {
     (cd "$work/rust" && CARGO_TARGET_DIR="$work/target" cargo build --release 2>&1 | grep -E "^(warning|error)" -A7 | tee "$work/build-release.txt")
     : > "$work/stack.txt"
@@ -195,7 +199,7 @@ summary() {
         echo "stack ($work/stack.txt):"
         sed 's/^/  /' "$work/stack.txt"
     fi
-    for f in flow.js flow-native.js flow-expired.js; do
+    for f in flow.js flow-native.js flow-expired.js client.js; do
         echo "browser $f ($work/$f.txt):"
         if grep -q "^steps " "$work/$f.txt"; then
             grep -E "^steps |^database rows" "$work/$f.txt" | sed 's/^/  /'
@@ -206,13 +210,14 @@ summary() {
 }
 
 case "${1:-all}" in
-    all) build; protocol; flows; shop; stack; [ -n "$LW_KEEP" ] || stop; summary ;;
+    all) build; protocol; flows; shop; client; stack; [ -n "$LW_KEEP" ] || stop; summary ;;
     build) build ;;
     reset) reset ;;
     serve) stop; reset; serve ;;
     protocol) protocol; [ -n "$LW_KEEP" ] || stop; summary ;;
     flows) flows; [ -n "$LW_KEEP" ] || stop; summary ;;
     shop) shop; [ -n "$LW_KEEP" ] || stop; summary ;;
+    client) client; [ -n "$LW_KEEP" ] || stop; summary ;;
     stack) stack; [ -n "$LW_KEEP" ] || stop; summary ;;
     stop) stop ;;
     *) usage; exit 1 ;;
