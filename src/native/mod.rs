@@ -1326,7 +1326,16 @@ fn lower_method(
         let mutable = if assigned.contains(&p.php) && written { "mut " } else { "" };
         let ty = if mutable.is_empty() { param_signature_ty(&p.ty, &info.name) } else { signature_ty(&p.ty, &info.name) };
         owned.push(!mutable.is_empty());
-        let used = regex::Regex::new(&format!(r"(^|[^.\w]){}\b", regex::escape(&p.rust))).is_ok_and(|r| r.is_match(&body_code));
+        let captures = regex::Regex::new(r"\{(\w+)").expect("regex");
+        let code_only = regex::Regex::new(r#""(?:[^"\\]|\\.)*""#)
+            .map(|r| {
+                r.replace_all(&body_code, |c: &regex::Captures<'_>| {
+                    captures.captures_iter(&c[0]).map(|m| format!(" {} ", &m[1])).collect::<String>()
+                })
+                .into_owned()
+            })
+            .unwrap_or_else(|_| body_code.clone());
+        let used = regex::Regex::new(&format!(r"(^|[^.\w]){}\b", regex::escape(&p.rust))).is_ok_and(|r| r.is_match(&code_only));
         let name = if used { p.rust.clone() } else { format!("_{}", p.rust.trim_start_matches("r#")) };
         args.push(format!("{mutable}{name}: {ty}"));
     }
