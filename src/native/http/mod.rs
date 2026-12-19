@@ -71,6 +71,7 @@ struct Ctx<'a> {
     guards: BTreeMap<String, Result<Guard, Gap>>,
     authorizers: BTreeMap<String, Authorizer>,
     helpers: BTreeMap<String, Helper>,
+    requests: BTreeMap<String, usize>,
     resources: Resources<'a>,
 }
 
@@ -88,6 +89,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         guards: BTreeMap::new(),
         authorizers: BTreeMap::new(),
         helpers: BTreeMap::new(),
+        requests: BTreeMap::new(),
         resources: Resources::new(&models.schema, &classes, &probe),
     };
     let mut report = Report::default();
@@ -242,6 +244,7 @@ impl Ctx<'_> {
                 values.iter().map(|v| format!(", {v}")).collect::<String>()
             ));
             self.authorizers.entry(authorizer.module.clone()).or_insert(authorizer);
+            self.requests.insert(fqcn.clone(), self.classes.lines(&fqcn));
         }
         let body = method.body.as_slice();
         let (query, ret) = match body {
@@ -521,6 +524,9 @@ fn write(rust_app: &Path, state: &State, ctx: &Ctx<'_>, generated: &BTreeMap<Str
         }
         files.push(("src/http/requests.rs".into(), code));
         modules.push("requests");
+    }
+    for (fqcn, lines) in &ctx.requests {
+        report.php_inputs.push((fqcn.clone(), *lines));
     }
     if !ctx.helpers.is_empty() {
         let code: Vec<String> = ctx.helpers.values().map(|h| h.code.clone()).collect();

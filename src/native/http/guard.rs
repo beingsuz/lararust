@@ -526,7 +526,7 @@ pub fn middleware(schema: &Schema, classes: &Classes, fqcn: &str) -> Lowered<Gua
         tail.iter().map(|t| format!("    {t}\n")).collect::<String>(),
         inits.join(", ")
     );
-    Ok(Guard { module: function.clone(), function, name, attrs, code, php_lines: method.lines })
+    Ok(Guard { module: function.clone(), function, name, attrs, code, php_lines: classes.lines(fqcn) })
 }
 
 pub struct Authorizer {
@@ -596,6 +596,7 @@ pub fn authorizer(schema: &Schema, classes: &Classes, guard: &Guard, fqcn: &str)
         done.push(name);
     }
     let code = format!("pub mod {module} {{{code}}}\n");
+    let php_lines = php_lines.max(classes.lines(&owner));
     Ok(Authorizer { module, props, code, php_lines })
 }
 
@@ -633,7 +634,7 @@ pub fn includes_helper(schema: &Schema, classes: &Classes, guard: &Guard, owner:
         ident(&param.name),
         out.join("\n    ")
     );
-    Ok(Helper { name, code, php_lines: method.lines })
+    Ok(Helper { name, code, php_lines: classes.lines(owner) })
 }
 
 fn collect_consts(body: &[Stmt], found: &mut dyn FnMut(&str)) {

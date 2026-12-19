@@ -85,18 +85,23 @@ impl<'a> Resources<'a> {
     }
 
     pub fn code(&self) -> String {
-        let mut code = String::from(
-            "use laravel::prelude::*;\n\nuse crate::http::json_api::{Attribute as _, Fields, Flag, Number, Rendered, Resource, Scaled, has, keyed, nested};\n",
-        );
-        for node in self.nodes.values() {
-            code.push('\n');
-            code.push_str(node);
+        let mut body = String::new();
+        for item in self.nodes.values().chain(self.leaves.values()) {
+            body.push('\n');
+            body.push_str(item);
         }
-        for leaf in self.leaves.values() {
-            code.push('\n');
-            code.push_str(leaf);
-        }
-        code
+        let models: std::collections::BTreeSet<&str> = self.shapes.values().map(|s| s.model.as_str()).collect();
+        let support: Vec<&str> = [("Attribute as _", ".attribute()"), ("Fields", "Fields"), ("Flag", "Flag("), ("Number", "Number"), ("Rendered", "Rendered"), ("Resource", "Resource<"), ("Scaled", "Scaled"), ("has", "has("), ("keyed", "keyed("), ("nested", "nested(")]
+            .into_iter()
+            .filter(|(_, needle)| body.contains(needle))
+            .map(|(name, _)| name)
+            .collect();
+        let prelude = if body.contains(".load(") { "use laravel::prelude::*;\n\n" } else { "" };
+        format!(
+            "{prelude}use crate::http::json_api::{{{}}};\nuse crate::models::{{{}}};\n{body}",
+            support.join(", "),
+            models.into_iter().collect::<Vec<_>>().join(", ")
+        )
     }
 
     pub fn fallible(&self, name: &str) -> bool {
@@ -144,7 +149,7 @@ impl<'a> Resources<'a> {
         let kind = camel(&self.table(model)?);
         let leaf = snake(class.name.strip_suffix("Resource").unwrap_or(&class.name));
         let mut lines = vec![
-            format!("pub fn {leaf}<'f>(model: &crate::models::{model}, fields: &'f Fields) -> Resource<'f> {{"),
+            format!("pub fn {leaf}<'f>(model: &{model}, fields: &'f Fields) -> Resource<'f> {{"),
             format!("    let mut resource = Resource::new({}, &model.{}, fields);", rust_string(&kind), self.key_field(info)?),
             "    resource".to_owned(),
         ];
@@ -194,10 +199,7 @@ impl<'a> Resources<'a> {
             None => None,
             Some(method) => Some(meta_shape(&method.body).ok_or_else(|| Gap::Unsupported(format!("{}::toMeta shape", class.name)))?),
         };
-        let mut php_lines = class.methods.iter().map(|m| m.lines).sum::<usize>() + attributes.len() + relationships.len() + 2;
-        if php_lines == 0 {
-            php_lines = 1;
-        }
+        let php_lines = self.classes.lines(fqcn);
         self.php_lines.insert(fqcn.to_owned(), php_lines);
         self.leaves.insert(leaf.clone(), lines.join("\n"));
         self.shapes.insert(
@@ -432,13 +434,13 @@ impl<'a> Resources<'a> {
                                 format!("next.load(std::slice::from_mut(&mut *model.{rel})).await?;")
                             };
                             load.push(format!(
-                                "        if let Some(next) = &self.{field} {{\n            models.load(crate::models::{model}::{rel}).await?;\n            for model in models.iter_mut() {{\n                {step}\n            }}\n        }}"
+                                "        if let Some(next) = &self.{field} {{\n            models.load({model}::{rel}).await?;\n            for model in models.iter_mut() {{\n                {step}\n            }}\n        }}"
                             ));
                         }
                         None => {
                             fields.push(format!("    pub {field}: bool,"));
                             parse.push(format!("            {field}: has(paths, {}),", rust_string(name)));
-                            load.push(format!("        if self.{field} {{\n            models.load(crate::models::{model}::{rel}).await?;\n        }}"));
+                            load.push(format!("        if self.{field} {{ models.load({model}::{rel}).await?; }}"));
                         }
                     }
                 }
@@ -478,7 +480,7 @@ impl<'a> Resources<'a> {
                 format!("Some({})", wrap(item.0, one))
             };
             let method = if *many { "many" } else { "one" };
-            render.push(format!("        {guard} {{\n            resource.{method}({}, {value});\n        }}", rust_string(name)));
+            render.push(format!("        {guard} {{ resource.{method}({}, {value}); }}", rust_string(name)));
         }
         if let Some(meta) = &shape.meta {
             let loaded = node.children.iter().find(|(n, _)| *n == meta.relation);
@@ -521,7 +523,7 @@ impl<'a> Resources<'a> {
         let done = if node.fallible { "Ok(resource.render())" } else { "resource.render()" };
         let name = &node.name;
         let code = format!(
-            "pub struct {name} {{\n{}\n}}\n\nimpl {name} {{\n    pub fn parse(paths: &[String]) -> Self {{\n        {name} {{\n{}\n        }}\n    }}\n{forwards}\n    pub async fn load(&self, models: &mut [crate::models::{model}]) -> laravel::Result<()> {{\n{}\n        Ok(())\n    }}\n\n    pub fn render(&self, model: &crate::models::{model}, fields: &Fields) -> {ret} {{\n        let mut resource = {}(model, fields);\n{}\n        {done}\n    }}\n}}\n",
+            "pub struct {name} {{\n{}\n}}\n\nimpl {name} {{\n    pub fn parse(paths: &[String]) -> Self {{\n        {name} {{\n{}\n        }}\n    }}\n{forwards}\n    pub async fn load(&self, models: &mut [{model}]) -> laravel::Result<()> {{\n{}\n        Ok(())\n    }}\n\n    pub fn render(&self, model: &{model}, fields: &Fields) -> {ret} {{\n        let mut resource = {}(model, fields);\n{}\n        {done}\n    }}\n}}\n",
             fields.join("\n"),
             parse.join("\n"),
             load.join("\n"),

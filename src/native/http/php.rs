@@ -28,6 +28,14 @@ impl Classes {
         class
     }
 
+    pub fn lines(&self, fqcn: &str) -> usize {
+        fqcn.trim_start_matches('\\')
+            .strip_prefix("App\\")
+            .map(|rest| self.root.join("app").join(format!("{}.php", rest.replace('\\', "/"))))
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .map_or(0, |source| source.lines().filter(|l| !l.trim().is_empty()).count())
+    }
+
     pub fn chain(&self, fqcn: &str) -> Vec<(String, Class)> {
         let mut out = Vec::new();
         let mut next = Some(fqcn.trim_start_matches('\\').to_owned());
