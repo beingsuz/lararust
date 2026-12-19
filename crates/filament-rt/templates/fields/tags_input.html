@@ -7,7 +7,7 @@ class="fi-sc-component"
 <div data-field-wrapper class="fi-fo-tags-input-wrp fi-fo-field">
 {% include "filament/fields/label.html" %}
 <div class="fi-fo-field-content-col">
-<div aria-label="{{ field.label }}" role="group" x-on:focus-input.stop="$el.querySelector('input')?.focus()" class="fi-fo-tags-input fi-input-wrp{% if field.disabled %} fi-disabled{% endif %}{% if field.error %} fi-invalid{% endif %}">
+<div {% if field.described %}aria-describedby="{{ field.described }}" {% endif %}aria-label="{{ field.label }}" role="group" x-on:focus-input.stop="$el.querySelector('input')?.focus()" class="fi-fo-tags-input fi-input-wrp{% if field.disabled %} fi-disabled{% endif %}">
 <div class="fi-input-wrp-content-ctn">
 <div
 x-data="{ isLoading: true }"
@@ -47,7 +47,7 @@ tagAddedMessage: 'Added: :tag',
 tagRemovedMessage: 'Removed: :tag',
 })"
 class="fi-async-component-content" >
-<input autocomplete="off" {% if field.disabled %}disabled="disabled" {% endif %}id="{{ field.key }}" list="{{ field.key }}-suggestions" {% if field.placeholder %}placeholder="{{ field.placeholder }}" {% endif %}type="text" x-bind="input" class="fi-input" />
+<input {% if field.described %}aria-describedby="{{ field.described }}" {% endif %}autocomplete="off" {% if field.disabled %}disabled="disabled" {% endif %}id="{{ field.key }}" list="{{ field.key }}-suggestions" {% if field.placeholder %}placeholder="{{ field.placeholder }}" {% endif %}type="text" x-bind="input" class="fi-input" />
 <div x-ref="liveRegion" aria-live="polite" class="fi-sr-only"></div>
 <datalist id="{{ field.key }}-suggestions">
 </datalist>

@@ -74,6 +74,7 @@ class Client:
 
 def scrub(s):
     s = s.replace(PHP, "BASE").replace(RUST, "BASE")
+    s = s.replace(PHP.replace("/", "\\/"), "BASE").replace(RUST.replace("/", "\\/"), "BASE")
     s = re.sub(r'[0-9a-f]{8}:(/?)[A-Za-z0-9]{40}\.bin', r'SIG:\1TMP.bin', s)
     s = re.sub(r'[A-Za-z0-9]{40}\.bin', 'TMP.bin', s)
     s = re.sub(r'expires=\d+', 'expires=E', s)
@@ -126,7 +127,7 @@ def norm(value):
         for k, v in value.items():
             if k.startswith("filament") or k == "checksum":
                 continue
-            if k == "id" and isinstance(v, str):
+            if k in ("id", "livewireId") and isinstance(v, str):
                 v = "ID"
             if k == "origin":
                 v = "ORIGIN"

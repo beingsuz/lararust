@@ -7,8 +7,8 @@ class="fi-ac fi-align-start" wire:key="{{ id }}.header-actions.{{ header_actions
 </a>
 {% else %}<button x-bind:id="$id('key-bindings')"
 {% if action.key_binding %}x-mousetrap.global.{{ action.key_binding }}="document.getElementById($el.id)?.click()"
-{% endif %}type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" class="fi-ac-btn-action fi-btn fi-size-md fi-color fi-color-{{ action.color }} fi-bg-color-600 hover:fi-bg-color-500 dark:fi-bg-color-600 dark:hover:fi-bg-color-500 fi-text-color-0 hover:fi-text-color-0 dark:fi-text-color-0 dark:hover:fi-text-color-0" wire:click="{{ action.click }}">
-<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" wire:loading.class.delay.default="fi-loading" wire:target="{{ action.click }}" class="fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default"></svg>
+{% endif %}type="button" wire:loading.attr="aria-disabled" wire:loading.class="fi-disabled" class="fi-ac-btn-action fi-btn fi-size-md fi-color fi-color-{{ action.color }} fi-bg-color-600 hover:fi-bg-color-500 dark:fi-bg-color-600 dark:hover:fi-bg-color-500 fi-text-color-0 hover:fi-text-color-0 dark:fi-text-color-0 dark:hover:fi-text-color-0" wire:click="{{ action.click | safe }}">
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" wire:loading.class.delay.default="fi-loading" wire:target="{{ action.click | safe }}" class="fi-icon fi-loading-indicator fi-size-md fi-loading-indicator-default"></svg>
 {{ action.label }}
 </button>
 {% endif %}{% endfor %}</div>

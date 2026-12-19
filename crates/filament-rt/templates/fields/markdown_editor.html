@@ -33,7 +33,7 @@ class="fi-async-component-loading"
 </span>
 </div>
 </div>
-<div hidden data-field-accessibility ></div>
+<div hidden data-field-accessibility{% if field.described %} aria-describedby="{{ field.described }}"{% endif %}{% if field.error %} aria-invalid="true"{% endif %}></div>
 <div
 aria-labelledby="{{ field.key }}-label"
 id="{{ field.key }}"
