@@ -60,8 +60,9 @@ pub fn discover(php_app: &Path) -> Discovered {
 fn icons(php_app: &Path, lib: &Library) -> BTreeMap<String, String> {
     let dir = php_app.join("vendor/andreiio/blade-remix-icon/resources/svg");
     let mut out = BTreeMap::new();
-    for view in lib.files.keys().chain(lib.sources.keys()) {
-        let Some(source) = lib.source(view) else { continue };
+    let navigation = std::fs::read_to_string(php_app.join("app/Classes/Navigation.php")).unwrap_or_default().replace("'ri-", "<x-ri-");
+    let sources = lib.files.keys().chain(lib.sources.keys()).filter_map(|view| lib.source(view)).chain(std::iter::once(navigation));
+    for source in sources {
         for (i, _) in source.match_indices("<x-ri-") {
             let name: String = source[i + 6..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
             let key = format!("icons.ri.{name}");

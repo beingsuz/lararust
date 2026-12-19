@@ -111,7 +111,7 @@ impl Converter<'_, '_> {
                     }
                     return Err(Gap::Unsupported(format!("unbalanced </x-{name}>")));
                 }
-                Token::Livewire(tag) => return Err(Gap::Unsupported(format!("Livewire component {}", tag.split_whitespace().next().unwrap_or(&tag)))),
+                Token::Livewire(tag) => out.push_str(&self.livewire_tag(&tag)?),
             }
         }
         Ok((out, None))
@@ -289,6 +289,52 @@ impl Converter<'_, '_> {
                 ))
             }
             "props" => Ok(String::new()),
+            "auth" | "guest" => {
+                let test = self.env.auth(if name == "auth" { "check" } else { "guest" })?;
+                let end = format!("end{name}");
+                let (body, term) = self.block(c, &["else", end.as_str()])?;
+                let mut out = format!("{{% if {} %}}{body}", test.code);
+                let mut term = term;
+                if term.as_deref() == Some("else") {
+                    c.i += 1;
+                    let (otherwise, t) = self.block(c, &[end.as_str()])?;
+                    out.push_str(&format!("{{% else %}}{otherwise}"));
+                    term = t;
+                }
+                if term.is_none() {
+                    return Err(Gap::Unsupported(format!("missing @{end}")));
+                }
+                c.i += 1;
+                out.push_str("{% endif %}");
+                Ok(out)
+            }
+            "livewirestyles" => Ok("{{ livewire_styles() }}".into()),
+            "livewirescripts" => Ok("{{ livewire_scripts() }}".into()),
+            "livewirescriptconfig" => Ok("{{ livewire_script_config() }}".into()),
+            "livewire" => {
+                let call = call_args(args.unwrap_or_default())?;
+                let mut parts = Vec::new();
+                for (i, a) in call.iter().enumerate() {
+                    match (&a.value, i) {
+                        (Expr::Array(items), 1) => {
+                            for (k, v) in items {
+                                let Some(Expr::Str(k)) = k else { return Err(Gap::Unsupported("@livewire data without string keys".into())) };
+                                parts.push(format!("{}={}", crate::naming::snake(k), self.env.expr(v)?.code));
+                            }
+                        }
+                        (value, _) => parts.push(self.env.expr(value)?.code),
+                    }
+                }
+                Ok(format!("{{{{ livewire({}) }}}}", parts.join(", ")))
+            }
+            "vite" => {
+                let call = call_args(args.unwrap_or_default())?;
+                let mut parts = Vec::new();
+                for a in &call {
+                    parts.push(self.env.expr(&a.value)?.code);
+                }
+                Ok(format!("{{{{ theme_vite({}) }}}}", parts.join(", ")))
+            }
             "lang" => {
                 let e = parse(&format!("__({})", args.unwrap_or_default()))?;
                 let v = self.env.expr(&e)?;
@@ -458,6 +504,28 @@ impl Converter<'_, '_> {
         };
         self.blocks.push(format!("{{% block {block} %}}{body}{{% endblock %}}"));
         Ok(String::new())
+    }
+}
+
+impl Converter<'_, '_> {
+    fn livewire_tag(&mut self, tag: &str) -> Result<String, Gap> {
+        let inner = tag.trim_start_matches("<livewire:");
+        let name: String = inner.chars().take_while(|c| !c.is_whitespace() && *c != '/' && *c != '>').collect();
+        let (attrs, _, _) = blade::attributes(&inner[name.len()..]).ok_or_else(|| Gap::Unsupported(format!("<livewire:{name}> attributes")))?;
+        let mut parts = vec![string(&name)];
+        for attr in attrs {
+            let value = match &attr.value {
+                blade::AttrValue::Bound(php) => self.env.php(php)?.code,
+                blade::AttrValue::Text(pieces) => match pieces.as_slice() {
+                    [blade::Piece::Text(t)] => string(t),
+                    _ => return Err(Gap::Unsupported(format!("<livewire:{name}> attribute with echoes"))),
+                },
+                blade::AttrValue::Bare => "true".into(),
+                blade::AttrValue::Spread(_) => return Err(Gap::Unsupported(format!("<livewire:{name}> attribute spread"))),
+            };
+            parts.push(format!("{}={value}", crate::naming::snake(&attr.name.replace(['-', ':', '.'], "_"))));
+        }
+        Ok(format!("{{{{ livewire({}) }}}}", parts.join(", ")))
     }
 }
 

@@ -235,7 +235,7 @@ pub fn balanced(text: &str) -> Option<usize> {
     None
 }
 
-fn attributes(text: &str) -> Option<(Vec<Attr>, usize, bool)> {
+pub fn attributes(text: &str) -> Option<(Vec<Attr>, usize, bool)> {
     let bytes: Vec<char> = text.chars().collect();
     let mut offsets = Vec::with_capacity(bytes.len() + 1);
     let mut acc = 0;

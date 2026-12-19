@@ -90,10 +90,12 @@ fn free_vars(source: &str) -> BTreeSet<String> {
     out
 }
 
+const AMBIENT_ROOTS: &[&str] = &["settings", "ambient"];
+
 impl Converter<'_, '_> {
     pub(super) fn component(&mut self, c: &mut Cursor, name: &str, attrs: &[Attr], open: bool) -> Result<String, Gap> {
         if name == "dynamic-component" {
-            return Err(Gap::Unsupported("<x-dynamic-component>".into()));
+            return self.dynamic_icon(attrs);
         }
         let component = self.lib.component(name)?;
         let mut slots: Vec<(String, String)> = Vec::new();
@@ -217,13 +219,15 @@ impl Converter<'_, '_> {
     }
 
     fn hide_roots(&mut self) -> BTreeMap<String, usize> {
-        let keep: BTreeMap<String, usize> = self.env.tree.roots.iter().filter(|(k, _)| *k == "settings").map(|(k, v)| (k.clone(), *v)).collect();
+        let keep: BTreeMap<String, usize> = self.env.tree.roots.iter().filter(|(k, _)| AMBIENT_ROOTS.contains(&k.as_str())).map(|(k, v)| (k.clone(), *v)).collect();
         std::mem::replace(&mut self.env.tree.roots, keep)
     }
 
     fn restore_roots(&mut self, mut saved: BTreeMap<String, usize>) {
-        if let Some(settings) = self.env.tree.roots.get("settings").copied() {
-            saved.insert("settings".into(), settings);
+        for root in AMBIENT_ROOTS {
+            if let Some(id) = self.env.tree.roots.get(*root).copied() {
+                saved.insert((*root).into(), id);
+            }
         }
         self.env.tree.roots = saved;
     }
@@ -298,6 +302,33 @@ impl Converter<'_, '_> {
                 _ => return Err(Gap::Unsupported("component without a closing tag".into())),
             }
         }
+    }
+
+    fn dynamic_icon(&mut self, attrs: &[Attr]) -> Result<String, Gap> {
+        let mut target = None;
+        let mut pairs = Vec::new();
+        let mut class = None;
+        for attr in attrs {
+            match (&attr.name[..], &attr.value) {
+                ("component", AttrValue::Bound(php)) => target = Some(self.env.php(php)?),
+                (name, AttrValue::Text(pieces)) => {
+                    let value = format!("{}: {}", string(name), self.attr_text(pieces)?);
+                    if name == "class" { class = Some(value) } else { pairs.push(value) }
+                }
+                (name, AttrValue::Bound(php)) => {
+                    let value = format!("{}: {}", string(name), self.env.php(php)?.code);
+                    if name == "class" { class = Some(value) } else { pairs.push(value) }
+                }
+                _ => return Err(Gap::Unsupported("<x-dynamic-component> attribute".into())),
+            }
+        }
+        pairs.extend(class);
+        let target = target.ok_or_else(|| Gap::Unsupported("<x-dynamic-component> without :component".into()))?;
+        Ok(format!(
+            "{{% with slot=\"\", attrs=attributes({{{}}}) %}}{{% include \"icons.ri.\" ~ {}[3:] %}}{{% endwith %}}",
+            pairs.join(", "),
+            target.wrapped()
+        ))
     }
 }
 
