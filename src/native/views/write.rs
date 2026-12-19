@@ -21,6 +21,7 @@ pub(super) fn write(rust_app: &Path, php_app: &Path, outputs: &BTreeMap<String, 
     let dir = rust_app.join("src/views");
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("mod.rs"), SUPPORT)?;
+    super::super::livewire::bind_view_seams(rust_app)?;
     std::fs::write(dir.join("stored.rs"), STORED)?;
     std::fs::write(dir.join("notify.rs"), NOTIFY)?;
     std::fs::write(dir.join("ambient.rs"), AMBIENT)?;

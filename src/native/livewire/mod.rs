@@ -277,7 +277,10 @@ fn add_module(rust_app: &Path) -> Result<()> {
     Ok(())
 }
 
-fn bind_view_seams(rust_app: &Path) -> Result<()> {
+pub(crate) fn bind_view_seams(rust_app: &Path) -> Result<()> {
+    if !rust_app.join("src/livewire/mod.rs").exists() {
+        return Ok(());
+    }
     let path = rust_app.join("src/views/mod.rs");
     let Ok(code) = std::fs::read_to_string(&path) else { return Ok(()) };
     let kept: Vec<&str> = code
