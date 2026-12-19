@@ -848,17 +848,19 @@ mod tests {
     }
 
     #[test]
-    fn drops_sends_and_the_locals_only_they_read() {
+    fn routes_sends_to_the_seam_and_drops_locals_only_they_read() {
         let class = class(
-            "public function handle(): void { $data = []; try { $data = Helper::run($this->x); } catch (Exception $e) { } if ($this->notify) { NotificationHelper::sent($data); } }",
+            "public function handle(): void { $data = []; try { $data = Helper::run($this->x); } catch (Exception $e) { } if ($this->notify) { NotificationHelper::sent($this->user, is_array($data) ? $data : []); } }",
         );
         let inv = Inventory::default();
         let mut sends = Vec::new();
         let body = dead_stores(&strip(&class.methods[0].body, &inv, &mut sends));
-        assert_eq!(sends, vec!["NotificationHelper::sent()".to_owned()]);
-        assert_eq!(body.len(), 1);
+        assert_eq!(sends, vec!["NotificationHelper::sent() without 1 untyped argument(s)".to_owned()]);
+        assert_eq!(body.len(), 2);
         let Stmt::Try(inner, _) = &body[0] else { panic!("{body:?}") };
         assert!(matches!(inner.as_slice(), [Stmt::Expr(Expr::Static(c, m, _))] if c == "Helper" && m == "run"));
+        let Stmt::If(arms, None) = &body[1] else { panic!("{body:?}") };
+        assert!(matches!(arms[0].1.as_slice(), [Stmt::Expr(Expr::Call(f, args))] if f == "__send:sent" && args.len() == 1));
     }
 
     #[test]
