@@ -217,6 +217,21 @@ pub fn parse_class(source: &str) -> Option<Class> {
     Some(out)
 }
 
+fn heredoc(raw: &str, nowdoc: bool) -> Expr {
+    let lines: Vec<&str> = raw.lines().collect();
+    let [_, body @ .., closing] = lines.as_slice() else { return Expr::Unsupported("heredoc".into()) };
+    let indent = &closing[..closing.len() - closing.trim_start().len()];
+    let text = body
+        .iter()
+        .map(|line| line.strip_prefix(indent).unwrap_or_else(|| line.trim_start()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !nowdoc && (text.contains('$') || text.contains('\\')) {
+        return Expr::Unsupported("heredoc with interpolation".into());
+    }
+    Expr::Str(text)
+}
+
 fn find_kind<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
     if node.kind() == kind {
         return Some(node);
@@ -522,6 +537,7 @@ impl Reader<'_> {
             },
             "name" | "qualified_name" => Expr::Name(self.text(node)),
             "string" | "encapsed_string" => self.string(node),
+            "nowdoc" | "heredoc" => heredoc(&self.text(node), node.kind() == "nowdoc"),
             "integer" => self
                 .text(node)
                 .replace('_', "")
