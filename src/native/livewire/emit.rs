@@ -446,7 +446,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
                 }
                 let (_, code, ty) = lowered.values.into_iter().next().ok_or_else(|| Gap::Unsupported("view expression".into()))?;
                 let code = if reads.is_empty() { code } else { format!("{{ {} {code} }}", reads.iter().map(|l| l.as_str()).collect::<Vec<_>>().join(" ")) };
-                Ok(owned_lowering(code, ty, false))
+                Ok(null_tolerant(owned_lowering(code, ty, false)))
             }
             Some((var, model)) => {
                 let model_info = env.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
@@ -460,7 +460,7 @@ pub fn component(outer: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
                     return Err(Gap::Unsupported("a view expression that reads the request".into()));
                 }
                 state.borrow_mut().uses.extend(ctx.uses.iter().cloned());
-                Ok(owned_lowering(v.code, v.ty, ctx.ambient_session))
+                Ok(null_tolerant(owned_lowering(v.code, v.ty, ctx.ambient_session)))
             }
         }
     };
@@ -779,6 +779,21 @@ fn bind_records(body: &[Stmt], records: &[Rec]) -> (Vec<Stmt>, Vec<(String, V)>,
 }
 
 const HELD: &str = "__held_record";
+
+fn null_tolerant(lowering: super::super::views::expr::Lowering) -> super::super::views::expr::Lowering {
+    if !lowering.code.contains("laravel::Error::msg(\"Call to a member function ") {
+        return lowering;
+    }
+    let (found, ty) = match lowering.ty {
+        Ty::Opt(inner) => ("found".to_owned(), Ty::Opt(inner)),
+        other => ("Some(found)".to_owned(), Ty::Opt(Box::new(other))),
+    };
+    let code = format!(
+        "match async {{ Ok::<_, laravel::Error>({}) }}.await {{ Ok(found) => {found}, Err(error) if error.to_string().starts_with(\"Call to a member function \") => None, Err(error) => return Err(error) }}",
+        lowering.code
+    );
+    super::super::views::expr::Lowering { code, ty, session: lowering.session }
+}
 
 fn owned_lowering(code: String, ty: Ty, session: bool) -> super::super::views::expr::Lowering {
     let (code, ty) = match ty {
