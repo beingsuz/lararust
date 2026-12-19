@@ -1,0 +1,2016 @@
+[
+ {
+  "name": "api /api/v1/admin/categories",
+  "method": "GET",
+  "path": "/api/v1/admin/categories",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?per_page=1&page=2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?per_page=1&page=2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?sort=-name full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?sort=-name",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?filter[name]=os full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?filter[name]=os",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?include=bogus full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?include=bogus",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories/1 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories/2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories/999 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories/999",
+  "method": "GET",
+  "path": "/api/v1/admin/categories/999",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?include=products.plans.prices full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?include=products.plans.prices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories/1?include=products.plans.prices full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories/1?include=products.plans.prices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?include=parent full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?include=parent",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories/1?include=parent full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories/1?include=parent",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?include=children full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?include=children",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories/1?include=children full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories/1?include=children",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?include=products.plans.prices,parent,children full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?include=products.plans.prices,parent,children",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories/2?include=products.plans.prices,parent,children full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories/2?include=products.plans.prices,parent,children",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?include=products.plans.prices partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?include=products.plans.prices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits",
+  "method": "GET",
+  "path": "/api/v1/admin/credits",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits?per_page=1&page=2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits?per_page=1&page=2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits?sort=-currency_code full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits?sort=-currency_code",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits?filter[currency_code]=us full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits?filter[currency_code]=us",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits?include=bogus full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits?include=bogus",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits/1 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits/2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits/999 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits/999",
+  "method": "GET",
+  "path": "/api/v1/admin/credits/999",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits/1?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits/1?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits/2?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits/2?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/credits?include=user partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/credits?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users",
+  "method": "GET",
+  "path": "/api/v1/admin/users",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?per_page=1&page=2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?per_page=1&page=2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?sort=-email full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?sort=-email",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?filter[email]=bob full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?filter[email]=bob",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?include=bogus full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?include=bogus",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users/1 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users/2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users/999 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users/999",
+  "method": "GET",
+  "path": "/api/v1/admin/users/999",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?include=properties full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?include=properties",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users/1?include=properties full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users/1?include=properties",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?include=orders full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?include=orders",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users/1?include=orders full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users/1?include=orders",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?include=services full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?include=services",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users/1?include=services full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users/1?include=services",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?include=invoices full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?include=invoices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users/1?include=invoices full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users/1?include=invoices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?include=tickets full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?include=tickets",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users/1?include=tickets full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users/1?include=tickets",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?include=credits full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?include=credits",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users/1?include=credits full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users/1?include=credits",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?include=role full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?include=role",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users/1?include=role full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users/1?include=role",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?include=properties,orders,services,invoices,tickets,credits,role full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?include=properties,orders,services,invoices,tickets,credits,role",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users/2?include=properties,orders,services,invoices,tickets,credits,role full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users/2?include=properties,orders,services,invoices,tickets,credits,role",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/users?include=properties partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/users?include=properties",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products",
+  "method": "GET",
+  "path": "/api/v1/admin/products",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products?per_page=1&page=2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products?per_page=1&page=2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products?sort=-stock full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products?sort=-stock",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products?filter[slug]=vps full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products?filter[slug]=vps",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products?include=bogus full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products?include=bogus",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products/1 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products/2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products/999 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products/999",
+  "method": "GET",
+  "path": "/api/v1/admin/products/999",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products?include=category full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products?include=category",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products/1?include=category full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products/1?include=category",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products?include=plans.prices full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products?include=plans.prices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products/1?include=plans.prices full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products/1?include=plans.prices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products?include=services full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products?include=services",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products/1?include=services full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products/1?include=services",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products?include=category,plans.prices,services full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products?include=category,plans.prices,services",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products/2?include=category,plans.prices,services full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products/2?include=category,plans.prices,services",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/products?include=category partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/products?include=category",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services",
+  "method": "GET",
+  "path": "/api/v1/admin/services",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services?per_page=1&page=2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services?per_page=1&page=2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services?sort=-status full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services?sort=-status",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services?filter[status]=act full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services?filter[status]=act",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services?include=bogus full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services?include=bogus",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services/1 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services/2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services/999 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services/999",
+  "method": "GET",
+  "path": "/api/v1/admin/services/999",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services?include=order full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services?include=order",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services/1?include=order full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services/1?include=order",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services?include=coupon full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services?include=coupon",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services/1?include=coupon full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services/1?include=coupon",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services/1?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services/1?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services?include=product full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services?include=product",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services/1?include=product full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services/1?include=product",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services?include=invoices full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services?include=invoices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services/1?include=invoices full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services/1?include=invoices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services?include=properties full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services?include=properties",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services/1?include=properties full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services/1?include=properties",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services?include=order,coupon,user,product,invoices,properties full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services?include=order,coupon,user,product,invoices,properties",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services/2?include=order,coupon,user,product,invoices,properties full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services/2?include=order,coupon,user,product,invoices,properties",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/services?include=order partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/services?include=order",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders",
+  "method": "GET",
+  "path": "/api/v1/admin/orders",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders?per_page=1&page=2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders?per_page=1&page=2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders?sort=-id full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders?sort=-id",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders?filter[currency_code]=eur full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders?filter[currency_code]=eur",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders?include=bogus full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders?include=bogus",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders/1 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders/2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders/999 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders/999",
+  "method": "GET",
+  "path": "/api/v1/admin/orders/999",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders?include=services full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders?include=services",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders/1?include=services full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders/1?include=services",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders/1?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders/1?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders?include=services,user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders?include=services,user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders/2?include=services,user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders/2?include=services,user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/orders?include=services partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/orders?include=services",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices?per_page=1&page=2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices?per_page=1&page=2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices?sort=-currency_code full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices?sort=-currency_code",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices?filter[status]=pai full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices?filter[status]=pai",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices?include=bogus full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices?include=bogus",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices/1 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices/2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices/999 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices/999",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices/999",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices?include=items full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices?include=items",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices/1?include=items full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices/1?include=items",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices/1?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices/1?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices?include=items,user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices?include=items,user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices/2?include=items,user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices/2?include=items,user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoices?include=items partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoices?include=items",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items?per_page=1&page=2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items?per_page=1&page=2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items?sort=-price full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items?sort=-price",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items?filter[price]=9 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items?filter[price]=9",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items?include=bogus full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items?include=bogus",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items/1 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items/2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items/999 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items/999",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items/999",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items?include=invoice full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items?include=invoice",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items/1?include=invoice full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items/1?include=invoice",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items/2?include=invoice full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items/2?include=invoice",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/invoice-items?include=invoice partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/invoice-items?include=invoice",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets?per_page=1&page=2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets?per_page=1&page=2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets?sort=-status full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets?sort=-status",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets?filter[priority]=hi full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets?filter[priority]=hi",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets?include=bogus full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets?include=bogus",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets/1 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets/2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets/999 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets/999",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets/999",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets?include=messages full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets?include=messages",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets/1?include=messages full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets/1?include=messages",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets/1?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets/1?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets?include=assigned_to full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets?include=assigned_to",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets/1?include=assigned_to full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets/1?include=assigned_to",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets?include=messages,user,assigned_to full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets?include=messages,user,assigned_to",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets/2?include=messages,user,assigned_to full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets/2?include=messages,user,assigned_to",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets?include=messages partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets?include=messages",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages?per_page=1&page=2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages?per_page=1&page=2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages?sort=-id full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages?sort=-id",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages?filter[id]=2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages?filter[id]=2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages?include=bogus full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages?include=bogus",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages/1 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages/1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages/2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages/2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages/999 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages/999",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages/999",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages/999",
+  "headers": {
+   "accept": "application/json"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages/1?include=user full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages/1?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages?include=ticket full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages?include=ticket",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages/1?include=ticket full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages/1?include=ticket",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages?include=attachments full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages?include=attachments",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages/1?include=attachments full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages/1?include=attachments",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages?include=user,ticket,attachments full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages?include=user,ticket,attachments",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages/2?include=user,ticket,attachments full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages/2?include=user,ticket,attachments",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/ticket-messages?include=user partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/ticket-messages?include=user",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?include=products partial-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?include=products",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer partial-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?filter[name]=os&sort=-name full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?filter[name]=os&sort=-name",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?per_page=2&page=9 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?per_page=2&page=9",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?per_page=0 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?per_page=0",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?per_page=-1 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?per_page=-1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?per_page=-2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?per_page=-2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?page=0&per_page=2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?page=0&per_page=2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?filter[name]=os,ga full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?filter[name]=os,ga",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?filter[name]= full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?filter[name]=",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?filter[parent_id]=1 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?filter[parent_id]=1",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?filter[parent_id]= full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?filter[parent_id]=",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?filter[name]=false full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?filter[name]=false",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?filter[name]=O%25 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?filter[name]=O%25",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?include=productsCount full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?include=productsCount",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?fields[categories]=name full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?fields[categories]=name",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?fields[categories]= full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?fields[categories]=",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?fields=x full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?fields=x",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?include=products&sort=-created_at,name full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?include=products&sort=-created_at,name",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?include=parent,children,products.plans.prices full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?include=parent,children,products.plans.prices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?include=products.plans&fields[products]=name full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?include=products.plans&fields[products]=name",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories/2?include=parent,children,products.plans.prices full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories/2?include=parent,children,products.plans.prices",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?fields[products]=name&include=products full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?fields[products]=name&include=products",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?per_page=-2 full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?per_page=-2",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories?per_page=abc full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories?per_page=abc",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/tickets?include=assigned_to full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/tickets?include=assigned_to",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ },
+ {
+  "name": "api /api/v1/admin/categories/abc full-token",
+  "method": "GET",
+  "path": "/api/v1/admin/categories/abc",
+  "headers": {
+   "accept": "application/json",
+   "authorization": "Bearer full-token"
+  }
+ }
+]
