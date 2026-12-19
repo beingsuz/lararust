@@ -7,7 +7,11 @@ description = "PHP serialize() and unserialize() for the values Laravel sessions
 publish = false
 
 [dependencies]
+aes = "0.9"
+aes-gcm = "0.11"
 base64 = "0.22"
+cbc = { version = "0.2", features = ["alloc"] }
+getrandom = "0.4"
 hmac = "0.12"
 jiff = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
