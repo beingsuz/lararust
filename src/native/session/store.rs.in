@@ -60,6 +60,7 @@ struct Codec {
     encrypter: Encrypter,
     encrypt: bool,
     gcm: bool,
+    json: bool,
     bridge: Bridge,
 }
 
@@ -82,8 +83,9 @@ pub fn register(app: &mut laravel::container::Registrar) {
         };
         let encrypt = std::env::var("PHP_SESSION_ENCRYPT").is_ok_and(|value| matches!(value.as_str(), "true" | "1" | "(true)"));
         let gcm = matches!(encrypter.cipher(), Cipher::Aes128Gcm | Cipher::Aes256Gcm);
+        let json = std::env::var("PHP_SESSION_SERIALIZATION").is_ok_and(|value| value == "json");
         let bridge = Bridge::new(encrypter.key());
-        Ok(PhpSessions { backend, codec: Arc::new(Codec { encrypter, encrypt, gcm, bridge }) })
+        Ok(PhpSessions { backend, codec: Arc::new(Codec { encrypter, encrypt, gcm, json, bridge }) })
     });
 }
 
@@ -225,12 +227,20 @@ impl Codec {
             stored.to_vec()
         };
         let mut dates = Dates::new();
-        let attributes = php_serial::session_to_json(&php_serial::unserialize(&serialized).ok()?, &self.bridge, &mut dates)?;
+        let attributes = if self.json {
+            php_serial::json_session_to_rust(serde_json::from_slice(&serialized).ok()?)
+        } else {
+            php_serial::session_to_json(&php_serial::unserialize(&serialized).ok()?, &self.bridge, &mut dates)?
+        };
         Some(Snapshot { attributes, dates })
     }
 
     fn encode(&self, attributes: &Map<String, Json>, dates: &Dates) -> laravel::Result<Vec<u8>> {
-        let serialized = php_serial::serialize(&php_serial::session_from_json(attributes, &self.bridge, dates));
+        let serialized = if self.json {
+            serde_json::to_vec(&php_serial::json_session_from_rust(attributes.clone()))?
+        } else {
+            php_serial::serialize(&php_serial::session_from_json(attributes, &self.bridge, dates))
+        };
         if !self.encrypt {
             return Ok(serialized);
         }

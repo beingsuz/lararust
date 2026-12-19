@@ -60,7 +60,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let php_env = std::fs::read_to_string(php_app.join(".env")).unwrap_or_default();
     let config = load(php_app, &php_env);
     let mut report = Report { driver: config.driver.clone(), cookie: config.cookie.clone(), ..Report::default() };
-    report.shared = SHARED_DRIVERS.contains(&config.driver.as_str()) && config.serialization == "php";
+    report.shared = SHARED_DRIVERS.contains(&config.driver.as_str()) && matches!(config.serialization.as_str(), "php" | "json");
     expire_pages_like_php(rust_app)?;
     if !report.shared {
         report.notes.push(format!(
@@ -315,6 +315,7 @@ fn write_env(rust_app: &Path, config: &PhpSession, php_env: &str, php_root: &Pat
         ("SESSION_DRIVER", "php".to_owned()),
         ("PHP_SESSION_DRIVER", config.driver.clone()),
         ("PHP_SESSION_ENCRYPT", config.encrypt.to_string()),
+        ("PHP_SESSION_SERIALIZATION", config.serialization.clone()),
         ("SESSION_ENCRYPT", "false".to_owned()),
         ("SESSION_COOKIE", config.cookie.clone()),
         ("SESSION_LIFETIME", config.lifetime.clone()),
