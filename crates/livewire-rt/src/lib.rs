@@ -37,6 +37,8 @@ pub mod __private {
     use serde::de::DeserializeOwned;
     pub use serde_json::{Map, Value};
 
+    pub use crate::lifecycle::boxed;
+
     pub fn returned<T: Serialize>(value: &T) -> Value {
         serde_json::to_value(value).unwrap_or(Value::Null)
     }
@@ -62,7 +64,7 @@ pub mod __private {
 
 pub async fn page<T: Component, R: Registry>(request: laravel::http::Request, component: T) -> laravel::Result<Mounted> {
     let http = Http::new(request);
-    mount::<T, R>(&http, component, serde_json::Map::new(), None).await
+    mount_with::<T, R>(&http, component, serde_json::Map::new(), None).await
 }
 
 pub async fn page_with<T: Component, R: Registry>(
@@ -71,7 +73,38 @@ pub async fn page_with<T: Component, R: Registry>(
     params: serde_json::Map<String, serde_json::Value>,
 ) -> laravel::Result<Mounted> {
     let http = Http::new(request);
-    mount::<T, R>(&http, component, params, None).await
+    mount_with::<T, R>(&http, component, params, None).await
+}
+
+#[inline(never)]
+pub fn mount_with<'a, T: Component + 'a, R: Registry>(
+    request: &'a Http,
+    component: T,
+    params: serde_json::Map<String, serde_json::Value>,
+    parent: Option<Parent>,
+) -> BoxFuture<'a, laravel::Result<Mounted>> {
+    Box::pin(mount::<T, R>(request, component, params, parent))
+}
+
+#[inline(never)]
+pub fn mount_boxed<'a, T: Component + Default + 'a, R: Registry>(
+    request: &'a Http,
+    params: serde_json::Map<String, serde_json::Value>,
+    parent: Option<Parent>,
+) -> BoxFuture<'a, laravel::Result<Option<Mounted>>> {
+    let mounting = mount_with::<T, R>(request, T::default(), params, parent);
+    Box::pin(async move { mounting.await.map(Some) })
+}
+
+#[inline(never)]
+pub fn update_boxed<'a, T: Component + 'a, R: Registry>(
+    request: &'a Http,
+    snapshot: serde_json::Map<String, serde_json::Value>,
+    updates: serde_json::Map<String, serde_json::Value>,
+    calls: Vec<Call>,
+) -> BoxFuture<'a, laravel::Result<Option<(serde_json::Map<String, serde_json::Value>, Effects)>>> {
+    let updating: BoxFuture<'a, _> = Box::pin(update::<T, R>(request, snapshot, updates, calls));
+    Box::pin(async move { updating.await.map(Some) })
 }
 
 impl<A: Registry, B: Registry> Registry for (A, B) {
@@ -131,15 +164,12 @@ macro_rules! components {
                 params: $crate::__private::Map<String, $crate::__private::Value>,
                 parent: Option<$crate::Parent>,
             ) -> $crate::BoxFuture<'a, $crate::__private::Result<Option<$crate::Mounted>>> {
-                Box::pin(async move {
-                    $(
-                        if name == <$component as $crate::State>::NAME {
-                            let component = <$component as Default>::default();
-                            return Box::pin($crate::mount::<$component, Self>(request, component, params, parent)).await.map(Some);
-                        }
-                    )*
-                    Ok(None)
-                })
+                $(
+                    if name == <$component as $crate::State>::NAME {
+                        return $crate::mount_boxed::<$component, Self>(request, params, parent);
+                    }
+                )*
+                Box::pin(async { Ok(None) })
             }
 
             fn update<'a>(
@@ -151,20 +181,18 @@ macro_rules! components {
                 $crate::__private::Map<String, $crate::__private::Value>,
                 $crate::Effects,
             )>>> {
-                Box::pin(async move {
-                    let name = snapshot
-                        .get("memo")
-                        .and_then(|memo| memo.get("name"))
-                        .and_then(|name| name.as_str())
-                        .unwrap_or_default()
-                        .to_owned();
-                    $(
-                        if name == <$component as $crate::State>::NAME {
-                            return Box::pin($crate::update::<$component, Self>(request, snapshot, updates, calls)).await.map(Some);
-                        }
-                    )*
-                    Ok(None)
-                })
+                let name = snapshot
+                    .get("memo")
+                    .and_then(|memo| memo.get("name"))
+                    .and_then(|name| name.as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                $(
+                    if name == <$component as $crate::State>::NAME {
+                        return $crate::update_boxed::<$component, Self>(request, snapshot, updates, calls);
+                    }
+                )*
+                Box::pin(async { Ok(None) })
             }
         }
     };

@@ -20,6 +20,11 @@ const STANDARD_MEMO: &[&str] = &["id", "name", "path", "method", "origin", "rout
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+#[inline(never)]
+pub fn boxed<'a, F: Future + Send + 'a>(start: impl FnOnce() -> F) -> BoxFuture<'a, F::Output> {
+    Box::pin(start())
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Call {
     pub method: String,
@@ -242,7 +247,7 @@ fn snapshot<T: Component>(component: &T, cx: &Cx<'_>, base: &Map<String, Value>,
 
 async fn render<T: Component, R: Registry>(component: &mut T, cx: &mut Cx<'_>) -> laravel::Result<String> {
     cx.pending.lock().expect("child list lock").clear();
-    let view = component.on_render(cx).await?;
+    let view = boxed(|| component.on_render(cx)).await?;
     let children = Children(cx.pending.clone(), T::NAME.to_owned(), cx.id().to_owned());
     let view = view
         .with_value("errors", JinjaValue::from_serialize(&cx.errors))
@@ -267,7 +272,7 @@ async fn render<T: Component, R: Registry>(component: &mut T, cx: &mut Cx<'_>) -
         };
         out = out.replacen(&marker, &markup, 1);
     }
-    component.on_rendered(cx, &out).await?;
+    boxed(|| component.on_rendered(cx, &out)).await?;
     Ok(html::insert_root_attributes(&out, &[("wire:id", cx.id()), ("wire:name", T::NAME)]))
 }
 
@@ -331,12 +336,12 @@ pub async fn mount<T: Component, R: Registry>(
         }
     }
     apply_url_properties(&mut component, request.uri().query().unwrap_or_default());
-    let result = component.on_boot(&mut cx).await;
+    let result = boxed(|| component.on_boot(&mut cx)).await;
     handle(&mut component, &mut cx, result)?;
-    let result = component.on_mount(&mut cx, &params).await;
+    let result = boxed(|| component.on_mount(&mut cx, &params)).await;
     handle(&mut component, &mut cx, result)?;
-    let html = if cx.skip_render { skipped_html::<T>(&cx) } else { render::<T, R>(&mut component, &mut cx).await? };
-    let result = component.on_dehydrate(&mut cx).await;
+    let html = if cx.skip_render { skipped_html::<T>(&cx) } else { boxed(|| render::<T, R>(&mut component, &mut cx)).await? };
+    let result = boxed(|| component.on_dehydrate(&mut cx)).await;
     handle(&mut component, &mut cx, result)?;
     cx.effects.listeners = T::listeners().iter().map(|(event, _)| *event).collect();
     cx.effects.url = url_effects::<T>();
@@ -399,14 +404,14 @@ pub async fn update<T: Component, R: Registry>(
     let mut component = T::default();
     component.state_hydrate(data).map_err(|e| laravel::abort_with(419, e.to_string()))?;
     component.state_load().await?;
-    let result = component.on_boot(&mut cx).await;
+    let result = boxed(|| component.on_boot(&mut cx)).await;
     handle(&mut component, &mut cx, result)?;
-    let result = component.on_hydrate(&mut cx).await;
+    let result = boxed(|| component.on_hydrate(&mut cx)).await;
     handle(&mut component, &mut cx, result)?;
 
     let mut applied = Vec::new();
     for (path, value) in updates {
-        let result = component.on_updating(&mut cx, &path, &value).await;
+        let result = boxed(|| component.on_updating(&mut cx, &path, &value)).await;
         handle(&mut component, &mut cx, result)?;
         let segments: Vec<&str> = path.split('.').collect();
         component.state_update(segments[0], &segments[1..], value.clone()).map_err(property_error)?;
@@ -416,7 +421,7 @@ pub async fn update<T: Component, R: Registry>(
         component.state_load().await?;
     }
     for (path, value) in &applied {
-        let result = component.on_updated(&mut cx, path, value).await;
+        let result = boxed(|| component.on_updated(&mut cx, path, value)).await;
         handle(&mut component, &mut cx, result)?;
     }
 
@@ -466,7 +471,7 @@ pub async fn update<T: Component, R: Registry>(
             returns.push(Value::Null);
             continue;
         }
-        match component.on_call(&mut cx, &method, params).await {
+        match boxed(|| component.on_call(&mut cx, &method, params)).await {
             Ok(Some(value)) => returns.push(value),
             Ok(None) => return Err(laravel::abort_with(419, format!("Unable to call component method. Public method [{method}] not found on component"))),
             Err(error) => {
@@ -479,12 +484,12 @@ pub async fn update<T: Component, R: Registry>(
         cx.skip_render = true;
     }
     if !cx.skip_render {
-        let html = render::<T, R>(&mut component, &mut cx).await?;
+        let html = boxed(|| render::<T, R>(&mut component, &mut cx)).await?;
         cx.effects.html = Some(html);
     } else {
         cx.children = cx.previous_children.clone();
     }
-    let result = component.on_dehydrate(&mut cx).await;
+    let result = boxed(|| component.on_dehydrate(&mut cx)).await;
     handle(&mut component, &mut cx, result)?;
     cx.effects.returns = Some(returns);
     let snapshot = snapshot(&component, &cx, &memo, &key);

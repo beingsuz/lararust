@@ -99,8 +99,12 @@ fn camel(name: &str) -> String {
 fn invoke(method: &Method, args: Vec<TokenStream>) -> TokenStream {
     let ident = &method.ident;
     let cx = method.takes_cx.then(|| quote! { cx, });
-    let call = quote! { self.#ident(#cx #(#args),*) };
-    let call = if method.asyncness { quote! { #call.await } } else { call };
+    let call = if method.asyncness {
+        let names: Vec<_> = (0..args.len()).map(|i| format_ident!("__arg{i}")).collect();
+        quote! { { #(let #names = #args;)* ::livewire::__private::boxed(|| self.#ident(#cx #(#names),*)).await } }
+    } else {
+        quote! { self.#ident(#cx #(#args),*) }
+    };
     match &method.output {
         Output::Unit => quote! { { #call; ::livewire::__private::Value::Null } },
         Output::Result(None) => quote! { { #call?; ::livewire::__private::Value::Null } },
@@ -112,8 +116,12 @@ fn invoke(method: &Method, args: Vec<TokenStream>) -> TokenStream {
 fn invoke_value(method: &Method, args: Vec<TokenStream>) -> TokenStream {
     let ident = &method.ident;
     let cx = method.takes_cx.then(|| quote! { cx, });
-    let call = quote! { self.#ident(#cx #(#args),*) };
-    let call = if method.asyncness { quote! { #call.await } } else { call };
+    let call = if method.asyncness {
+        let names: Vec<_> = (0..args.len()).map(|i| format_ident!("__arg{i}")).collect();
+        quote! { { #(let #names = #args;)* ::livewire::__private::boxed(|| self.#ident(#cx #(#names),*)).await } }
+    } else {
+        quote! { self.#ident(#cx #(#args),*) }
+    };
     match &method.output {
         Output::Result(_) => quote! { #call? },
         _ => call,
