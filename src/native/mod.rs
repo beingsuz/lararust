@@ -75,7 +75,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     schema.classes = app_classes(php_app);
     schema.settings = setting_definitions(php_app);
     write_settings(&schema, rust_app)?;
-    write_support(rust_app)?;
+    let tables_code = config_tables(php_app, &mut schema);
+    write_support(rust_app, &tables_code)?;
     let mut report = Report::default();
     write_enums(&schema, rust_app, &mut report)?;
     let mut classes = BTreeMap::new();
@@ -414,8 +415,36 @@ pub fn lcfirst(text: &str) -> String {
 }
 ";
 
-fn write_support(rust_app: &Path) -> Result<()> {
-    std::fs::write(rust_app.join("src/support.rs"), SUPPORT_RS)?;
+fn config_tables(php_app: &Path, schema: &mut Schema) -> String {
+    let mut code = String::new();
+    let Ok(entries) = std::fs::read_dir(php_app.join("config")) else { return code };
+    let mut files: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    files.sort();
+    for path in files {
+        let Some(file) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else { continue };
+        let Ok(source) = std::fs::read_to_string(&path) else { continue };
+        let Some(Expr::Array(items)) = ast::parse_return(&source) else { continue };
+        for (key, value) in &items {
+            let (Some(Expr::Str(key)), Expr::Array(rows)) = (key, value) else { continue };
+            let pairs: Option<Vec<(String, String)>> = rows
+                .iter()
+                .map(|(k, v)| match (k, v) {
+                    (Some(Expr::Str(k)), Expr::Str(v)) => Some((k.clone(), v.clone())),
+                    _ => None,
+                })
+                .collect();
+            let Some(pairs) = pairs.filter(|p| !p.is_empty()) else { continue };
+            let name = format!("{}_{}", file, key).to_uppercase().replace(['-', '.'], "_");
+            let rows: Vec<String> = pairs.iter().map(|(k, v)| format!("    ({}, {}),", rust_string(k), rust_string(v))).collect();
+            let _ = writeln!(code, "pub const {name}: &[(&str, &str)] = &[\n{}\n];\n", rows.join("\n"));
+            schema.config_tables.insert(format!("{file}.{key}"), name);
+        }
+    }
+    code
+}
+
+fn write_support(rust_app: &Path, tables: &str) -> Result<()> {
+    std::fs::write(rust_app.join("src/support.rs"), format!("{SUPPORT_RS}\n{tables}"))?;
     add_module(rust_app, "support")
 }
 
@@ -1049,6 +1078,16 @@ fn lower_method(
     signatures: &BTreeMap<String, Signature>,
 ) -> Result<LoweredMethod, Gap> {
     let body = if attr.is_some() { accessor_body(&method.body)? } else { method.body.clone() };
+    let body = match body.as_slice() {
+        [Stmt::Return(Some(Expr::Call(f, args)))] if f == "once" => match args.as_slice() {
+            [ast::Arg { value: Expr::Closure(c), .. }] if c.params.is_empty() => match &c.body {
+                Body::Expr(e) => vec![Stmt::Return(Some((**e).clone()))],
+                Body::Block(b) => b.clone(),
+            },
+            _ => body,
+        },
+        _ => body,
+    };
     let mut params = Vec::new();
     for (index, p) in method.params.iter().enumerate() {
         let mut ty = match (p.ty.as_deref(), info.inputs.get(&p.name)) {
@@ -1154,12 +1193,18 @@ fn lower_method(
     };
     let assigned = assigned_names(&body);
     let body_code = lines.join("\n");
+    let mut owned = Vec::new();
     for p in &params {
         let without_lets = body_code.replace(&format!("let {} =", p.rust), "");
         let written = regex::Regex::new(&format!(r"(^|[^.\w]){}( [-+*/]?= [^=]|\.push_str\()", regex::escape(&p.rust)))
             .is_ok_and(|r| r.is_match(&without_lets));
         let mutable = if assigned.contains(&p.php) && written { "mut " } else { "" };
-        args.push(format!("{mutable}{}: {}", p.rust, param_signature_ty(&p.ty, &info.name)));
+        let ty = if mutable.is_empty() { param_signature_ty(&p.ty, &info.name) } else { signature_ty(&p.ty, &info.name) };
+        owned.push(!mutable.is_empty());
+        args.push(format!("{mutable}{}: {ty}", p.rust));
+    }
+    if ctx.ambient {
+        args.push("auth_user: Option<&crate::models::User>".into());
     }
     let ret_code = signature_ty(&ret, &info.name);
     let ret_code = if is_async { format!("laravel::Result<{ret_code}>") } else { ret_code };
@@ -1173,6 +1218,11 @@ fn lower_method(
     }
     code.push('}');
     let mut uses = ctx.uses.clone();
+    for ty in params.iter().map(|p| &p.ty).chain(std::iter::once(&ret)) {
+        for model in models_in(ty).into_iter().filter(|m| *m != info.name) {
+            uses.insert(schema.path(&model));
+        }
+    }
     if code.contains("Timestamp") {
         uses.insert("laravel::time::Timestamp".into());
     }
@@ -1187,8 +1237,16 @@ fn lower_method(
         params: params.iter().map(|p| (p.rust.clone(), p.ty.clone())).collect(),
         php_params: method.params.iter().map(|p| p.name.clone()).collect(),
         defaults: method.params.iter().map(|p| p.default.clone()).collect(),
+        owned,
+        ambient: ctx.ambient,
         ret,
     };
+    if sig.ambient {
+        notes.insert(format!("{}::{} takes the signed-in user as `auth_user` for Auth::user()", info.name, method.name));
+    }
+    if matches!(method.body.as_slice(), [Stmt::Return(Some(Expr::Call(f, _)))] if f == "once") {
+        notes.insert(format!("{}::{} drops once() memoization", info.name, method.name));
+    }
     Ok((sig, Emitted { code, php_lines: method.lines }, uses, notes))
 }
 

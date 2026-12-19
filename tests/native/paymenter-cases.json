@@ -591,5 +591,622 @@
    "email": "a@b.c",
    "password": "h"
   }
+ },
+ {
+  "name": "Price format 1.000,00",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1.000,00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"1234567.891\".parse().unwrap()), setup_fee: Some(\"12.5\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '1234567.891', 'setup_fee' => '12.5', 'currency' => $cur]))->formatted"
+ },
+ {
+  "name": "Price format 1,000.00",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"1234567.891\".parse().unwrap()), setup_fee: Some(\"12.5\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '1234567.891', 'setup_fee' => '12.5', 'currency' => $cur]))->formatted"
+ },
+ {
+  "name": "Price format 1 000,00",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1 000,00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"1234567.891\".parse().unwrap()), setup_fee: Some(\"12.5\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '1234567.891', 'setup_fee' => '12.5', 'currency' => $cur]))->formatted"
+ },
+ {
+  "name": "Price format 1 000.00",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1 000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"1234567.891\".parse().unwrap()), setup_fee: Some(\"12.5\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '1234567.891', 'setup_fee' => '12.5', 'currency' => $cur]))->formatted"
+ },
+ {
+  "name": "Price format weird",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "weird"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"1234567.891\".parse().unwrap()), setup_fee: Some(\"12.5\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '1234567.891', 'setup_fee' => '12.5', 'currency' => $cur]))->formatted"
+ },
+ {
+  "name": "Price free",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"10\".parse().unwrap()), setup_fee: None, currency: Some(cur.clone()), tax: None }), true, false, false, None, None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '10', 'currency' => $cur], free: true))->formatted"
+ },
+ {
+  "name": "Price no currency",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"10\".parse().unwrap()), setup_fee: None, currency: None, tax: None }), false, false, false, None, None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '10', 'currency' => null]))->formatted"
+ },
+ {
+  "name": "Price no currency hidden",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"10\".parse().unwrap()), setup_fee: None, currency: None, tax: None }), false, true, false, None, None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '10', 'currency' => null], dontShowUnavailablePrice: true))->formatted"
+ },
+ {
+  "name": "Price inclusive tax",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {
+   "tax_enabled": [
+    "1",
+    "boolean"
+   ],
+   "tax_type": [
+    "inclusive",
+    "string"
+   ]
+  },
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"121\".parse().unwrap()), setup_fee: Some(\"12.10\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, Some(vat.clone()), None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '121', 'setup_fee' => '12.10', 'currency' => $cur], tax: $vat))->formatted"
+ },
+ {
+  "name": "Price exclusive tax",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {
+   "tax_enabled": [
+    "1",
+    "boolean"
+   ],
+   "tax_type": [
+    "exclusive",
+    "string"
+   ]
+  },
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"100\".parse().unwrap()), setup_fee: Some(\"10\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, true, Some(vat.clone()), None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '100', 'setup_fee' => '10', 'currency' => $cur], apply_exclusive_tax: true, tax: $vat))->formatted"
+ },
+ {
+  "name": "Price exclusive setting without apply",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {
+   "tax_enabled": [
+    "1",
+    "boolean"
+   ],
+   "tax_type": [
+    "exclusive",
+    "string"
+   ]
+  },
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"100\".parse().unwrap()), setup_fee: None, currency: Some(cur.clone()), tax: None }), false, false, false, Some(vat.clone()), None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '100', 'currency' => $cur], tax: $vat))->formatted"
+ },
+ {
+  "name": "Price tax enabled without a rate",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {
+   "tax_enabled": [
+    "1",
+    "boolean"
+   ]
+  },
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"100\".parse().unwrap()), setup_fee: None, currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '100', 'currency' => $cur]))->formatted"
+ },
+ {
+  "name": "Price rounding half",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"1.005\".parse().unwrap()), setup_fee: Some(\"0.125\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '1.005', 'setup_fee' => '0.125', 'currency' => $cur]))->formatted"
+ },
+ {
+  "name": "Price negative",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"-0.001\".parse().unwrap()), setup_fee: None, currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.formatted",
+  "php": "(new \\App\\Classes\\Price(['price' => '-0.001', 'currency' => $cur]))->formatted"
+ },
+ {
+  "name": "Price total",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"19.99\".parse().unwrap()), setup_fee: Some(\"5\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.total()",
+  "php": "(new \\App\\Classes\\Price(['price' => '19.99', 'setup_fee' => '5', 'currency' => $cur]))->total"
+ },
+ {
+  "name": "Price total_tax",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {
+   "tax_enabled": [
+    "1",
+    "boolean"
+   ],
+   "tax_type": [
+    "exclusive",
+    "string"
+   ]
+  },
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"19.99\".parse().unwrap()), setup_fee: Some(\"5\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, true, Some(vat.clone()), None).await?.total_tax()",
+  "php": "(new \\App\\Classes\\Price(['price' => '19.99', 'setup_fee' => '5', 'currency' => $cur], apply_exclusive_tax: true, tax: $vat))->total_tax"
+ },
+ {
+  "name": "Price subtotal",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {
+   "tax_enabled": [
+    "1",
+    "boolean"
+   ],
+   "tax_type": [
+    "exclusive",
+    "string"
+   ]
+  },
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"19.99\".parse().unwrap()), setup_fee: Some(\"5\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, true, Some(vat.clone()), None).await?.subtotal()",
+  "php": "(new \\App\\Classes\\Price(['price' => '19.99', 'setup_fee' => '5', 'currency' => $cur], apply_exclusive_tax: true, tax: $vat))->subtotal"
+ },
+ {
+  "name": "Price available",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"1\".parse().unwrap()), setup_fee: None, currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.available()",
+  "php": "(new \\App\\Classes\\Price(['price' => '1', 'currency' => $cur]))->available"
+ },
+ {
+  "name": "Price available without currency",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"1\".parse().unwrap()), setup_fee: None, currency: None, tax: None }), false, false, false, None, None).await?.available()",
+  "php": "(new \\App\\Classes\\Price(['price' => '1', 'currency' => null]))->available"
+ },
+ {
+  "name": "Price string",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"42\".parse().unwrap()), setup_fee: Some(\"1\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.to_string()",
+  "php": "(string) new \\App\\Classes\\Price(['price' => '42', 'setup_fee' => '1', 'currency' => $cur])"
+ },
+ {
+  "name": "Price has_setup_fee",
+  "models": {
+   "cur": {
+    "model": "Currency",
+    "attrs": {
+     "code": "EUR",
+     "name": "Euro",
+     "prefix": "€",
+     "suffix": " EUR",
+     "format": "1,000.00"
+    }
+   },
+   "vat": {
+    "model": "TaxRate",
+    "attrs": {
+     "id": 1,
+     "name": "VAT",
+     "rate": "21.00",
+     "country": "all"
+    }
+   }
+  },
+  "settings": {},
+  "rust": "app::classes::PriceClass::new(Some(&app::classes::PriceClassPriceAndCurrency { price: Some(\"1\".parse().unwrap()), setup_fee: Some(\"0\".parse().unwrap()), currency: Some(cur.clone()), tax: None }), false, false, false, None, None).await?.has_setup_fee",
+  "php": "(new \\App\\Classes\\Price(['price' => '1', 'setup_fee' => '0', 'currency' => $cur]))->has_setup_fee"
  }
 ]

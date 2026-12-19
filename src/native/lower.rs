@@ -82,6 +82,8 @@ pub struct Signature {
     pub params: Vec<(String, Ty)>,
     pub php_params: Vec<String>,
     pub defaults: Vec<Option<Expr>>,
+    pub owned: Vec<bool>,
+    pub ambient: bool,
     pub ret: Ty,
 }
 
@@ -115,6 +117,7 @@ pub struct Ctx<'a> {
     pub hoisted: Vec<(String, String)>,
     pub constructing: bool,
     pub probing: bool,
+    pub ambient: bool,
     scopes: Vec<BTreeMap<String, V>>,
     narrowed: BTreeMap<String, V>,
     writes: Vec<(String, String)>,
@@ -152,6 +155,7 @@ impl<'a> Ctx<'a> {
             hoisted: Vec::new(),
             constructing: false,
             probing: false,
+            ambient: false,
             scopes: vec![BTreeMap::new()],
             narrowed: BTreeMap::new(),
             writes: Vec::new(),
@@ -446,6 +450,22 @@ impl<'a> Ctx<'a> {
         let mut code = String::new();
         let mut first = true;
         for (cond, body) in arms {
+            if let Expr::Var(name) = cond
+                && let Some(local) = self.lookup(name)
+                && let Ty::Opt(inner) = local.ty.clone()
+                && matches!(*inner, Ty::Model(_))
+            {
+                if !first {
+                    code.push_str(" else ");
+                }
+                first = false;
+                self.scopes.push(BTreeMap::new());
+                self.declare(name, V::place(local.code.clone(), *inner));
+                let block = self.block(body);
+                self.scopes.pop();
+                code.push_str(&format!("if let Some({0}) = {0}.as_ref() {1}", local.code, block?));
+                continue;
+            }
             let c = self.expr(cond, Some(&Ty::Bool))?;
             let c = self.truthy(&c)?;
             if c == "false" {
@@ -763,6 +783,19 @@ impl<'a> Ctx<'a> {
             Ty::Opt(inner) if matches!(*inner, Ty::Model(_)) => {
                 let Ty::Model(model) = *inner else { unreachable!() };
                 let info = self.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
+                if let Some(rel) = info.relation(name).cloned() {
+                    let inner = self.loaded_on("m", info, &rel);
+                    let inner = inner?;
+                    let (method, ty) = match inner.ty.clone() {
+                        ty @ Ty::Opt(_) => ("and_then", ty),
+                        other => ("map", Ty::Opt(Box::new(other))),
+                    };
+                    let _ = method;
+                    return Ok(V::new(
+                        format!("match {} {{\n    Some(m) => Some({}),\n    None => None,\n}}", owner.wrapped(), inner.code),
+                        if method == "and_then" { ty } else { ty },
+                    ));
+                }
                 let Some((rust, ty)) = info.field(name) else {
                     let sig = self
                         .other_signature(&model, &format!("attr:{name}"))?
@@ -803,10 +836,19 @@ impl<'a> Ctx<'a> {
             "HasMany" | "BelongsToMany" | "MorphMany" | "HasManyThrough" => Ty::Models(rel.related.clone()),
             _ => return Err(Gap::Unsupported(format!("reading loaded {} relation", rel.kind))),
         };
-        if rel.related != self.model.name {
-            self.uses.insert(self.schema.path(&rel.related));
-        }
         let field = &rel.field;
+        if owner == "m" {
+            let (loaded, query) = match rel.kind.as_str() {
+                "HasMany" | "BelongsToMany" | "MorphMany" | "HasManyThrough" => ("loaded.to_vec()", "get"),
+                "BelongsTo" if !rel.nullable => ("loaded.clone()", "first_or_fail"),
+                _ => ("loaded.clone()", "first"),
+            };
+            self.is_async = true;
+            return Ok(V::new(
+                format!("match m.{field}.try_loaded() {{\n    Some(loaded) => {loaded},\n    None => m.{field}().{query}().await?,\n}}"),
+                ty,
+            ));
+        }
         if owner != "self" && !self.hoisted.iter().any(|(l, _)| l == owner) {
             return Err(Gap::Unsupported("loading a relation of a local value".into()));
         }
@@ -926,9 +968,23 @@ impl<'a> Ctx<'a> {
             return Err(Gap::Unsupported("call to a mutating method".into()));
         }
         let mut lowered = Vec::new();
-        for (v, (_, ty)) in args.into_iter().zip(&sig.params) {
+        for (i, (v, (_, ty))) in args.into_iter().zip(&sig.params).enumerate() {
             let v = self.coerce(v, ty)?;
-            lowered.push(if *ty == Ty::StrRef || !ty.is_copy() { v.borrowed() } else { v.code.clone() });
+            let owned = sig.owned.get(i).copied().unwrap_or(false);
+            let code = match ty {
+                Ty::Opt(inner) if matches!(**inner, Ty::Model(_)) && !owned => {
+                    if v.code == "None" { v.code.clone() } else { format!("{}.as_ref()", v.wrapped()) }
+                }
+                _ if owned => v.owned(),
+                Ty::Model(_) | Ty::StrRef => v.borrowed(),
+                _ if !ty.is_copy() => v.owned(),
+                _ => v.code.clone(),
+            };
+            lowered.push(code);
+        }
+        if sig.ambient {
+            self.ambient = true;
+            lowered.push("auth_user".into());
         }
         let mut code = format!("{recv}{}({})", sig.name, lowered.join(", "));
         if sig.is_async {
@@ -970,6 +1026,16 @@ impl<'a> Ctx<'a> {
             Ty::Query(model) => self.query_method(receiver, &model, name, args),
             Ty::Zoned | Ty::Timestamp | Ty::Date => self.date_method(receiver, name, args),
             Ty::Models(model) => self.collection_method(receiver, &model, name, args),
+            Ty::Opt(inner) if matches!(*inner, Ty::Models(_)) => {
+                let Ty::Models(model) = *inner else { unreachable!() };
+                let item = V::place("items", Ty::Models(model.clone()));
+                let inner = self.collection_method(item, &model, name, args)?;
+                let (method, ty) = match inner.ty.clone() {
+                    ty @ Ty::Opt(_) => ("and_then", ty),
+                    other => ("map", Ty::Opt(Box::new(other))),
+                };
+                Ok(V::new(format!("{}.{method}(|items| {})", receiver.wrapped(), inner.code), ty))
+            }
             Ty::Other(t) if t == bind::REQUEST => {
                 let binding = bind::REQUEST_METHODS
                     .iter()
@@ -992,6 +1058,32 @@ impl<'a> Ctx<'a> {
         let list = receiver.wrapped();
         match (name, args) {
             ("count", []) => Ok(V::new(format!("{list}.len()"), Ty::Int("usize"))),
+            ("first", []) => Ok(V::new(format!("{list}.first().cloned()"), Ty::Opt(Box::new(Ty::Model(model.to_owned()))))),
+            ("where", [Arg { value: Expr::Str(column), .. }, value]) => {
+                let info = self.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
+                let (field, fty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
+                let v = self.expr(&value.value, Some(fty.base()))?;
+                let test = match (&fty, &v.ty) {
+                    (Ty::Str, Ty::StrRef) | (Ty::Str, Ty::Str) => format!("m.{field} == {}", v.code),
+                    (Ty::Opt(i), Ty::StrRef) if **i == Ty::Str => format!("m.{field}.as_deref() == Some({})", v.code),
+                    (a, b) if a == b && a.is_copy() => format!("m.{field} == {}", v.code),
+                    (a, b) => return Err(Gap::Untyped(format!("Collection::where of {a} with {b}"))),
+                };
+                Ok(V::new(format!("{list}.iter().filter(|m| {test}).cloned().collect::<Vec<_>>()"), Ty::Models(model.to_owned())))
+            }
+            ("value" | "pluck", [Arg { value: Expr::Str(column), .. }]) => {
+                let info = self.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
+                let (field, fty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
+                let read = if fty.is_copy() { format!("m.{field}") } else { format!("m.{field}.clone()") };
+                if name == "value" {
+                    let (method, ty) = match fty.clone() {
+                        ty @ Ty::Opt(_) => ("and_then", ty),
+                        other => ("map", Ty::Opt(Box::new(other))),
+                    };
+                    return Ok(V::new(format!("{list}.first().{method}(|m| {read})"), ty));
+                }
+                Ok(V::new(format!("{list}.iter().map(|m| {read}).collect::<Vec<_>>()"), Ty::Other(format!("Vec<{fty}>"))))
+            }
             ("isEmpty", []) => Ok(V::new(format!("{list}.is_empty()"), Ty::Bool)),
             ("isNotEmpty", []) => Ok(V::op(format!("!{list}.is_empty()"), Ty::Bool)),
             ("sum", [Arg { value: Expr::Closure(closure), .. }]) => {
@@ -1126,6 +1218,10 @@ impl<'a> Ctx<'a> {
             }
             return Ok(self.apply(binding, None, &values));
         }
+        if short == "Auth" && method == "user" && args.is_empty() {
+            self.ambient = true;
+            return Ok(V::new("auth_user.cloned()", Ty::Opt(Box::new(Ty::Model("User".into())))));
+        }
         if short == "Cache" && matches!(method, "flush" | "forget") {
             self.is_async = true;
             if method == "flush" && args.is_empty() {
@@ -1257,7 +1353,45 @@ impl<'a> Ctx<'a> {
                     Ty::Str,
                 ))
             }
-            "is_array" | "is_object" => {
+            "array_search" => {
+                let [needle, Arg { value: Expr::Call(config, cargs), .. }] = args else {
+                    return Err(Gap::Untyped("array_search over a computed list".into()));
+                };
+                let Some(Arg { value: Expr::Str(key), .. }) = cargs.first().filter(|_| config == "config") else {
+                    return Err(Gap::Untyped("array_search over a computed list".into()));
+                };
+                let table = self
+                    .schema
+                    .config_tables
+                    .get(key)
+                    .cloned()
+                    .ok_or_else(|| Gap::Unbound(format!("config('{key}') is not a literal table")))?;
+                let v = self.expr(&needle.value, None)?;
+                let find = |x: &str| format!("crate::support::{table}.iter().find(|(_, value)| *value == {x}).map(|(key, _)| *key)");
+                match &v.ty {
+                    Ty::Opt(inner) if inner.is_str() => {
+                        let source = if **inner == Ty::Str { format!("{}.as_deref()", v.wrapped()) } else { v.wrapped() };
+                        Ok(V::new(format!("{source}.and_then(|needle| {})", find("needle")), Ty::Opt(Box::new(Ty::StrRef))))
+                    }
+                    Ty::Str => Ok(V::new(find(&format!("{}.as_str()", v.wrapped())), Ty::Opt(Box::new(Ty::StrRef)))),
+                    Ty::StrRef => Ok(V::new(find(&v.code), Ty::Opt(Box::new(Ty::StrRef)))),
+                    other => Err(Gap::Untyped(format!("array_search for {other}"))),
+                }
+            }
+            "isset" => {
+                let mut tests = Vec::new();
+                for arg in args {
+                    let v = self.expr(&arg.value, None)?;
+                    if v.ty.is_opt() {
+                        tests.push(format!("{}.is_some()", v.wrapped()));
+                    }
+                }
+                if tests.is_empty() {
+                    return Ok(V::new("true", Ty::Bool));
+                }
+                Ok(V::op(tests.join(" && "), Ty::Bool))
+            }
+                        "is_array" | "is_object" => {
                 let [arg] = args else { return Err(Gap::Unsupported(format!("{name} arity"))) };
                 let v = self.expr(&arg.value, None)?;
                 let object = matches!(v.ty, Ty::Model(_));
@@ -1399,7 +1533,10 @@ impl<'a> Ctx<'a> {
     fn decimal(&mut self, v: V) -> Lowered<V> {
         match &v.ty {
             Ty::Decimal => Ok(v),
-            Ty::Opt(inner) if **inner == Ty::Decimal => Ok(V::new(format!("{}.clone().unwrap_or_default()", v.wrapped()), Ty::Decimal)),
+            Ty::Opt(inner) if **inner == Ty::Decimal => {
+                let source = if v.place { format!("{}.clone()", v.code) } else { v.wrapped() };
+                Ok(V::new(format!("{source}.unwrap_or_default()"), Ty::Decimal))
+            }
             Ty::Int(_) => Ok(V::new(format!("laravel::numeric::Decimal::from({})", v.code), Ty::Decimal)),
             Ty::Float => Ok(V::new(format!("laravel::numeric::Decimal::try_from({}).unwrap_or_default()", v.code), Ty::Decimal)),
             other => Err(Gap::Untyped(format!("{other} where a decimal is expected"))),
@@ -1457,6 +1594,41 @@ impl<'a> Ctx<'a> {
                 let cond = self.condition(info, &path, name, args)?;
                 Ok(filter(cond))
             }
+            "orderByRaw" => {
+                let Some(Arg { value: Expr::Str(sql), .. }) = args.first() else {
+                    return Err(Gap::Untyped("orderByRaw with computed SQL".into()));
+                };
+                let bindings: Vec<String> = match args.get(1).map(|a| &a.value) {
+                    None => Vec::new(),
+                    Some(Expr::Array(items)) => {
+                        let mut names = Vec::new();
+                        for (_, item) in items {
+                            let Expr::Var(name) = item else { return Err(Gap::Untyped("orderByRaw binding that is not a variable".into())) };
+                            let v = self.lookup(name).ok_or_else(|| Gap::Untyped(format!("${name}")))?;
+                            names.push(v.code);
+                        }
+                        names
+                    }
+                    _ => return Err(Gap::Untyped("orderByRaw bindings".into())),
+                };
+                let mut text = sql.trim().to_owned();
+                let lower = text.to_ascii_lowercase();
+                let desc = lower.ends_with(" desc");
+                if desc || lower.ends_with(" asc") {
+                    text = text[..text.rfind(' ').unwrap_or(text.len())].trim_end().to_owned();
+                }
+                let mut parts = text.split('?');
+                let mut raw = parts.next().unwrap_or_default().replace('{', "{{").replace('}', "}}");
+                for (part, binding) in parts.zip(bindings.iter().chain(std::iter::repeat(&String::new()))) {
+                    if binding.is_empty() {
+                        return Err(Gap::Untyped("orderByRaw placeholder without a binding".into()));
+                    }
+                    raw.push_str(&format!("{{{binding}}}"));
+                    raw.push_str(&part.replace('{', "{{").replace('}', "}}"));
+                }
+                let order = format!("laravel::db::raw!({}){}", rust_string(&raw), if desc { ".desc()" } else { "" });
+                Ok(V::new(format!("{}\n    .order_by({order})", builder.code), Ty::Query(model.to_owned())))
+            }
             "orderBy" | "orderByDesc" | "latest" | "oldest" => {
                 let column = match args.first().map(|a| &a.value) {
                     Some(Expr::Str(c)) => c.clone(),
@@ -1509,11 +1681,22 @@ impl<'a> Ctx<'a> {
                     return Err(Gap::Untyped(format!("{name} over a computed list")));
                 };
                 let mut values = Vec::new();
+                let mut optional = Vec::new();
                 for (_, item) in items {
                     let v = self.expr(item, Some(ty.base()))?;
+                    if v.ty.is_opt() && !ty.is_opt() {
+                        let inner = if v.ty == Ty::Opt(Box::new(Ty::Str)) { format!("{}.as_deref()", v.wrapped()) } else { v.wrapped() };
+                        optional.push(inner);
+                        continue;
+                    }
                     values.push(self.column_value(v, &ty, &column)?);
                 }
-                Ok(format!("{col}.{}([{}])", if name == "whereIn" { "is_in" } else { "is_not_in" }, values.join(", ")))
+                let method = if name == "whereIn" { "is_in" } else { "is_not_in" };
+                if optional.is_empty() {
+                    return Ok(format!("{col}.{method}([{}])", values.join(", ")));
+                }
+                let chain: Vec<String> = optional.iter().map(|o| format!(".chain({o})")).collect();
+                Ok(format!("{col}.{method}([{}].into_iter(){})", values.join(", "), chain.join("")))
             }
             _ => {
                 let (op, value) = match args {
@@ -1661,6 +1844,13 @@ impl<'a> Ctx<'a> {
                     return Ok(a);
                 }
                 let Ty::Opt(inner) = a.ty.clone() else { return Err(Gap::Untyped(format!("?? on {}", a.ty))) };
+                if !matches!(r, Expr::Str(_) | Expr::Int(_) | Expr::Float(_) | Expr::Bool(_)) {
+                    let b = self.expr(r, Some(&a.ty))?;
+                    if b.ty == a.ty {
+                        let src = if a.place && !a.ty.is_copy() { format!("{}.clone()", a.code) } else { a.wrapped() };
+                        return Ok(V::new(format!("{src}.or({})", b.owned()), a.ty.clone()));
+                    }
+                }
                 let want_inner = if *inner == Ty::Str { Ty::StrRef } else { (*inner).clone() };
                 let b = self.expr(r, Some(&want_inner))?;
                 if *inner == Ty::Str && b.ty == Ty::StrRef {
@@ -1680,8 +1870,9 @@ impl<'a> Ctx<'a> {
                     return Ok(V::op(format!("{} as f64 / {} as f64", a.wrapped(), b.wrapped()), Ty::Float));
                 }
                 let ty = a.ty.clone();
-                let right = if ty == Ty::Decimal { b.borrowed() } else { b.wrapped() };
-                let left = if ty == Ty::Decimal { a.borrowed() } else { a.wrapped() };
+                let operand = |v: &V| if ty == Ty::Decimal && v.place && v.atom { v.borrowed() } else { v.wrapped() };
+                let right = operand(&b);
+                let left = operand(&a);
                 Ok(V::op(format!("{left} {op} {right}"), ty))
             }
             other => Err(Gap::Unsupported(format!("operator {other}"))),
@@ -1822,6 +2013,12 @@ impl<'a> Ctx<'a> {
     fn ternary(&mut self, c: &Expr, then: &Expr, otherwise: &Expr, want: Option<&Ty>) -> Lowered<V> {
         let cond = self.expr(c, Some(&Ty::Bool))?;
         let cond = self.truthy(&cond)?;
+        if cond == "true" {
+            return self.expr(then, want);
+        }
+        if cond == "false" {
+            return self.expr(otherwise, want);
+        }
         let a = self.expr(then, want)?;
         let b = self.expr(otherwise, Some(&a.ty.clone()))?;
         let (a, b) = if want == Some(&Ty::Str) && a.ty != b.ty {
@@ -1869,6 +2066,15 @@ impl<'a> Ctx<'a> {
                 ),
                 Ty::Str,
             )),
+            (Ty::Opt(x), Ty::Opt(y)) if x.is_str() && y.is_str() => {
+                let first = if **x == Ty::Str { format!("{}.as_deref()", a.wrapped()) } else { a.wrapped() };
+                let second = if **y == Ty::Str { b.owned() } else { format!("{}.map(str::to_owned)", b.wrapped()) };
+                Ok(V::new(
+                    format!("{first}.filter(|v| !v.is_empty() && *v != \"0\").map(str::to_owned).or({second})"),
+                    Ty::Opt(Box::new(Ty::Str)),
+                ))
+            }
+            (Ty::Opt(x), _) if matches!(**x, Ty::Model(_)) && matches!(otherwise, Expr::Int(0) | Expr::Bool(false) | Expr::Null) => Ok(a),
             (x, y) => Err(Gap::Untyped(format!("?: over {x} and {y}"))),
         }
     }

@@ -12,9 +12,27 @@ use crate::naming::rust_string;
 
 #[derive(Debug, Deserialize)]
 pub struct Case {
+    #[serde(default)]
     pub model: String,
+    #[serde(default)]
     pub method: String,
     #[serde(default)]
+    pub attrs: serde_json::Map<String, Value>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub php: String,
+    #[serde(default)]
+    pub rust: String,
+    #[serde(default)]
+    pub models: std::collections::BTreeMap<String, Fixture>,
+    #[serde(default)]
+    pub settings: std::collections::BTreeMap<String, (String, String)>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Fixture {
+    pub model: String,
     pub attrs: serde_json::Map<String, Value>,
 }
 
@@ -39,6 +57,38 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
     let mut rust_calls = Vec::new();
     let mut php_calls = Vec::new();
     for case in &cases {
+        let mut rust_setup = String::new();
+        let mut php_setup = String::new();
+        if !case.php.is_empty() {
+            let mut settings = Vec::new();
+            for (key, (value, kind)) in &case.settings {
+                let _ = writeln!(
+                    rust_setup,
+                    "laravel::model::create!(app::models::Setting {{ key: {}, value: Some({}.to_owned()), type_column: {} }}).await?;",
+                    rust_string(key),
+                    rust_string(value),
+                    rust_string(kind)
+                );
+                settings.push(format!("{} => {}", php_string(key), php_string(value)));
+            }
+            let _ = write!(php_setup, "config(['settings' => [{}]]); ", settings.join(", "));
+            for (var, fixture) in &case.models {
+                let info = report.schema.model(&fixture.model).with_context(|| format!("fixture model {}", fixture.model))?;
+                let _ = writeln!(rust_setup, "let {var} = {};", struct_literal(info, &fixture.attrs)?);
+                let _ = write!(
+                    php_setup,
+                    "${var} = new \\App\\Models\\{}; ${var}->setRawAttributes(json_decode({}, true)); ",
+                    fixture.model,
+                    php_string(&Value::Object(fixture.attrs.clone()).to_string())
+                );
+            }
+            rust_calls.push(format!(
+                "{{\n            app::models::Setting::query().delete().await?;\n            {rust_setup}            serde_json::to_value({}).unwrap()\n        }}",
+                case.rust
+            ));
+            php_calls.push(format!("(function () {{ {php_setup}return {}; }})()", case.php));
+            continue;
+        }
         let (sig, attr) = report
             .signatures
             .get(&(case.model.clone(), case.method.clone()))
@@ -47,18 +97,9 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
             bail!("{}::{} is not a pure method without arguments", case.model, case.method);
         }
         let info = report.schema.model(&case.model).context("model")?;
-        let mut fields = Vec::new();
-        for (column, (field, ty)) in &info.fields {
-            fields.push(format!("{field}: {}", literal(ty, case.attrs.get(column))?));
-        }
-        for rel in info.relations.values() {
-            fields.push(format!("{}: Default::default()", rel.field));
-        }
-        fields.push("__connection: Default::default()".into());
         rust_calls.push(format!(
-            "serde_json::to_value(app::models::{} {{ {} }}.{}()).unwrap()",
-            case.model,
-            fields.join(", "),
+            "serde_json::to_value({}.{}()).unwrap()",
+            struct_literal(info, &case.attrs)?,
             sig.name
         ));
         let read = match attr {
@@ -77,12 +118,30 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
         .iter()
         .zip(php.into_iter().zip(rust))
         .map(|(case, (php, rust))| Outcome {
-            case: format!("{}::{} {}", case.model, case.method, Value::Object(case.attrs.clone())),
+            case: if case.name.is_empty() {
+                format!("{}::{} {}", case.model, case.method, Value::Object(case.attrs.clone()))
+            } else {
+                case.name.clone()
+            },
             verdict: compare(&php, &rust),
             php,
             rust,
         })
         .collect())
+}
+
+fn struct_literal(info: &super::schema::ModelInfo, attrs: &serde_json::Map<String, Value>) -> Result<String> {
+    let mut fields = Vec::new();
+    for (column, (field, ty)) in &info.fields {
+        fields.push(format!("{field}: {}", literal(ty, attrs.get(column))?));
+    }
+    for rel in info.relations.values() {
+        fields.push(format!("{}: Default::default()", rel.field));
+    }
+    if info.is_model {
+        fields.push("__connection: Default::default()".into());
+    }
+    Ok(format!("app::models::{} {{ {} }}", info.name, fields.join(", ")))
 }
 
 fn literal(ty: &Ty, value: Option<&Value>) -> Result<String> {
@@ -126,11 +185,13 @@ fn php_string(text: &str) -> String {
 }
 
 fn run_rust(rust_app: &Path, calls: &[String]) -> Result<Vec<Value>> {
-    let mut code = String::from("#[test]\nfn native_diff() {\n    let outputs = vec![\n");
+    let mut code = String::from(
+        "#[laravel::test]\nasync fn native_diff(_app: laravel::Application) -> laravel::Result<()> {\n    let outputs = vec![\n",
+    );
     for call in calls {
         let _ = writeln!(code, "        {call},");
     }
-    code.push_str("    ];\n    println!(\"NATIVE_DIFF {}\", serde_json::Value::Array(outputs));\n}\n");
+    code.push_str("    ];\n    println!(\"NATIVE_DIFF {}\", serde_json::Value::Array(outputs));\n    Ok(())\n}\n");
     std::fs::create_dir_all(rust_app.join("tests"))?;
     std::fs::write(rust_app.join("tests/native_diff.rs"), code)?;
     let output = Command::new("cargo")
@@ -192,7 +253,12 @@ fn compare(php: &Value, rust: &Value) -> Verdict {
 pub fn print(outcomes: &[Outcome]) {
     let same = outcomes.iter().filter(|o| o.verdict == Verdict::Same).count();
     let typed = outcomes.iter().filter(|o| o.verdict == Verdict::SameValueOtherType).count();
-    println!("Cases: {}, identical: {same}, same value with another JSON type: {typed}, different: {}", outcomes.len(), outcomes.len() - same - typed);
+    println!(
+        "Cases: {}, same value: {} ({same} identical, {typed} with a stricter Rust JSON type), different: {}",
+        outcomes.len(),
+        same + typed,
+        outcomes.len() - same - typed
+    );
     for o in outcomes {
         let mark = match o.verdict {
             Verdict::Same => "same",

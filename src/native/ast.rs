@@ -126,6 +126,17 @@ pub fn parse_enum(source: &str) -> Option<Enum> {
     Some(Enum { name, cases })
 }
 
+pub fn parse_return(source: &str) -> Option<Expr> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_php::LANGUAGE_PHP.into())
+        .ok()?;
+    let tree = parser.parse(source, None)?;
+    let reader = Reader { src: source.as_bytes() };
+    let ret = named(tree.root_node()).find(|n| n.kind() == "return_statement")?;
+    named(ret).next().map(|e| reader.expr(e))
+}
+
 pub fn parse_class(source: &str) -> Option<Class> {
     let mut parser = Parser::new();
     parser

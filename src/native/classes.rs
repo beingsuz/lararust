@@ -268,8 +268,8 @@ pub fn infer(schema: &Schema, app: &AppClass, base: ModelInfo, call_sites: &[Cal
             let ty = typed
                 .get(f)
                 .cloned()
-                .or_else(|| info.fields.get(f).map(|(_, t)| t.clone()))
-                .or_else(|| ctor.and_then(|c| c.params.iter().find(|p| &p.name == f)).and_then(|p| p.ty.as_deref()).and_then(|t| declared_ty(schema, &info, t)));
+                .or_else(|| ctor.and_then(|c| c.params.iter().find(|p| &p.name == f)).and_then(|p| p.ty.as_deref()).and_then(|t| declared_ty(schema, &info, t)))
+                .or_else(|| info.fields.get(f).map(|(_, t)| t.clone()));
             match ty {
                 Some(ty) => struct_fields.push((f.clone(), ident(&snake(f)), Ty::Opt(Box::new(strip_opt(&ty))))),
                 None => notes.push(format!("{}: input field `{f}` of ${param} stays untyped", app.key)),
