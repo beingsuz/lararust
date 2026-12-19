@@ -1,6 +1,7 @@
 pub mod bind;
 pub mod guards;
 pub mod hints;
+pub mod json;
 pub mod memo;
 pub mod sentinel;
 
@@ -23,6 +24,8 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
             hints::record(ctx, class, method, args);
             None
         }
+        Expr::Method(recv, name, args) if matches!(&**recv, Expr::Call(f, a) if f == super::ast::NULLSAFE && a.len() == 1) => Some(nullsafe(ctx, recv, name, args, want)),
+        Expr::Call(f, args) if f == super::ast::NULLSAFE && args.len() == 1 => Some(ctx.expr(&args[0].value, want)),
         Expr::Method(recv, name, args) if name == "delete" && args.is_empty() => delete(ctx, recv),
         Expr::Method(recv, name, args) if name == "update" => match (&**recv, args.as_slice()) {
             (Expr::Static(class, method, given), [Arg { value: Expr::Array(items), name: None }])
@@ -34,6 +37,8 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
         },
         Expr::Method(recv, name, args) if name == "contains" && args.len() == 1 && !matches!(args[0].value, Expr::Closure(_)) => contains_key(ctx, recv, &args[0].value),
         Expr::Prop(recv, name, _) if name == "exists" => exists(ctx, recv),
+        Expr::Prop(recv, name, _) if shaped_column(ctx, recv, name).is_some() => shaped_read(ctx, recv, name),
+        Expr::Cast(kind, inner) if kind == "object" && probe(ctx, inner).is_some_and(|t| matches!(t.base(), Ty::Model(m) if ctx.schema.model(m).is_some_and(|i| i.plain))) => Some(ctx.expr(inner, want)),
         Expr::Call(f, args) if f == guards::UNSAVED && args.len() == 1 => Some(unsaved_read(ctx, &args[0].value, want)),
         Expr::Ternary(test, Some(then), otherwise) if matches!(&**test, Expr::Var(_)) => narrow_ternary(ctx, test, then, otherwise, want),
         Expr::Binary(op, l, r) if op == "&&" && matches!(&**l, Expr::Static(c, m, a) if c.ends_with("Auth") && m == "check" && a.is_empty()) => Some(signed_in(ctx, r)),
@@ -41,6 +46,14 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
             super::events::intercept(ctx, e, want).or_else(|| super::extensions::payments::transaction(ctx, e))
         }
         Expr::Call(f, args) if f == guards::INSERT => insert(ctx, args),
+        Expr::Call(f, args) if f == super::events::EACH_SOURCE && args.len() == 1 => Some(ctx.expr(&args[0].value, want).map(|v| match v.ty.clone() {
+            Ty::Opt(inner) => {
+                ctx.fallible = true;
+                let source = if v.place { format!("{}.as_ref()", v.code) } else { v.wrapped() };
+                V::new(format!("{source}.ok_or_else(|| laravel::Error::msg(\"Call to a member function each() on null\"))?"), *inner)
+            }
+            _ => v,
+        })),
         Expr::Method(recv, name, args) if name == "load" && !args.is_empty() && args.iter().all(|a| matches!(a.value, Expr::Str(_))) => loaded(ctx, recv, args),
         _ => None,
     }
@@ -214,6 +227,59 @@ fn update_memo(ctx: &mut Ctx<'_>, recv: &Expr, method: &str, items: &[(Option<Ex
     ))
 }
 
+fn shaped_column(ctx: &mut Ctx<'_>, recv: &Expr, column: &str) -> Option<String> {
+    let model = if matches!(recv, Expr::Var(v) if v == "this") {
+        ctx.model.name.clone()
+    } else {
+        match probe(ctx, recv)? {
+            Ty::Model(m) => m,
+            _ => return None,
+        }
+    };
+    json::shaped(&model, column)
+}
+
+fn shaped_read(ctx: &mut Ctx<'_>, recv: &Expr, column: &str) -> Option<Result<V, Gap>> {
+    let shape = shaped_column(ctx, recv, column)?;
+    let raw = Expr::Prop(Box::new(recv.clone()), column.to_owned(), false);
+    Some((|| {
+        let marker = json::bypass(true);
+        let v = ctx.expr(&raw, None);
+        json::bypass(marker);
+        let v = v?;
+        ctx.fallible = true;
+        let source = if v.place { format!("{}.clone()", v.code) } else { v.wrapped() };
+        let code = match &v.ty {
+            Ty::Opt(_) => format!("{source}.map(serde_json::from_value::<Vec<{shape}>>).transpose()?.unwrap_or_default()"),
+            _ => format!("serde_json::from_value::<Vec<{shape}>>({source})?"),
+        };
+        ctx.uses.insert(ctx.schema.path(&shape));
+        Ok(V::new(code, Ty::Models(shape.clone())))
+    })())
+}
+
+fn nullsafe(ctx: &mut Ctx<'_>, recv: &Expr, name: &str, args: &[Arg], want: Option<&Ty>) -> Result<V, Gap> {
+    let Expr::Call(_, inner) = recv else { unreachable!() };
+    let owner = &inner[0].value;
+    let Some(Ty::Opt(found)) = probe(ctx, owner) else {
+        return ctx.expr(&Expr::Method(Box::new(owner.clone()), name.to_owned(), args.to_vec()), want);
+    };
+    let o = ctx.expr(owner, None)?;
+    let source = if o.place && !o.ty.is_copy() { format!("{}.as_ref()", o.code) } else { o.wrapped() };
+    let local = "__nullsafe_found".to_owned();
+    ctx.push_scope();
+    let bound = if found.is_copy() { V::new("found", (*found).clone()) } else { V::place("found", (*found).clone()) };
+    ctx.bind(&local, bound);
+    let call = ctx.expr(&Expr::Method(Box::new(Expr::Var(local)), name.to_owned(), args.to_vec()), None);
+    ctx.pop_scope();
+    let call = call?;
+    let (some, ty) = match &call.ty {
+        Ty::Opt(_) => (call.owned(), call.ty.clone()),
+        other => (format!("Some({})", call.owned()), Ty::Opt(Box::new(other.owned()))),
+    };
+    Ok(V::new(format!("match {source} {{\n    Some(found) => {some},\n    None => None,\n}}"), ty))
+}
+
 fn delete(ctx: &mut Ctx<'_>, recv: &Expr) -> Option<Result<V, Gap>> {
     if !matches!(recv, Expr::Var(v) if v != "this") || !matches!(probe(ctx, recv)?, Ty::Model(_)) {
         return None;
@@ -236,5 +302,30 @@ fn insert(ctx: &mut Ctx<'_>, args: &[Arg]) -> Option<Result<V, Gap>> {
 }
 
 pub fn support() -> String {
-    format!("{}\n{}", memo::SUPPORT, bind::SUPPORT)
+    format!("{}\n{}\n{}", memo::SUPPORT, bind::SUPPORT, LENIENT)
 }
+
+const LENIENT: &str = "#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Scalar {
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Text(String),
+}
+
+pub fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: std::str::FromStr,
+{
+    let text = match <Option<Scalar> as serde::Deserialize>::deserialize(deserializer)? {
+        None => return Ok(None),
+        Some(Scalar::Bool(b)) => if b { \"1\".to_owned() } else { String::new() },
+        Some(Scalar::Int(i)) => i.to_string(),
+        Some(Scalar::Float(f)) => f.to_string(),
+        Some(Scalar::Text(t)) => t,
+    };
+    Ok(text.parse().ok())
+}
+";

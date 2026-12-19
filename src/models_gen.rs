@@ -204,8 +204,12 @@ pub fn generate(model: &Model, probe: &Probe, tables: &BTreeMap<String, TableDef
                     format!("foreign_join_key = {}", rust_string(&pivot.foreign)),
                     format!("related_join_key = {}", rust_string(&pivot.related)),
                 ];
+                let mut filters = pivot.extra.clone();
                 if let Some((column, value)) = &pivot.filter {
-                    args.push(format!("filter = laravel::db::col({}).eq({})", rust_string(column), rust_string(value)));
+                    filters.push(format!("laravel::db::col({}).eq({})", rust_string(column), rust_string(value)));
+                }
+                if !filters.is_empty() {
+                    args.push(format!("filter = {}", filters.join(" & ")));
                 }
                 ("belongs_to_many", format!("BelongsToMany<{related}>"), args)
             }

@@ -29,6 +29,20 @@ pub fn rewrite(mut class: Class) -> Class {
     class
 }
 
+pub fn hoist(mut class: Class) -> Class {
+    for method in &mut class.methods {
+        let body = hoist_tested(&method.body);
+        method.body = map_stmts(&body, &mut |e| match e {
+            Expr::Closure(c) if matches!(c.body, super::super::ast::Body::Block(_)) => {
+                let super::super::ast::Body::Block(inner) = &c.body else { return None };
+                Some(Expr::Closure(super::super::ast::Closure { params: c.params.clone(), body: super::super::ast::Body::Block(hoist_tested(inner)) }))
+            }
+            _ => None,
+        });
+    }
+    class
+}
+
 pub const UNSAVED: &str = "__unsaved_read";
 
 fn returns_unsaved(body: &[Stmt]) -> bool {
@@ -346,4 +360,15 @@ fn hoist_tested(body: &[Stmt]) -> Vec<Stmt> {
         return hoist_tested(&out);
     }
     body.to_vec()
+}
+
+pub fn dead_block_writes(lines: &mut [String], written: &[String]) {
+    for name in written {
+        let head = format!("let {name}");
+        let Some(at) = lines.iter().position(|l| l.starts_with(&head) && l[head.len()..].starts_with([':', ' '])) else { continue };
+        let used = regex::Regex::new(&format!(r"\b{name}\b")).expect("regex");
+        if !lines[at + 1..].iter().any(|l| used.is_match(l)) {
+            lines[at] = lines[at].replacen(&head, &format!("let _{name}"), 1);
+        }
+    }
 }

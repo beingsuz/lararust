@@ -671,6 +671,13 @@ pub(super) const MORPH_IS: &str = "__morph_is";
 pub fn rewrite(mut class: Class, closed: &BTreeMap<String, Vec<String>>) -> Class {
     for method in &mut class.methods {
         let body = coalesce_relations(&dynamic_methods(&method.body, closed));
+        let body = map_stmts(&body, &mut |e| match e {
+            Expr::Closure(c) if matches!(c.body, Body::Block(_)) => {
+                let Body::Block(inner) = &c.body else { return None };
+                Some(Expr::Closure(ast::Closure { params: c.params.clone(), body: Body::Block(each_loops(inner)) }))
+            }
+            _ => None,
+        });
         method.body = simplify(&morph_parents(&morph_tests(&fold_arrays(&each_loops(&body)))));
     }
     class
@@ -902,6 +909,8 @@ fn morph_tests(body: &[Stmt]) -> Vec<Stmt> {
     })
 }
 
+pub const EACH_SOURCE: &str = "__each_source";
+
 fn each_loops(body: &[Stmt]) -> Vec<Stmt> {
     body.iter()
         .map(|stmt| match stmt {
@@ -912,7 +921,8 @@ fn each_loops(body: &[Stmt]) -> Vec<Stmt> {
                 if all_stmts(&looped).iter().any(|s| matches!(s, Stmt::Return(_))) {
                     return stmt.clone();
                 }
-                Stmt::Foreach((**recv).clone(), None, param.name.clone(), looped)
+                let source = Expr::Call(EACH_SOURCE.into(), vec![Arg { name: None, value: (**recv).clone() }]);
+                Stmt::Foreach(source, None, param.name.clone(), looped)
             }
             Stmt::If(arms, otherwise) => Stmt::If(
                 arms.iter().map(|(c, b)| (c.clone(), each_loops(b))).collect(),
@@ -933,6 +943,12 @@ fn continues(body: &[Stmt]) -> Vec<Stmt> {
                 if !rest.is_empty() {
                     out.push(Stmt::If(vec![(Expr::Unary("!".into(), Box::new(arms[0].0.clone())), rest)], None));
                 }
+                return out;
+            }
+            Stmt::If(arms, None) if !last && arms.len() == 1 && matches!(arms[0].1.last(), Some(Stmt::Return(None))) => {
+                let then = continues(&arms[0].1[..arms[0].1.len() - 1]);
+                let rest = continues(&body[i + 1..]);
+                out.push(Stmt::If(vec![(arms[0].0.clone(), then)], (!rest.is_empty()).then_some(rest)));
                 return out;
             }
             Stmt::Return(None) if last => return out,

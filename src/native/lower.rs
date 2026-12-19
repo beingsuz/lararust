@@ -371,6 +371,10 @@ impl<'a> Ctx<'a> {
                 self.learn_nulls(&stmts[i + 1..]);
             }
         }
+        if self.depth > 0 {
+            let written: Vec<String> = self.local_writes.values().flatten().filter(|(_, _, d)| *d == self.depth).map(|(_, l, _)| l.clone()).collect();
+            super::cart::guards::dead_block_writes(&mut out, &written);
+        }
         if self.depth == 0 {
             for (php, v) in self.scopes.first().into_iter().flat_map(|s| s.iter()) {
                 let from = format!("let mut {} = None;", v.code);
@@ -801,7 +805,10 @@ impl<'a> Ctx<'a> {
         let writes = self.local_writes.entry(var.to_owned()).or_default();
         writes.retain(|(f, _, _)| *f != rust);
         writes.push((rust, local.clone(), depth));
-        self.local_reads.insert((var.to_owned(), field.to_owned()), (V::place(local.clone(), ty), depth));
+        self.local_reads.insert((var.to_owned(), field.to_owned()), (V::place(local.clone(), ty.clone()), depth));
+        if v.code == "None" {
+            return Ok(vec![format!("let {local}: {ty} = None;")]);
+        }
         Ok(vec![format!("let {local} = {};", v.owned())])
     }
 
@@ -926,6 +933,18 @@ impl<'a> Ctx<'a> {
                 self.mut_self = true;
                 V::place(format!("{}.{rust}", self.this_name()), ty)
             }
+            Expr::Prop(recv, field, _) if matches!(&**recv, Expr::Var(v) if v != "this" && self.scopes.iter().any(|s| s.contains_key(v))) => {
+                let Expr::Var(var) = &**recv else { unreachable!() };
+                let owner = self.lookup(var).ok_or_else(|| Gap::Untyped(format!("${var}")))?;
+                let info = match &owner.ty {
+                    Ty::Model(m) => self.schema.model(m).filter(|i| !i.is_model),
+                    _ => None,
+                }
+                .ok_or_else(|| Gap::Unsupported(format!("{op}= target")))?;
+                let (rust, ty) = info.field(field).ok_or_else(|| Gap::Unbound(format!("{}::${field}", info.name)))?;
+                self.mut_locals.insert(owner.code.clone());
+                V::place(format!("{}.{rust}", owner.code), ty)
+            }
             _ => return Err(Gap::Unsupported(format!("{op}= target"))),
         };
         match op {
@@ -947,7 +966,7 @@ impl<'a> Ctx<'a> {
             "+" | "-" | "*" | "/" => {
                 let v = self.expr(value, Some(&place.ty))?;
                 let v = self.coerce(v, &place.ty)?;
-                Ok(vec![format!("{} {op}= {};", place.code, v.code)])
+                Ok(vec![format!("{} {op}= {};", place.code, v.owned())])
             }
             other => Err(Gap::Unsupported(format!("{other}= operator"))),
         }
@@ -996,11 +1015,20 @@ impl<'a> Ctx<'a> {
     }
 
     fn block(&mut self, stmts: &[Stmt]) -> Lowered<String> {
+        let mut own = BTreeMap::new();
+        count_assignments(stmts, &mut own);
+        let own: Vec<(String, usize)> = own.into_iter().filter(|(name, n)| self.lookup(name).is_none() && self.assigned.get(name).is_some_and(|total| total > n)).collect();
+        let fresh: Vec<(String, Option<usize>)> = own.into_iter().map(|(name, n)| (name.clone(), self.assigned.insert(name, n))).collect();
         self.depth += 1;
         self.scopes.push(BTreeMap::new());
         let result = self.body(stmts);
         self.scopes.pop();
         self.depth -= 1;
+        for (name, before) in fresh {
+            if let Some(before) = before {
+                self.assigned.insert(name, before);
+            }
+        }
         let depth = self.depth;
         self.local_reads.retain(|_, (_, d)| *d <= depth);
         let lines = result?;
@@ -2015,6 +2043,10 @@ impl<'a> Ctx<'a> {
                     }
                 }
             }
+            ("firstWhere", [column, value]) => {
+                let filtered = self.collection_method(receiver, model, "where", &[column.clone(), value.clone()])?;
+                self.collection_method(filtered, model, "first", &[])
+            }
             ("where", [Arg { value: Expr::Str(column), .. }, value]) => {
                 let info = self.schema.model(model).ok_or_else(|| Gap::Unbound(model.to_owned()))?;
                 let (field, fty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
@@ -2027,6 +2059,7 @@ impl<'a> Ctx<'a> {
                     (a, Ty::Opt(j)) if **j == *a && a.is_copy() => format!("Some(m.{field}) == {}", v.code),
                     (Ty::Str, Ty::Opt(j)) if **j == Ty::StrRef => format!("Some(m.{field}.as_str()) == {}", v.code),
                     (a, b) if a == b && a.is_copy() => format!("m.{field} == {}", v.code),
+                    (Ty::Int(_), Ty::Opt(j)) if matches!(**j, Ty::Str | Ty::StrRef) => format!("{}.as_deref().is_some_and(|v| v == m.{field}.to_string())", v.wrapped()),
                     (a, b) => return Err(Gap::Untyped(format!("Collection::where of {a} with {b}"))),
                 };
                 if let Some((source, previous)) = &filtered {

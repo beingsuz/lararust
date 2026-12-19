@@ -42,6 +42,8 @@ pub struct Arg {
     pub value: Expr,
 }
 
+pub const NULLSAFE: &str = "__nullsafe";
+
 #[derive(Debug, Clone)]
 pub struct Closure {
     pub params: Vec<Param>,
@@ -526,8 +528,13 @@ impl Reader<'_> {
                 node.kind().starts_with("nullsafe"),
             ),
             "member_call_expression" | "nullsafe_member_call_expression" => {
+                let object = if node.kind().starts_with("nullsafe") {
+                    Box::new(Expr::Call(NULLSAFE.into(), vec![Arg { name: None, value: *sub("object") }]))
+                } else {
+                    sub("object")
+                };
                 match field("name") {
-                    Some(name) if name.kind() == "name" => Expr::Method(sub("object"), self.text(name), self.args(field("arguments"))),
+                    Some(name) if name.kind() == "name" => Expr::Method(object, self.text(name), self.args(field("arguments"))),
                     Some(name) if name.kind() == "variable_name" => {
                         Expr::Method(sub("object"), format!("${}", self.var_name(name)), self.args(field("arguments")))
                     }

@@ -37,7 +37,9 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
         Expr::Method(recv, name, args) if name == "diffInDays" && matches!(args.as_slice(), [_, Arg { value: Expr::Bool(false), .. }]) => {
             Some(ctx.expr(&Expr::Method(recv.clone(), name.clone(), args[..1].to_vec()), want))
         }
-        Expr::Method(recv, name, args) if !matches!(&**recv, Expr::Var(v) if v == "this") => on_optional(ctx, recv, name, args, want),
+        Expr::Method(recv, name, args) if !matches!(&**recv, Expr::Var(v) if v == "this") && !matches!(&**recv, Expr::Call(f, _) if f == super::ast::NULLSAFE) => {
+            on_optional(ctx, recv, name, args, want)
+        }
         _ => None,
     }
 }

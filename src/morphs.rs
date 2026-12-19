@@ -113,12 +113,13 @@ pub struct PivotThrough {
     pub foreign: String,
     pub related: String,
     pub filter: Option<(String, String)>,
+    pub extra: Vec<String>,
 }
 
 pub fn pivot_through(model: &Model, relation: &Relation, probe: &Probe) -> Option<PivotThrough> {
     let source = &model.source.as_ref()?.code;
     let pattern = format!(
-        r"function {}\(\)\s*(?::\s*\w+\s*)?\{{\s*return \$this->hasManyThrough\((\w+)::class,\s*(\w+)::class,\s*'(\w+)',\s*'(\w+)',\s*'(\w+)',\s*'(\w+)'\)(?:->where\('(\w+)',\s*(\w+)::class\))?;\s*\}}",
+        r"function {}\(\)\s*(?::\s*\w+\s*)?\{{\s*return \$this->hasManyThrough\((\w+)::class,\s*(\w+)::class,\s*'(\w+)',\s*'(\w+)',\s*'(\w+)',\s*'(\w+)'\)(?:->where\('(\w+)',\s*(\w+)::class\))?((?:->(?:where\('[\w.]+',\s*(?:true|false)\)|orderBy\('[\w.]+',\s*'(?:asc|desc)'\)))*);\s*\}}",
         regex::escape(&relation.name)
     );
     let captures = regex::Regex::new(&pattern).ok()?.captures(source)?;
@@ -132,7 +133,13 @@ pub fn pivot_through(model: &Model, relation: &Relation, probe: &Probe) -> Optio
         (None, None) => None,
         _ => return None,
     };
-    Some(PivotThrough { table: middle.table.clone(), foreign: captures[3].to_owned(), related: captures[6].to_owned(), filter })
+    let mut extra = Vec::new();
+    let flags = regex::Regex::new(r"->where\('([\w.]+)',\s*(true|false)\)").ok()?;
+    for flag in flags.captures_iter(captures.get(9).map_or("", |m| m.as_str())) {
+        let column = flag[1].strip_prefix(&format!("{}.", target.table)).unwrap_or(&flag[1]);
+        extra.push(format!("laravel::db::col({}).eq({})", crate::naming::rust_string(&format!("{}.{column}", target.table)), &flag[2]));
+    }
+    Some(PivotThrough { table: middle.table.clone(), foreign: captures[3].to_owned(), related: captures[6].to_owned(), filter, extra })
 }
 
 pub fn through(

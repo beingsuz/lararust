@@ -68,12 +68,26 @@ pub fn column(schema: &super::super::schema::Schema, body: &[super::super::ast::
         }
         None
     });
-    let found: Vec<Ty> = columns.iter().flat_map(|c| schema.models.values().filter(|m| m.is_model).filter_map(move |m| m.field(c)).map(|(_, t)| t)).collect();
-    let first = found.iter().max_by_key(|t| found.iter().filter(|o| o == t).count())?.clone();
-    if first.is_opt() || found.iter().filter(|t| **t == first).count() * 4 < found.len() * 3 {
+    let found: Vec<Ty> = columns.iter().flat_map(|c| typed(schema, c)).collect();
+    let first = dominant(&found)?;
+    if first.is_opt() {
         return None;
     }
     Some(if first == Ty::Str { Ty::StrRef } else { first })
+}
+
+fn typed(schema: &super::super::schema::Schema, column: &str) -> Vec<Ty> {
+    schema.models.values().filter(|m| m.is_model).filter_map(|m| m.field(column)).map(|(_, t)| t).collect()
+}
+
+fn dominant(found: &[Ty]) -> Option<Ty> {
+    let first = found.iter().max_by_key(|t| found.iter().filter(|o| o == t).count())?.clone();
+    (found.iter().filter(|t| **t == first).count() * 4 >= found.len() * 3).then_some(first)
+}
+
+pub fn mode(schema: &super::super::schema::Schema, column: &str) -> Option<Ty> {
+    let found: Vec<Ty> = typed(schema, column).iter().map(|t| t.base().clone()).collect();
+    dominant(&found)
 }
 
 pub fn passed(

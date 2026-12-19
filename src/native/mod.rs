@@ -106,7 +106,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         }
         let path = php_app.join("app/Models").join(format!("{}.php", model.short));
         let Ok(source) = std::fs::read_to_string(&path) else { continue };
-        if let Some(class) = ast::parse_class(&source).map(|c| events::rewrite(pricing::rewrite(traits::merge(php_app, c)), &closed)) {
+        if let Some(class) = ast::parse_class(&source).map(|c| events::rewrite(pricing::rewrite(cart::guards::hoist(traits::merge(php_app, c))), &closed)) {
             if let Some(info) = schema.models.get_mut(&model.short) {
                 declare(info, &class);
                 pricing::model_defaults(info, &class);
@@ -119,6 +119,9 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             classes.insert(model.short.clone(), class);
         }
     }
+    let shapes = cart::json::infer(php_app, &schema);
+    cart::json::register(&mut schema, &shapes);
+    cart::json::remember(&shapes);
     let taken: BTreeSet<String> = schema.models.keys().chain(schema.enums.keys()).cloned().collect();
     let apps: Vec<_> = classes::load(php_app, &taken)
         .into_iter()
@@ -271,6 +274,11 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         std::fs::create_dir_all(rust_app.join("src/classes"))?;
         std::fs::write(rust_app.join(format!("src/classes/{module}.rs")), code)?;
         class_mods.push((module, app.key.clone()));
+    }
+    if !shapes.is_empty() {
+        std::fs::create_dir_all(rust_app.join("src/classes"))?;
+        std::fs::write(rust_app.join("src/classes/json_shapes.rs"), cart::json::emit(&shapes))?;
+        class_mods.push(("json_shapes".into(), String::new()));
     }
     if !class_mods.is_empty() {
         let mut mods = String::new();
