@@ -137,6 +137,8 @@ enum Cmd {
         #[arg(long)]
         build: bool,
     },
+    #[command(about = "Emit typed Rust for the custom methods of the PHP app's models into a scaffolded app")]
+    NativeModels { php_app: PathBuf, rust_app: PathBuf },
     #[command(about = "Compare a compiled app's responses with the PHP app's for the same URIs")]
     AppGate {
         php_app: PathBuf,
@@ -446,6 +448,9 @@ fn run(cli: Cli) -> Result<()> {
             for item in &translated.unsupported {
                 eprintln!("unsupported: {item}");
             }
+        }
+        Cmd::NativeModels { php_app, rust_app } => {
+            native::print(&native::run(&existing(&php_app)?, &existing(&rust_app)?)?)
         }
         Cmd::Reach { php_app } => reach::print(&reach::run(&php_app)?),
         Cmd::PhpxDiff { dir, runtime_crates } => {
