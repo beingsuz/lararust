@@ -139,6 +139,42 @@ fn hook_unit(method: Option<&Method>, args: impl Fn(&Method) -> Vec<TokenStream>
     }
 }
 
+fn computed_accessor(function: &mut ImplItemFn) -> Result<TokenStream> {
+    let name = function.sig.ident.clone();
+    let key = name.to_string();
+    let parsed = method(function)?;
+    let ty = match &parsed.output {
+        Output::Result(Some(ty)) => ty.clone(),
+        Output::Value => match &function.sig.output {
+            ReturnType::Type(_, ty) => (**ty).clone(),
+            ReturnType::Default => unreachable!(),
+        },
+        _ => return Err(Error::new_spanned(&function.sig, "a computed property returns a value")),
+    };
+    if !parsed.args.is_empty() {
+        return Err(Error::new_spanned(&function.sig, "a computed property takes no arguments besides the context"));
+    }
+    let receiver = match function.sig.receiver() {
+        Some(receiver) if receiver.mutability.is_some() => quote! { &mut self },
+        Some(_) => quote! { &self },
+        None => return Err(Error::new_spanned(&function.sig, "a computed property is a method")),
+    };
+    let inner = format_ident!("__computed_{}", name);
+    function.sig.ident = inner.clone();
+    function.vis = Visibility::Inherited;
+    let compute = invoke_value(&Method { ident: inner, ..parsed }, Vec::new());
+    Ok(quote! {
+        pub async fn #name(#receiver, cx: &mut ::livewire::Cx<'_>) -> ::livewire::__private::Result<::std::sync::Arc<#ty>> {
+            if let Some(value) = cx.__cached::<#ty>(#key) {
+                return Ok(value);
+            }
+            let value = ::std::sync::Arc::new(#compute);
+            cx.__cache(#key, value.clone());
+            Ok(value)
+        }
+    })
+}
+
 pub fn expand(mut item: ItemImpl) -> Result<TokenStream> {
     let self_ty = item.self_ty.clone();
     let mut actions = Vec::new();
@@ -146,6 +182,7 @@ pub fn expand(mut item: ItemImpl) -> Result<TokenStream> {
     let mut per_property: Vec<(bool, String, Method)> = Vec::new();
     let mut listeners = Vec::new();
     let mut renderless = Vec::new();
+    let mut computed = Vec::new();
 
     for impl_item in &mut item.items {
         let ImplItem::Fn(function) = impl_item else {
@@ -153,9 +190,12 @@ pub fn expand(mut item: ItemImpl) -> Result<TokenStream> {
         };
         let mut events = Vec::new();
         let mut is_renderless = false;
+        let mut is_computed = false;
         let mut kept = Vec::new();
         for attr in function.attrs.drain(..) {
-            if attr.path().is_ident("on") {
+            if attr.path().is_ident("computed") {
+                is_computed = true;
+            } else if attr.path().is_ident("on") {
                 events.push(attr.parse_args::<LitStr>()?.value());
             } else if attr.path().is_ident("renderless") {
                 is_renderless = true;
@@ -164,6 +204,10 @@ pub fn expand(mut item: ItemImpl) -> Result<TokenStream> {
             }
         }
         function.attrs = kept;
+        if is_computed {
+            computed.push(computed_accessor(function)?);
+            continue;
+        }
         let name = function.sig.ident.to_string();
         let parsed = method(function)?;
         if HOOKS.contains(&name.as_str()) {
@@ -253,8 +297,12 @@ pub fn expand(mut item: ItemImpl) -> Result<TokenStream> {
     };
     let unused = format_ident!("_unused");
 
+    let computed_impl = (!computed.is_empty()).then(|| quote! { impl #self_ty { #(#computed)* } });
+
     Ok(quote! {
         #item
+
+        #computed_impl
 
         impl ::livewire::Component for #self_ty {
             fn on_mount(

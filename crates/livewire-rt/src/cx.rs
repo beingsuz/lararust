@@ -1,3 +1,5 @@
+use std::any::Any;
+use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::{Arc, Mutex};
 
@@ -54,6 +56,7 @@ pub struct Cx<'r> {
     pub(crate) previous_children: IndexMap<String, (String, String)>,
     pub(crate) parent: Option<(String, String)>,
     pub(crate) pending: Arc<Mutex<Vec<ChildRequest>>>,
+    computed: HashMap<&'static str, Arc<dyn Any + Send + Sync>>,
 }
 
 impl<'r> Cx<'r> {
@@ -70,6 +73,7 @@ impl<'r> Cx<'r> {
             previous_children: IndexMap::new(),
             parent: None,
             pending: Arc::default(),
+            computed: HashMap::new(),
         }
     }
 
@@ -119,6 +123,20 @@ impl<'r> Cx<'r> {
 
     pub fn skip_render(&mut self) {
         self.skip_render = true;
+    }
+
+    pub fn forget(&mut self, computed: &str) {
+        self.computed.remove(computed);
+    }
+
+    #[doc(hidden)]
+    pub fn __cached<T: Any + Send + Sync>(&self, name: &str) -> Option<Arc<T>> {
+        self.computed.get(name).cloned().and_then(|value| value.downcast::<T>().ok())
+    }
+
+    #[doc(hidden)]
+    pub fn __cache<T: Any + Send + Sync>(&mut self, name: &'static str, value: Arc<T>) {
+        self.computed.insert(name, value);
     }
 
     pub fn errors(&self) -> &ErrorBag {
