@@ -89,7 +89,7 @@ serve() {
         (cd "$work/$dir/public" && APP_DEBUG=false PHP_CLI_SERVER_WORKERS=4 DB_DATABASE="$work/$db.sqlite" nohup "$php" -d upload_max_filesize=16M -d post_max_size=16M \
             -S "127.0.0.1:$port" ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php > "$work/$dir.log" 2>&1 &)
     done
-    (cd "$work/rust" && nohup "$work/target/debug/$binary" serve --host 127.0.0.1 --port "$rust_port" > "$work/rust.log" 2>&1 &)
+    (cd "$work/rust" && RUST_MIN_STACK="${RUST_MIN_STACK:-8388608}" nohup "$work/target/debug/$binary" serve --host 127.0.0.1 --port "$rust_port" > "$work/rust.log" 2>&1 &)
     for _ in $(seq 60); do
         sleep 1
         up=0
