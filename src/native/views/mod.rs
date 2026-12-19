@@ -76,7 +76,11 @@ pub(crate) fn facts(probe: &Probe, php_app: &Path) -> Facts {
     for route in &probe.routes {
         if let Some(name) = &route.name {
             for (param, column) in &route.binding_fields {
-                facts.route_keys.insert(format!("route:{name}:{param}"), super::ast::Expr::Prop(Box::new(super::ast::Expr::Var("this".into())), column.clone(), false));
+                let key = super::ast::Expr::Prop(Box::new(super::ast::Expr::Var("this".into())), column.clone(), false);
+                if let Some(index) = route.parameters.iter().position(|p| p == param) {
+                    facts.route_keys.insert(format!("route:{name}:#{index}"), key.clone());
+                }
+                facts.route_keys.insert(format!("route:{name}:{param}"), key);
             }
         }
     }

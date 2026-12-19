@@ -153,10 +153,14 @@ impl Env<'_> {
                     None => {}
                     Some(Expr::Array(items)) if items.iter().all(|(k, _)| matches!(k, None | Some(Expr::Str(_)))) => {
                         let mut named = Vec::new();
+                        let mut position = 0;
                         for (k, v) in items {
                             let value = match k {
                                 Some(Expr::Str(k)) => self.route_param(v, Some(&format!("route:{route}:{k}")))?,
-                                _ => self.route_param(v, None)?,
+                                _ => {
+                                    position += 1;
+                                    self.route_param(v, Some(&format!("route:{route}:#{}", position - 1)))?
+                                }
                             };
                             match k {
                                 Some(Expr::Str(k)) => named.push(format!("{k}={value}")),
@@ -165,7 +169,7 @@ impl Env<'_> {
                         }
                         call.extend(named);
                     }
-                    Some(other) => call.push(self.route_param(other, None)?),
+                    Some(other) => call.push(self.route_param(other, Some(&format!("route:{route}:#0")))?),
                 }
                 Ok(Out::new(format!("named_route({})", call.join(", ")), T::Str))
             }
