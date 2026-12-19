@@ -14,6 +14,9 @@ pub fn column_type(column: &ColumnDef, cast: Option<&str>) -> String {
     );
     let cast = cast.filter(|c| !(unsigned_key && matches!(*c, "int" | "integer")));
     if let Some(cast) = cast {
+        if cast.starts_with("crate::enums::") {
+            return cast.to_owned();
+        }
         let cast = cast.split(':').next().unwrap_or(cast);
         match cast {
             "bool" | "boolean" => return "bool".into(),
