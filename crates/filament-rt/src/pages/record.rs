@@ -48,25 +48,25 @@ struct Views<'a> {
 }
 
 impl Views<'_> {
-    fn field(&self, field: &Field) -> Option<Value> {
+    fn field(&self, field: &Field) -> Value {
         let field = self.resolved.get(field.name).unwrap_or(field);
         if field.is_hidden(self.operation) {
-            return None;
+            return json!({"kind": "placeholder", "key": format!("form.{}", field.name), "span_full": field.span_full});
         }
         let value = self.state.get(field.name).cloned().unwrap_or(Value::Null);
         let selected = self.selected.get(field.name).map(Vec::as_slice).unwrap_or_default();
         let path = format!("data.{}", field.name);
         let nested = format!("{path}.");
         let error = self.cx.errors().iter().find(|(key, _)| **key == path || key.starts_with(&nested)).and_then(|(_, m)| m.first()).cloned();
-        Some(field.view(&value, selected, self.operation, error.as_deref()))
+        field.view(&value, selected, self.operation, error.as_deref())
     }
 
     fn nodes(&self, nodes: &[Node]) -> Vec<Value> {
         nodes
             .iter()
-            .filter_map(|node| match node {
+            .map(|node| match node {
                 Node::Field(field) => self.field(field),
-                Node::Section(section) => Some(section.view(self.nodes(&section.children))),
+                Node::Section(section) => section.view(self.nodes(&section.children)),
             })
             .collect()
     }

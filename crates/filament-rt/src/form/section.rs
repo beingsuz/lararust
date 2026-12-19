@@ -24,7 +24,7 @@ impl Columns {
 
 #[derive(Debug, Clone)]
 pub struct Section {
-    pub heading: &'static str,
+    pub heading: Option<&'static str>,
     pub description: Option<&'static str>,
     pub columns: Columns,
     pub span_full: bool,
@@ -34,7 +34,11 @@ pub struct Section {
 
 impl Section {
     pub fn new(heading: &'static str) -> Self {
-        Section { heading, description: None, columns: Columns::default(), span_full: false, collapsible: false, children: Vec::new() }
+        Section { heading: Some(heading), description: None, columns: Columns::default(), span_full: false, collapsible: false, children: Vec::new() }
+    }
+
+    pub fn untitled() -> Self {
+        Section { heading: None, ..Section::new("") }
     }
 
     pub fn description(mut self, description: &'static str) -> Self {
@@ -64,7 +68,7 @@ impl Section {
 
     pub fn key(&self) -> String {
         let mut slug = String::new();
-        for c in self.heading.chars().flat_map(char::to_lowercase) {
+        for c in self.heading.unwrap_or_default().chars().flat_map(char::to_lowercase) {
             if c.is_alphanumeric() {
                 slug.push(c);
             } else if !slug.is_empty() && !slug.ends_with('-') {
@@ -96,6 +100,7 @@ mod tests {
     fn keys_sections_by_their_heading_slug() {
         assert_eq!(Section::new("Email Template").key(), "form.email-template::data::section");
         assert_eq!(Section::new("In-App Notification (push)").key(), "form.in-app-notification-push::data::section");
+        assert_eq!(Section::untitled().heading, None);
         assert_eq!(Columns::lg(2).grid()["style"], "--cols-lg: repeat(2, minmax(0, 1fr)); --cols-default: repeat(1, minmax(0, 1fr));");
     }
 }
