@@ -607,6 +607,9 @@ pub fn runtime(exts: &[&Ext]) -> String {
     );
     code.push_str("pub fn flag(map: &indexmap::IndexMap<String, String>, key: &str) -> bool {\n    map.get(key).is_some_and(|v| !v.is_empty() && v != \"0\")\n}\n");
     code.push_str(HTTP_RUNTIME);
+    for (model, body) in http::route_key_helpers() {
+        let _ = write!(code, "\npub fn {}_route_key(model: &crate::models::{model}) -> String {{\n    {body}\n}}\n", snake(&model));
+    }
     for kind in [Kind::Gateway, Kind::Server] {
         let members: Vec<&&Ext> = exts.iter().filter(|e| e.kind == kind).collect();
         let specs = specs(kind);

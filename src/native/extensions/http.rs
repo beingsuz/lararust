@@ -20,12 +20,18 @@ pub type BodyFields = Vec<(String, String, String)>;
 pub const LENIENT: &str = "__lenient";
 
 thread_local! {
+    static ROUTE_KEYS: RefCell<BTreeMap<String, String>> = const { RefCell::new(BTreeMap::new()) };
     static LENIENT_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static BODIES: RefCell<BTreeMap<String, (String, BodyFields)>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 pub fn reset() {
     BODIES.with(|b| b.borrow_mut().clear());
+    ROUTE_KEYS.with(|k| k.borrow_mut().clear());
+}
+
+pub fn route_key_helpers() -> Vec<(String, String)> {
+    ROUTE_KEYS.with(|k| k.borrow().iter().map(|(m, c)| (m.clone(), c.clone())).collect())
 }
 
 pub fn bodies(unit: &str) -> Vec<(String, BodyFields)> {
@@ -437,10 +443,23 @@ fn route_param(ctx: &mut Ctx<'_>, arg: &Expr) -> Result<String, Gap> {
     let v = ctx.expr(arg, None)?;
     match &v.ty {
         Ty::Model(m) if let Some(key) = super::route_key(m) => {
-            let mut this = |e: &Expr| matches!(e, Expr::Var(t) if t == "this").then(|| arg.clone());
+            let mut this = |e: &Expr| matches!(e, Expr::Var(t) if t == "this").then(|| Expr::Var("model".into()));
             let key = super::map_stmts(&[super::super::ast::Stmt::Return(Some(key))], &mut this);
             let [super::super::ast::Stmt::Return(Some(key))] = key.as_slice() else { unreachable!() };
-            text(ctx, key)
+            let (async_before, fallible_before) = (ctx.is_async, ctx.fallible);
+            ctx.is_async = false;
+            ctx.fallible = false;
+            let code = super::payments::with_narrowed("model", Ty::Model(m.clone()), || text(ctx, key));
+            let pure = !ctx.is_async && !ctx.fallible;
+            ctx.is_async = async_before;
+            ctx.fallible = fallible_before;
+            let code = code?;
+            if !pure {
+                return Err(Gap::Unsupported(format!("{m} route key that awaits")));
+            }
+            let code = if code.starts_with('&') { format!("{}.to_owned()", code.trim_start_matches('&')) } else { format!("{code}.to_string()") };
+            ROUTE_KEYS.with(|k| k.borrow_mut().insert(m.clone(), code));
+            Ok(format!("crate::extensions::{}_route_key({})", crate::naming::snake(m), if v.place { format!("&{}", v.code) } else { format!("&{}", wrap(&v)) }))
         }
         Ty::Model(m) => {
             let info = ctx.schema.model(m).ok_or_else(|| Gap::Unbound(m.clone()))?;

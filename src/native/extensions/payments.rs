@@ -285,3 +285,10 @@ pub fn prepare_refund(method: &mut Method) {
     let mut f = |e: &Expr| where_key(e);
     method.body = map_stmts(&method.body, &mut f);
 }
+
+pub fn with_narrowed<T>(name: &str, ty: Ty, f: impl FnOnce() -> T) -> T {
+    NARROWED.with(|n| n.borrow_mut().push((name.to_owned(), ty)));
+    let out = f();
+    NARROWED.with(|n| n.borrow_mut().pop());
+    out
+}
