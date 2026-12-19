@@ -3472,6 +3472,10 @@ impl<'a> Ctx<'a> {
             (Ty::Float, Ty::Decimal) => Ok(V::new(format!("{}.to_f64().unwrap_or_default()", v.wrapped()), Ty::Float)),
             (Ty::Int(_), Ty::Float) => Ok(V::op(format!("{} as i64", v.wrapped()), Ty::Int("i64"))),
             (Ty::Int(_), Ty::Int(_)) => Ok(V::op(format!("{} as i64", v.wrapped()), Ty::Int("i64"))),
+            (Ty::Int(_), Ty::Str | Ty::StrRef) => Ok(V::new(
+                format!("{}.trim_start().chars().enumerate().take_while(|(i, c)| c.is_ascii_digit() || (*i == 0 && matches!(c, '-' | '+'))).map(|(_, c)| c).collect::<String>().parse::<i64>().unwrap_or(0)", v.wrapped()),
+                Ty::Int("i64"),
+            )),
             (Ty::Bool, _) => Ok(V::op(self.truthy(&v)?, Ty::Bool)),
             (a, b) => Err(Gap::Untyped(format!("({a}) cast of {b}"))),
         }
