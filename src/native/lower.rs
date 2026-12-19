@@ -1208,7 +1208,12 @@ impl<'a> Ctx<'a> {
         }
         let mut lowered = Vec::new();
         for (i, (v, (_, ty))) in args.into_iter().zip(&sig.params).enumerate() {
+            let temporary = v.ty == Ty::Str && !v.place;
             let v = self.coerce(v, ty)?;
+            if temporary && *ty == Ty::StrRef {
+                lowered.push(format!("&{}", v.wrapped()));
+                continue;
+            }
             let owned = sig.owned.get(i).copied().unwrap_or(false);
             let code = match ty {
                 Ty::Opt(inner) if matches!(**inner, Ty::Model(_)) && !owned => {

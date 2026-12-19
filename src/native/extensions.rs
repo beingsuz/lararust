@@ -4,13 +4,17 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use super::ast::{self, Arg, Body, Class, Closure, Expr, Part, Stmt};
+use super::ast::{self, Arg, Body, Class, Closure, Expr, Method, Part, Stmt};
 use super::lower::{Gap, Receiver, Signature, method_name};
 use super::schema::{ModelInfo, Schema};
 use super::ty::Ty;
 use crate::naming::{ident, rust_string, snake};
 
+mod http;
+mod shapes;
+
 pub const HELPER: &str = "ExtensionHelper";
+pub const JSON_DIR: &str = "extensions/json";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Kind {
@@ -78,6 +82,7 @@ pub struct Ext {
     pub fields: Vec<Field>,
     pub config_lines: usize,
     pub skipped: Vec<(String, Gap)>,
+    pub shapes: Vec<shapes::ShapeDef>,
 }
 
 impl Ext {
@@ -157,6 +162,7 @@ pub fn struct_name(php: &str) -> String {
 }
 
 pub fn load(php_app: &Path) -> Vec<Ext> {
+    http::reset();
     let mut out = Vec::new();
     for kind in [Kind::Gateway, Kind::Server] {
         let Ok(entries) = std::fs::read_dir(php_app.join(kind.dir())) else { continue };
@@ -168,7 +174,7 @@ pub fn load(php_app: &Path) -> Vec<Ext> {
             let Some(class) = ast::parse_class(&source) else { continue };
             let name = struct_name(&php);
             let (fields, config_lines) = config_fields(&class);
-            out.push(Ext { kind, module: snake(&name), php, name, class, fields, config_lines, skipped: Vec::new() });
+            out.push(Ext { kind, module: snake(&name), php, name, class, fields, config_lines, skipped: Vec::new(), shapes: Vec::new() });
         }
     }
     out
@@ -206,7 +212,29 @@ fn config_fields(class: &Class) -> (Vec<Field>, usize) {
     (fields, method.lines)
 }
 
-pub fn register(schema: &mut Schema, exts: &[Ext]) {
+fn extension_routes(php_app: &Path, out: &mut BTreeMap<String, String>) {
+    let route = regex::Regex::new(r"Route::\w+\(\s*'([^']+)'").expect("regex");
+    let name = regex::Regex::new(r"->name\(\s*'([^']+)'\s*\)").expect("regex");
+    for kind in [Kind::Gateway, Kind::Server] {
+        let Ok(entries) = std::fs::read_dir(php_app.join(kind.dir())) else { continue };
+        for entry in entries.flatten() {
+            let Ok(source) = std::fs::read_to_string(entry.path().join("routes.php")) else { continue };
+            for statement in source.split(';') {
+                if let (Some(r), Some(n)) = (route.captures(statement), name.captures(statement)) {
+                    out.insert(n[1].to_owned(), r[1].trim_start_matches('/').to_owned());
+                }
+            }
+        }
+    }
+}
+
+pub fn register(schema: &mut Schema, exts: &[Ext], routes: &[crate::probe::Route], php_app: &Path) {
+    for r in routes {
+        if let Some(name) = &r.name {
+            schema.routes.insert(name.clone(), r.uri.clone());
+        }
+    }
+    extension_routes(php_app, &mut schema.routes);
     for kind in [Kind::Gateway, Kind::Server] {
         schema.by_fqcn.insert(kind.any().into(), kind.any().into());
         let info = ModelInfo { name: kind.any().into(), dir: "extensions".into(), ..Default::default() };
@@ -576,6 +604,7 @@ pub fn runtime(exts: &[&Ext]) -> String {
         "pub fn settings_map(settings: &[Setting]) -> indexmap::IndexMap<String, String> {\n    settings\n        .iter()\n        .filter_map(|setting| {\n            let value = setting.value.clone()?;\n            let value = if setting.encrypted { laravel::crypt::decrypt_string(&value).ok()? } else { value };\n            Some((setting.key.clone(), value))\n        })\n        .collect()\n}\n\n",
     );
     code.push_str("pub fn flag(map: &indexmap::IndexMap<String, String>, key: &str) -> bool {\n    map.get(key).is_some_and(|v| !v.is_empty() && v != \"0\")\n}\n");
+    code.push_str(HTTP_RUNTIME);
     for kind in [Kind::Gateway, Kind::Server] {
         let members: Vec<&&Ext> = exts.iter().filter(|e| e.kind == kind).collect();
         let specs = specs(kind);
@@ -723,7 +752,30 @@ pub fn prepare_all(schema: &mut Schema, exts: &mut [Ext]) -> Vec<Class> {
                 }
             }
         }
-        let _ = schema;
+        let mut http_hints_map = BTreeMap::new();
+        let mut helpers = BTreeSet::new();
+        for m in class.methods.iter_mut() {
+            http_hints(m, &mut http_hints_map);
+            if json_return(m) {
+                helpers.insert(m.name.clone());
+            }
+        }
+        let mut defs = Vec::new();
+        for m in class.methods.iter_mut() {
+            m.body = decode_calls(&m.body, &helpers);
+            shapes::infer(&ext.name, m, &mut defs);
+        }
+        for def in &defs {
+            let mut info = ModelInfo { name: def.name.clone(), dir: JSON_DIR.into(), plain: true, ..Default::default() };
+            for (key, rust, ty) in &def.fields {
+                info.fields.insert(key.clone(), (rust.clone(), ty.clone()));
+            }
+            schema.models.insert(def.name.clone(), info);
+        }
+        ext.shapes = defs;
+        if let Some(info) = schema.models.get_mut(&ext.name) {
+            info.param_hints.extend(http_hints_map);
+        }
         out.push(class);
     }
     out
@@ -761,6 +813,11 @@ pub fn intercept(ctx: &mut super::lower::Ctx<'_>, e: &Expr, want: Option<&Ty>) -
         && ctx.schema.model(name).is_some_and(|i| i.plain)
     {
         return Some(struct_literal(ctx, items, name));
+    }
+    if ctx.model.dir.starts_with("extensions/")
+        && let Some(done) = http::intercept(ctx, e, want)
+    {
+        return Some(done);
     }
     if ctx.model.name == HELPER
         && let Expr::Static(class, name, args) = e
@@ -951,6 +1008,14 @@ pub fn emit(
         code.push('\n');
         code.push_str(&config_struct(ext));
         let config_rust = code.lines().count();
+        for def in &ext.shapes {
+            code.push('\n');
+            code.push_str(&shape_struct(def));
+        }
+        for (name, fields) in http::bodies(&ext.name) {
+            code.push('\n');
+            code.push_str(&body_struct(&name, &fields));
+        }
         let _ = write!(code, "\n#[derive(Clone, Debug)]\npub struct {} {{\n    pub config: {},\n}}\n", ext.name, ext.config_name());
         let items: Vec<String> = generated.items.iter().map(|i| super::lower::indent(i, 1)).collect();
         if !items.is_empty() {
@@ -985,6 +1050,14 @@ pub fn emit(
     let runtime = super::rustfmt_source(&runtime, rust_app).unwrap_or(runtime);
     std::fs::write(root.join("mod.rs"), runtime)?;
     super::add_module(rust_app, "extensions")?;
+    let uses_urlencoding = exts.iter().any(|e| {
+        std::fs::read_to_string(root.join(e.kind.module()).join(format!("{}.rs", e.module))).is_ok_and(|c| c.contains("form_urlencoded::"))
+    });
+    let manifest = rust_app.join("Cargo.toml");
+    let cargo = std::fs::read_to_string(&manifest)?;
+    if uses_urlencoding && !cargo.lines().any(|l| l.starts_with("form_urlencoded")) {
+        std::fs::write(&manifest, cargo.replacen("[dependencies]\n", "[dependencies]\nform_urlencoded = \"1\"\n", 1))?;
+    }
     Ok(())
 }
 
@@ -1073,3 +1146,248 @@ fn owned(v: &super::lower::V) -> String {
         _ => v.code.clone(),
     }
 }
+
+pub fn walk_exprs(stmts: &[Stmt], f: &mut dyn FnMut(&Expr)) {
+    fn expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+        f(e);
+        let args = |a: &[Arg], f: &mut dyn FnMut(&Expr)| a.iter().for_each(|a| expr(&a.value, f));
+        match e {
+            Expr::Prop(r, _, _) | Expr::Unary(_, r) | Expr::Cast(_, r) | Expr::Throw(r) => expr(r, f),
+            Expr::Call(_, a) | Expr::Static(_, _, a) | Expr::New(_, a) => args(a, f),
+            Expr::Method(r, _, a) => {
+                expr(r, f);
+                args(a, f);
+            }
+            Expr::Interp(parts) => parts.iter().for_each(|p| {
+                if let Part::Expr(e) = p {
+                    expr(e, f);
+                }
+            }),
+            Expr::Array(items) => items.iter().for_each(|(k, v)| {
+                if let Some(k) = k {
+                    expr(k, f);
+                }
+                expr(v, f);
+            }),
+            Expr::Binary(_, l, r) | Expr::Assign(l, r) | Expr::AssignOp(_, l, r) => {
+                expr(l, f);
+                expr(r, f);
+            }
+            Expr::Ternary(c, t, o) => {
+                expr(c, f);
+                if let Some(t) = t {
+                    expr(t, f);
+                }
+                expr(o, f);
+            }
+            Expr::Closure(c) => match &c.body {
+                Body::Expr(e) => expr(e, f),
+                Body::Block(s) => walk_exprs(s, f),
+            },
+            Expr::Index(b, k) => {
+                expr(b, f);
+                if let Some(k) = k {
+                    expr(k, f);
+                }
+            }
+            Expr::Match(s, arms, d) => {
+                expr(s, f);
+                for (c, v) in arms {
+                    c.iter().for_each(|c| expr(c, f));
+                    expr(v, f);
+                }
+                if let Some(d) = d {
+                    expr(d, f);
+                }
+            }
+            _ => {}
+        }
+    }
+    for stmt in stmts {
+        match stmt {
+            Stmt::Return(Some(e)) | Stmt::Expr(e) => expr(e, f),
+            Stmt::If(arms, o) => {
+                for (c, b) in arms {
+                    expr(c, f);
+                    walk_exprs(b, f);
+                }
+                if let Some(o) = o {
+                    walk_exprs(o, f);
+                }
+            }
+            Stmt::Try(b, c) => {
+                walk_exprs(b, f);
+                c.iter().for_each(|(_, _, b)| walk_exprs(b, f));
+            }
+            Stmt::Foreach(e, _, _, b) => {
+                expr(e, f);
+                walk_exprs(b, f);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn http_hints(method: &Method, hints: &mut BTreeMap<String, Ty>) {
+    let mut vars = Vec::new();
+    walk_exprs(&method.body, &mut |e| {
+        if let Expr::Method(_, name, args) = e
+            && (name.starts_with('$') || ["get", "post", "put", "patch", "delete"].contains(&name.as_str()))
+        {
+            if let Some(var) = name.strip_prefix('$') {
+                vars.push((var.to_owned(), http::METHOD));
+            }
+            if let Some(Arg { value: Expr::Var(data), .. }) = args.get(1) {
+                vars.push((data.clone(), http::DATA));
+            }
+        }
+    });
+    let mut concatenated = BTreeSet::new();
+    walk_exprs(&method.body, &mut |e| {
+        if let Expr::Binary(op, l, r) = e
+            && op == "."
+        {
+            for side in [l, r] {
+                if let Expr::Var(v) = &**side {
+                    concatenated.insert(v.clone());
+                }
+            }
+        }
+    });
+    for (i, p) in method.params.iter().enumerate() {
+        if p.ty.is_none() && concatenated.contains(&p.name) && !vars.iter().any(|(v, _)| *v == p.name) {
+            hints.insert(format!("{}:{i}", method.name), Ty::StrRef);
+        }
+    }
+    for (var, ty) in vars {
+        if let Some(i) = method.params.iter().position(|p| p.name == var && p.ty.is_none()) {
+            hints.insert(format!("{}:{i}", method.name), Ty::Other(ty.to_owned()));
+            hints.insert(format!("{}:{i}:default", method.name), Ty::Unit);
+        }
+    }
+}
+
+fn json_return(method: &mut Method) -> bool {
+    let Some(Stmt::Return(Some(e))) = method.body.last() else { return false };
+    let decoded = match e {
+        Expr::Binary(op, l, r) if op == "??" && matches!(&**r, Expr::Array(items) if items.is_empty()) => &**l,
+        other => other,
+    };
+    let Expr::Method(recv, name, args) = decoded else { return false };
+    if name != "json" || !args.is_empty() || !matches!(&**recv, Expr::Var(_)) {
+        return false;
+    }
+    let recv = (**recv).clone();
+    if let Some(last) = method.body.last_mut() {
+        *last = Stmt::Return(Some(recv));
+    }
+    true
+}
+
+fn decode_calls(stmts: &[Stmt], helpers: &BTreeSet<String>) -> Vec<Stmt> {
+    let mut wrap_call = |e: &Expr| match e {
+        Expr::Method(recv, name, args) if is_this(recv) && helpers.contains(name) => {
+            let inner = Expr::Method(recv.clone(), name.clone(), args.clone());
+            Some(Expr::Method(Box::new(inner), "json".into(), Vec::new()))
+        }
+        _ => None,
+    };
+    let mapped = map_stmts(stmts, &mut wrap_call);
+    unwrap_bare(mapped)
+}
+
+fn unwrap_bare(stmts: Vec<Stmt>) -> Vec<Stmt> {
+    stmts
+        .into_iter()
+        .map(|s| match s {
+            Stmt::Expr(Expr::Method(inner, name, args))
+                if name == "json" && args.is_empty() && matches!(&*inner, Expr::Method(r, _, _) if is_this(r)) =>
+            {
+                Stmt::Expr(*inner)
+            }
+            Stmt::If(arms, o) => Stmt::If(arms.into_iter().map(|(c, b)| (c, unwrap_bare(b))).collect(), o.map(unwrap_bare)),
+            Stmt::Try(b, c) => Stmt::Try(unwrap_bare(b), c.into_iter().map(|(t, v, b)| (t, v, unwrap_bare(b))).collect()),
+            Stmt::Foreach(e, k, v, b) => Stmt::Foreach(e, k, v, unwrap_bare(b)),
+            other => other,
+        })
+        .collect()
+}
+
+fn renamed(key: &str, rust: &str) -> Option<String> {
+    (rust.trim_start_matches("r#") != key).then(|| format!("rename = {}", rust_string(key)))
+}
+
+fn shape_struct(def: &shapes::ShapeDef) -> String {
+    let mut code = format!("#[derive(Clone, Debug, Default, serde::Deserialize)]\n#[serde(default)]\npub struct {} {{\n", def.name);
+    for (key, rust, ty) in &def.fields {
+        let mut attrs: Vec<String> = renamed(key, rust).into_iter().collect();
+        match ty {
+            Ty::List(_) => attrs.push("deserialize_with = \"crate::extensions::list\"".into()),
+            Ty::Opt(inner) if **inner == Ty::Str => attrs.push("deserialize_with = \"crate::extensions::text\"".into()),
+            _ => {}
+        }
+        if !attrs.is_empty() {
+            let _ = writeln!(code, "    #[serde({})]", attrs.join(", "));
+        }
+        let _ = writeln!(code, "    pub {rust}: {ty},");
+    }
+    code.push_str("}\n");
+    code
+}
+
+fn body_struct(name: &str, fields: &[(String, String, String)]) -> String {
+    let mut code = format!("#[derive(Debug, serde::Serialize)]\npub struct {name} {{\n");
+    for (key, rust, ty) in fields {
+        if let Some(attr) = renamed(key, rust) {
+            let _ = writeln!(code, "    #[serde({attr})]");
+        }
+        let _ = writeln!(code, "    pub {rust}: {ty},");
+    }
+    code.push_str("}\n");
+    code
+}
+
+const HTTP_RUNTIME: &str = "
+pub const NO_DATA: Option<&()> = None;
+
+pub fn with_data(
+    request: laravel::http::client::PendingRequest,
+    method: &laravel::http::Method,
+    data: Option<&impl serde::Serialize>,
+    form: bool,
+) -> laravel::http::client::PendingRequest {
+    use laravel::http::Method;
+    match data {
+        Some(data) if *method == Method::GET => request.query(data),
+        Some(data) if form => request.form(data),
+        Some(data) => request.json(data),
+        None if !form && (*method == Method::POST || *method == Method::PUT || *method == Method::PATCH) => request.json([(); 0]),
+        None => request,
+    }
+}
+
+#[allow(dead_code)]
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Scalar {
+    Text(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Other(serde::de::IgnoredAny),
+}
+
+pub fn text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Ok(match <Scalar as serde::Deserialize>::deserialize(deserializer)? {
+        Scalar::Text(text) => Some(text),
+        Scalar::Int(number) => Some(number.to_string()),
+        Scalar::Float(number) => Some(number.to_string()),
+        Scalar::Bool(flag) => Some(if flag { \"1\" } else { \"\" }.to_owned()),
+        Scalar::Other(_) => None,
+    })
+}
+
+pub fn list<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(deserializer: D) -> Result<Vec<T>, D::Error> {
+    Ok(<Option<Vec<T>> as serde::Deserialize>::deserialize(deserializer)?.unwrap_or_default())
+}
+";

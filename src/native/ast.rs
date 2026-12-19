@@ -491,9 +491,12 @@ impl Reader<'_> {
                 node.kind().starts_with("nullsafe"),
             ),
             "member_call_expression" | "nullsafe_member_call_expression" => {
-                match field("name").filter(|n| n.kind() == "name") {
-                    Some(name) => Expr::Method(sub("object"), self.text(name), self.args(field("arguments"))),
-                    None => Expr::Unsupported("dynamic method name".into()),
+                match field("name") {
+                    Some(name) if name.kind() == "name" => Expr::Method(sub("object"), self.text(name), self.args(field("arguments"))),
+                    Some(name) if name.kind() == "variable_name" => {
+                        Expr::Method(sub("object"), format!("${}", self.var_name(name)), self.args(field("arguments")))
+                    }
+                    _ => Expr::Unsupported("dynamic method name".into()),
                 }
             }
             "scoped_call_expression" => Expr::Static(

@@ -68,6 +68,7 @@ pub struct Schema {
     pub settings: BTreeMap<String, String>,
     pub by_fqcn: BTreeMap<String, String>,
     pub config_tables: BTreeMap<String, String>,
+    pub routes: BTreeMap<String, String>,
 }
 
 impl Schema {
@@ -173,6 +174,6 @@ impl Schema {
             models.insert(info.name.clone(), info);
             by_fqcn.insert(model.class.clone(), model.short.clone());
         }
-        Schema { models, enums: BTreeMap::new(), classes: BTreeMap::new(), settings: BTreeMap::new(), by_fqcn, config_tables: BTreeMap::new() }
+        Schema { models, enums: BTreeMap::new(), classes: BTreeMap::new(), settings: BTreeMap::new(), by_fqcn, config_tables: BTreeMap::new(), routes: BTreeMap::new() }
     }
 }

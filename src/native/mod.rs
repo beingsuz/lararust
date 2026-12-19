@@ -106,7 +106,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let apps = classes::load(php_app, &taken);
     let (apps, bases) = extensions::split_bases(apps);
     let mut exts = extensions::load(php_app);
-    extensions::register(&mut schema, &exts);
+    extensions::register(&mut schema, &exts, &probe.routes, php_app);
     for app in &apps {
         schema.by_fqcn.insert(app.fqcn.clone(), app.key.clone());
         schema.models.insert(
@@ -1227,8 +1227,9 @@ fn lower_method(
                 _ => Ty::Infer,
             };
         }
+        let lenient = info.param_hints.contains_key(&format!("{}:{index}:default", method.name));
         if let (Some(Expr::Int(_)), Ty::Float | Ty::Opt(_)) | (Some(Expr::Null), Ty::Opt(_)) = (&p.default, &ty) {
-        } else if p.default.is_some() && !matches!(
+        } else if p.default.is_some() && !lenient && !matches!(
             (&p.default, &ty),
             (Some(Expr::Str(_)), Ty::StrRef) | (Some(Expr::Int(_)), Ty::Int(_)) | (Some(Expr::Float(_)), Ty::Float) | (Some(Expr::Bool(_)), Ty::Bool)
         ) {
