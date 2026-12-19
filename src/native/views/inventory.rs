@@ -77,7 +77,10 @@ fn count_php(php: &str, out: &mut BTreeMap<String, usize>) {
         *out.entry("(unparsable PHP)".into()).or_default() += 1;
         return;
     };
-    walk(&e, out);
+    match &e {
+        Expr::Call(name, args) if name == "f" && php.starts_with("f(") => args.iter().for_each(|a| walk(&a.value, out)),
+        _ => walk(&e, out),
+    }
 }
 
 fn walk(e: &Expr, out: &mut BTreeMap<String, usize>) {
