@@ -1,3 +1,4 @@
+pub mod memo;
 pub mod paymenter;
 pub mod probes;
 pub mod synths;
@@ -15,6 +16,7 @@ livewire::components! {
         probes::Pager,
         probes::Record,
         synths::Synths,
+        memo::Memo,
         paymenter::Login,
         paymenter::Account,
         paymenter::InvoicesIndex,

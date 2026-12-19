@@ -431,5 +431,52 @@
     }
    ]
   ]
+ ],
+ "memo": [
+  [
+   "get",
+   "/probe/memo"
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "bump",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "peek",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {
+    "base": "5"
+   },
+   []
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "$refresh",
+     "params": []
+    }
+   ]
+  ]
  ]
 }

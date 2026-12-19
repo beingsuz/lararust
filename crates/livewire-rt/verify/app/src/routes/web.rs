@@ -17,6 +17,7 @@ pub fn routes(route: &mut Router) {
     route.get("/probe/pager", probes::pager);
     route.get("/probe/record", probes::record);
     route.get("/probe/synths", probes::synths);
+    route.get("/probe/memo", probes::memo);
     route.get("/login", probes::login);
     route.get("/password/reset/{token}", probes::password_reset);
     route.get("/account", probes::account).middleware(Authenticate);
