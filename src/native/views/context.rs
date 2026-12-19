@@ -57,6 +57,7 @@ pub enum Source {
     Field(String, Ty),
     Decimal(String, i64, bool),
     Relation(Rel),
+    Query(Rel, String, String),
     Accessor(Signature, bool),
     Settings,
     Setting(String, bool),
@@ -332,6 +333,27 @@ impl Emitter<'_> {
                     let (ty, value) = if *display { ("String".to_owned(), format!("{call}.to_string()")) } else { (sig.ret.to_string(), call) };
                     fields.push(format!("    pub {field}: {ty},"));
                     inits.push(format!("{field}: {value}"));
+                }
+                Source::Query(rel, chain, terminal) => {
+                    let call = format!("m.{}(){chain}.{terminal}().await?", rel.field);
+                    match terminal.as_str() {
+                        "count" | "exists" => {
+                            fields.push(format!("    pub {field}: {},", if terminal == "count" { "u64" } else { "bool" }));
+                            inits.push(format!("{field}: {call}"));
+                        }
+                        _ => {
+                            let child_name = format!("{name}{}", struct_name(key));
+                            self.model(&child_name, &rel.related, child)?;
+                            lets.push(format!("let {field} = {call};"));
+                            if terminal == "get" {
+                                fields.push(format!("    pub {field}: Vec<{child_name}>,"));
+                                inits.push(format!("{field}: {{ let mut all = Vec::new(); for item in &{field} {{ all.push({child_name}::load(item, auth_user).await?); }} all }}"));
+                            } else {
+                                fields.push(format!("    pub {field}: Option<{child_name}>,"));
+                                inits.push(format!("{field}: match &{field} {{ Some(item) => Some({child_name}::load(item, auth_user).await?), None => None }}"));
+                            }
+                        }
+                    }
                 }
                 Source::Relation(rel) => {
                     let child_name = format!("{name}{}", struct_name(key));

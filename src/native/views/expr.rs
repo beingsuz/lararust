@@ -299,6 +299,78 @@ impl Env<'_> {
         Err(Gap::Pending(format!("{model}::{name} was not emitted")))
     }
 
+    fn relation_query(&mut self, recv: &Expr, terminal: &str, args: &[Arg]) -> Result<Option<Out>, Gap> {
+        if !matches!(terminal, "count" | "exists" | "first" | "get") || !args.is_empty() {
+            return Ok(None);
+        }
+        let mut calls = Vec::new();
+        let mut cursor = recv;
+        while let Expr::Method(inner, name, args) = cursor {
+            calls.push((name.as_str(), args.as_slice()));
+            cursor = inner;
+        }
+        let Some((relation, [])) = calls.pop() else { return Ok(None) };
+        let base = self.expr(cursor)?;
+        let T::Model(model, node) = base.ty.base().clone() else { return Ok(None) };
+        let Some(rel) = self.schema.model(&model).and_then(|m| m.relation(relation)) else { return Ok(None) };
+        let related = self.schema.model(&rel.related).ok_or_else(|| Gap::Untyped(format!("model {}", rel.related)))?;
+        let path = self.schema.path(&rel.related);
+        let mut chain = String::new();
+        let mut key = crate::naming::snake(relation);
+        calls.reverse();
+        for (name, args) in calls {
+            let literal = |e: &Expr| match e {
+                Expr::Str(s) => Some(string(s)),
+                Expr::Int(i) => Some(i.to_string()),
+                Expr::Bool(b) => Some(b.to_string()),
+                _ => None,
+            };
+            let column = |e: Option<&Arg>| match e.map(|a| &a.value) {
+                Some(Expr::Str(c)) => related.field(c).map(|(rust, _)| (c.clone(), rust)).ok_or_else(|| Gap::Unbound(format!("{}::${c}", rel.related))),
+                _ => Err(Gap::Untyped(format!("->{name}() of a computed column"))),
+            };
+            match (name, args) {
+                ("where", [c, v]) | ("where", [c, _, v]) => {
+                    let (php, rust) = column(Some(c))?;
+                    let op = match args {
+                        [_, Arg { value: Expr::Str(op), .. }, _] => match op.as_str() {
+                            "=" | "==" => "eq",
+                            "!=" | "<>" => "ne",
+                            ">" => "gt",
+                            ">=" => "ge",
+                            "<" => "lt",
+                            "<=" => "le",
+                            other => return Err(Gap::Unsupported(format!("where() operator {other} in a view"))),
+                        },
+                        [_, _] => "eq",
+                        _ => return Err(Gap::Untyped("where() of a computed operator in a view".into())),
+                    };
+                    let value = literal(&v.value).ok_or_else(|| Gap::Untyped("where() of a computed value in a view".into()))?;
+                    chain.push_str(&format!(".filter({path}::{rust}.{op}({value}))"));
+                    key.push_str(&format!("_{}_{op}_{}", crate::naming::snake(&php), value.trim_matches('"').chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_lowercase()));
+                }
+                ("orderBy" | "orderByDesc" | "latest" | "oldest", _) => {
+                    let (php, rust) = if matches!(name, "latest" | "oldest") && args.is_empty() { ("created_at".to_owned(), related.field("created_at").map(|(r, _)| r).unwrap_or_default()) } else { column(args.first())? };
+                    let desc = matches!(name, "orderByDesc" | "latest") || matches!(args.get(1).map(|a| &a.value), Some(Expr::Str(d)) if d.eq_ignore_ascii_case("desc"));
+                    chain.push_str(&format!(".order_by({path}::{rust}{})", if desc { ".desc()" } else { "" }));
+                    key.push_str(&format!("_by_{}{}", crate::naming::snake(&php), if desc { "_desc" } else { "" }));
+                }
+                ("with", _) => {}
+                (other, _) => return Err(Gap::Unsupported(format!("->{other}() on a relation query in a view"))),
+            }
+        }
+        key.push_str(&format!("_{terminal}"));
+        let element = T::Model(rel.related.clone(), 0);
+        let ty = match terminal {
+            "count" => T::Int,
+            "exists" => T::Bool,
+            "first" => T::Opt(Box::new(element)),
+            _ => T::List(Box::new(element)),
+        };
+        let id = self.tree.add(Some(node), &key, Source::Query(rel.clone(), chain, terminal.to_owned()), ty.clone());
+        Ok(Some(Out::new(format!("{}.{key}", base.wrapped()), retarget(&ty, id))))
+    }
+
     fn stringable(&self, class: &str) -> bool {
         let short = class.rsplit("::").next().unwrap_or(class);
         self.sigs.contains_key(&(short.to_owned(), "stringValue".into()))
@@ -316,6 +388,9 @@ impl Env<'_> {
         if let Some(out) = self.ambient_method(recv, name, args)? {
             return Ok(out);
         }
+        if let Some(out) = self.relation_query(recv, name, args)? {
+            return Ok(out);
+        }
         let base = self.expr(recv)?;
         match (base.ty.base().clone(), name) {
             (T::Time | T::Date, "format") => {
@@ -323,6 +398,7 @@ impl Env<'_> {
                 let pattern = strftime(&format).ok_or_else(|| Gap::Unsupported(format!("date format `{format}`")))?;
                 Ok(Out::op(format!("{}|date({})", base.wrapped(), string(&pattern)), T::Str))
             }
+            (T::Time | T::Date, "longAbsoluteDiffForHumans") if args.is_empty() => Ok(Out::op(format!("{}|absolute_for_humans", base.wrapped()), T::Str)),
             (T::Time | T::Date, "diffForHumans") if args.is_empty() => Ok(Out::op(format!("{}|for_humans", base.wrapped()), T::Str)),
             (T::Time, "toDateString") => Ok(Out::op(format!("{}|date(\"%Y-%m-%d\")", base.wrapped()), T::Str)),
             (T::List(_), "count") => Ok(Out::op(format!("{}|length", base.wrapped()), T::Int)),

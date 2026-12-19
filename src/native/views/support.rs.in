@@ -25,6 +25,7 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
         let lang = Arc::clone(&translations);
         environment.add_function("trans", move |key: &str, replace: Kwargs| lang.get(key, &replace));
         environment.add_function("trans_choice", trans_choice);
+        environment.add_filter("absolute_for_humans", absolute_for_humans);
         let locale = locale.clone();
         environment.add_function("locale", move || locale.clone());
         let base = root.clone();
@@ -73,6 +74,26 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
             Ok(regex.replace_all(text, replacement).into_owned())
         });
     });
+}
+
+fn absolute_for_humans(value: &str) -> String {
+    use laravel::time::{Timestamp, Unit, tz::TimeZone};
+    let Ok(then) = value.parse::<Timestamp>() else { return value.to_owned() };
+    let now = laravel::now().timestamp().to_zoned_datetime(TimeZone::UTC);
+    let Ok(span) = now.until((Unit::Year, &then.to_zoned_datetime(TimeZone::UTC))) else { return value.to_owned() };
+    let span = span.abs();
+    let days = i64::from(span.get_days());
+    let parts = [
+        (i64::from(span.get_years()), "year"),
+        (i64::from(span.get_months()), "month"),
+        (days / 7, "week"),
+        (days, "day"),
+        (i64::from(span.get_hours()), "hour"),
+        (span.get_minutes(), "minute"),
+        (span.get_seconds(), "second"),
+    ];
+    let (count, unit) = parts.into_iter().find(|(n, _)| *n > 0).unwrap_or((1, "second"));
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
 fn trans_choice(line: &str, count: Value) -> String {
