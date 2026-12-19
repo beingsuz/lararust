@@ -80,9 +80,9 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
 fn absolute_for_humans(value: &str) -> String {
     use laravel::time::{Timestamp, Unit, tz::TimeZone};
     let Ok(then) = value.parse::<Timestamp>() else { return value.to_owned() };
-    let now = laravel::now().timestamp().to_zoned_datetime(TimeZone::UTC);
-    let Ok(span) = now.until((Unit::Year, &then.to_zoned_datetime(TimeZone::UTC))) else { return value.to_owned() };
-    let span = span.abs();
+    let now = laravel::now().timestamp();
+    let (earlier, later) = if then < now { (then, now) } else { (now, then) };
+    let Ok(span) = earlier.to_zoned_datetime(TimeZone::UTC).until((Unit::Year, &later.to_zoned_datetime(TimeZone::UTC))) else { return value.to_owned() };
     let days = i64::from(span.get_days());
     let parts = [
         (i64::from(span.get_years()), "year"),
