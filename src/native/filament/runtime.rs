@@ -41,6 +41,8 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("fields/file_upload.html", include_str!("../../../crates/filament-rt/templates/fields/file_upload.html")),
     ("fields/rich_editor.html", include_str!("../../../crates/filament-rt/templates/fields/rich_editor.html")),
     ("fields/select.html", include_str!("../../../crates/filament-rt/templates/fields/select.html")),
+    ("fields/placeholder.html", include_str!("../../../crates/filament-rt/templates/fields/placeholder.html")),
+    ("fields/textarea.html", include_str!("../../../crates/filament-rt/templates/fields/textarea.html")),
     ("fields/text_input.html", include_str!("../../../crates/filament-rt/templates/fields/text_input.html")),
     ("form_actions.html", include_str!("../../../crates/filament-rt/templates/form_actions.html")),
     ("form_page.html", include_str!("../../../crates/filament-rt/templates/form_page.html")),

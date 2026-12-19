@@ -1,4 +1,26 @@
-<div wire:partial="schema-component::{{ field.key }}"
+{% if not field.heading %}<div x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:null,\u0022exposedMethods\u0022:[],\u0022path\u0022:\u0022data\u0022,\u0022containerPath\u0022:\u0022data\u0022}'))"
+class="fi-grid-col" style="{% if field.span_full %}--col-span-default: 1 / -1;{% else %}--col-span-default: span 1 / span 1;{% endif %}">
+<div
+class="fi-sc-component"
+>
+<div class="fi-sc-section">
+<section
+x-data="{
+isCollapsed: false,
+}"
+class="fi-section">
+<div
+class="fi-section-content-ctn"
+>
+<div class="fi-section-content fi-grid{{ field.grid.classes }} fi-sc fi-sc-has-gap" style="{{ field.grid.style }}">
+{% for field in field.children %}{% include "filament/fields/" ~ field.kind ~ ".html" %}{% endfor %}
+</div>
+</div>
+</section>
+</div>
+</div>
+</div>
+{% else %}<div wire:partial="schema-component::{{ field.key }}"
 x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:\u0022{{ field.key }}\u0022,\u0022exposedMethods\u0022:[],\u0022path\u0022:\u0022data\u0022,\u0022containerPath\u0022:\u0022data\u0022}'))"
 wire:key="{{ id }}.{{ field.key }}" class="fi-grid-col" style="{% if field.span_full %}--col-span-default: 1 / -1;{% else %}--col-span-default: span 1 / span 1;{% endif %}">
 <div
@@ -51,3 +73,4 @@ class="fi-section-content-ctn"
 </div>
 </div>
 </div>
+{% endif %}

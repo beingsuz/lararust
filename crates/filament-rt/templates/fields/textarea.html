@@ -1,0 +1,30 @@
+<div wire:partial="schema-component::{{ field.key }}"
+x-data="filamentSchemaComponent(JSON.parse('{\u0022key\u0022:\u0022{{ field.key }}\u0022,\u0022exposedMethods\u0022:[],\u0022path\u0022:\u0022{{ field.path }}\u0022,\u0022containerPath\u0022:\u0022data\u0022}'))"
+wire:key="{{ id }}.{{ field.key }}" class="fi-grid-col" style="{% if field.span_full %}--col-span-default: 1 / -1;{% else %}--col-span-default: span 1 / span 1;{% endif %}">
+<div
+class="fi-sc-component"
+>
+<div data-field-wrapper class="fi-fo-textarea-wrp fi-fo-field">
+{% include "filament/fields/label.html" %}
+<div class="fi-fo-field-content-col">
+<div class="fi-fo-textarea fi-input-wrp{% if field.disabled %} fi-disabled{% endif %}{% if field.error %} fi-invalid{% endif %}">
+<div class="fi-input-wrp-content-ctn">
+<div wire:ignore.self style="height: {{ field.height }}rem">
+<textarea
+x-load
+x-load-src="{{ base }}/js/filament/forms/components/textarea.js?v=5.12.5.0"
+x-data="textareaFormComponent({
+initialHeight: {{ field.height }},
+shouldAutosize: false,
+state: $wire.$entangle('{{ field.path }}'),
+})"
+x-model="state"
+{% if field.described %}aria-describedby="{{ field.described }}" {% endif %}{% if field.error %}aria-invalid="true" {% endif %}{% if field.disabled %}disabled="disabled" {% endif %}id="{{ field.key }}" {% if field.max_length %}maxlength="{{ field.max_length }}" {% endif %}{% if field.placeholder %}placeholder="{{ field.placeholder }}" {% endif %}{% if field.required %}required="required" {% endif %}{% if field.rows %}rows="{{ field.rows }}" {% endif %}wire:model{{ field.model }}="{{ field.path }}"></textarea>
+</div>
+</div>
+</div>
+{% include "filament/fields/helper.html" %}{% if field.error %}<p id="{{ field.key }}-error" data-validation-error class="fi-fo-field-wrp-error-message"> {{ field.error }} </p>{% endif %}
+</div>
+</div>
+</div>
+</div>
