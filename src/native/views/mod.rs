@@ -1,12 +1,12 @@
-mod blade;
+pub(crate) mod blade;
 mod callers;
-mod component;
+pub(crate) mod component;
 pub mod check;
-mod context;
-mod convert;
+pub(crate) mod context;
+pub(crate) mod convert;
 mod date;
 mod discover;
-mod expr;
+pub(crate) mod expr;
 mod helpers;
 mod inventory;
 mod mail;
@@ -50,12 +50,12 @@ pub struct Report {
     pub sends: Vec<(String, Result<String, Gap>)>,
 }
 
-pub(super) struct Closure {
-    pub(super) outputs: BTreeMap<String, String>,
-    tree: Tree,
+pub(crate) struct Closure {
+    pub(crate) outputs: BTreeMap<String, String>,
+    pub(crate) tree: Tree,
 }
 
-pub(super) fn facts(probe: &Probe, php_app: &Path) -> Facts {
+pub(crate) fn facts(probe: &Probe, php_app: &Path) -> Facts {
     let mut facts = Facts::default();
     for model in &probe.models {
         for (column, cast) in &model.casts {
@@ -87,7 +87,7 @@ fn literal(e: &super::ast::Expr) -> Option<String> {
     })
 }
 
-pub(super) fn convert_root(
+pub(crate) fn convert_root(
     lib: &Library,
     schema: &Schema,
     sigs: &Sigs,

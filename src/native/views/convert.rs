@@ -16,9 +16,9 @@ pub struct Converter<'a, 'e> {
 }
 
 #[derive(Default)]
-pub(super) struct Cursor {
-    pub(super) toks: Vec<Token>,
-    pub(super) i: usize,
+pub(crate) struct Cursor {
+    pub(crate) toks: Vec<Token>,
+    pub(crate) i: usize,
 }
 
 impl Converter<'_, '_> {
@@ -342,6 +342,7 @@ impl Converter<'_, '_> {
                 Ok(format!("{{{{ {} }}}}", v.code))
             }
             "extends" => Ok(String::new()),
+            other if super::super::livewire::blade::handles(other) => super::super::livewire::blade::directive(self, c, other, args),
             other => Err(Gap::Unsupported(format!("@{other}"))),
         }
     }
