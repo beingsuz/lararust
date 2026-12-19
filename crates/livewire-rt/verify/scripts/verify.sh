@@ -54,12 +54,29 @@ build() {
         sqlite3 "$work/base.sqlite" < "$verify/db/base.sql"
     fi
     rm -rf "$work/rust" && cp -a "$scaffold" "$work/rust" && rm -rf "$work/rust/target"
-    "$repo/target/release/lararust" native "$paymenter" "$work/rust" > "$work/native.log" 2>&1
+    rm -f "$work/expect.txt"
+    native_status=0
+    "$repo/target/release/lararust" native "$paymenter" "$work/rust" --expect "$repo/tests/native/paymenter-expect.txt" > "$work/native.log" 2>&1 || native_status=$?
+    grep -E "^(LOST|NEW) " "$work/native.log" > "$work/expect.txt" || true
+    if [ "$native_status" -ne 0 ] && ! grep -q "^LOST " "$work/expect.txt"; then
+        tail -5 "$work/native.log" >&2
+        return 1
+    fi
     sh "$here/overlay.sh" "$work/rust"
     mkdir -p "$work/rust/storage/framework/sessions"
     sed -i "s#^APP_NAME=.*#APP_NAME=Paymenter#; s#^APP_URL=.*#APP_URL=http://127.0.0.1:$rust_port#; s#^DATABASE_URL=.*#DATABASE_URL=sqlite://$work/rust.sqlite?mode=rwc#; s#^LARAVEL_PHP_URL=.*#LARAVEL_PHP_URL=http://127.0.0.1:$backend_port#; s#^LARAVEL_PHP_PATH=.*#LARAVEL_PHP_PATH=$work/backend#; s#^CACHE_STORE=.*#CACHE_STORE=memory#" "$work/rust/.env"
     (cd "$work/rust" && CARGO_TARGET_DIR="$work/target" cargo build 2>&1 | grep -E "^(warning|error)" -A7 | tee "$work/build.txt")
     ! grep -q "^error" "$work/build.txt"
+    if grep -q "^LOST " "$work/expect.txt"; then
+        expect_report >&2
+        return 1
+    fi
+}
+
+expect_report() {
+    [ -s "$work/expect.txt" ] || return 0
+    echo "native coverage versus tests/native/paymenter-expect.txt ($work/expect.txt):"
+    sed 's/^/  /' "$work/expect.txt"
 }
 
 reset() {
@@ -157,6 +174,7 @@ stack() {
 
 summary() {
     echo "generated app: $work/rust (native report $work/native.log, build $work/build.txt)"
+    expect_report
     echo "protocol ($work/protocol.txt):"
     if grep -q "^TOTAL DIFFERENCES" "$work/protocol.txt"; then
         grep "^== " "$work/protocol.txt" | sed 's/^/  /'
