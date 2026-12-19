@@ -53,7 +53,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let decimals = super::views::decimal_casts(&probe);
     let views = view::Views::new(&found.lib, &models.schema, &models.signatures, &decimals);
     let listened = listened(php_app);
-    let env = emit::Env { schema: &models.schema, views: &views, listened: &listened };
+    let numbers = number_settings(php_app);
+    let env = emit::Env { numbers: &numbers, schema: &models.schema, views: &views, listened: &listened };
     let mut report = Report::default();
     let mut units = Vec::new();
     let mut classes: Vec<LwClass> = class::load_all(php_app);
@@ -85,6 +86,24 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     }
     write(rust_app, &probe, &units)?;
     Ok(report)
+}
+
+fn number_settings(php_app: &Path) -> std::collections::BTreeMap<String, i64> {
+    let mut out = std::collections::BTreeMap::new();
+    let Ok(source) = std::fs::read_to_string(php_app.join("app/Classes/Settings.php")) else { return out };
+    let mut rest = source.as_str();
+    while let Some(i) = rest.find("'name' => '") {
+        rest = &rest[i + 11..];
+        let name = rest.split('\'').next().unwrap_or_default().to_owned();
+        let block = &rest[..rest.find("'name' => '").unwrap_or(rest.len())];
+        if block.contains("'type' => 'number'")
+            && let Some(j) = block.find("'default' => ")
+            && let Ok(value) = block[j + 13..].split(|c: char| !c.is_ascii_digit() && c != '-').next().unwrap_or_default().parse()
+        {
+            out.insert(name, value);
+        }
+    }
+    out
 }
 
 fn listened(php_app: &Path) -> BTreeSet<String> {

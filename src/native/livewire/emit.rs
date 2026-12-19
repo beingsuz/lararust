@@ -61,6 +61,7 @@ struct Field {
 }
 
 pub struct Env<'a> {
+    pub numbers: &'a BTreeMap<String, i64>,
     pub schema: &'a Schema,
     pub views: &'a Views<'a>,
     pub listened: &'a BTreeSet<String>,
@@ -90,8 +91,15 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
     }
     let mut fields = Vec::new();
     for prop in &class.props {
-        let typed = match types::prop(env.schema, class, prop) {
-            Ok(typed) => typed,
+        let marker = format!("Assign(Prop(Var(\"this\"), \"{}\"", prop.name);
+        let assigned = class.funcs.iter().any(|f| format!("{:?}", f.method.body).contains(&marker));
+        let typed = match types::prop(env.schema, class, prop, assigned) {
+            Ok(typed) => {
+                if prop.ty.is_none() && typed.rust == "Option<String>" {
+                    notes.insert(format!("{name}: untyped ${} is only set from the browser or mount parameters, so it is typed Option<String>", prop.name));
+                }
+                typed
+            }
             Err(gap) if prop.vis != Vis::Public => {
                 notes.insert(format!("{name}: private ${} left out: {}", prop.name, gap.detail()));
                 continue;
@@ -184,7 +192,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
                 let fqcn = super::class::resolve(&class.class, name);
                 !fqcn.starts_with("App\\") && !env.listened.contains(&fqcn)
             };
-            match lower(env.schema, &info, func, &silent, &callables, &defaults, validatable, &state) {
+            match lower(env, &info, func, &silent, &callables, &defaults, validatable, &state) {
                 Ok((code, callable)) => {
                     callables.insert(func.method.name.clone(), callable);
                     methods.insert(func.method.name.clone(), code);
@@ -204,7 +212,7 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
         return Err(prefix(gap, &format!("{method}()")));
     }
     let render = class.func("render").ok_or_else(|| Gap::Unsupported("no render()".into()))?;
-    let (view_name, data, layout) = render_parts(&render.method)?;
+    let (prefix_stmts, view_name, data, layout) = render_parts(&render.method)?;
     let mut roots: Vec<Root> = Vec::new();
     let mut this_names = BTreeSet::new();
     for f in fields.iter().filter(|f| f.public) {
@@ -213,17 +221,15 @@ pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
             this_names.insert(f.php.clone());
         }
     }
-    let mut render_lines = Vec::new();
     let mut paginated = BTreeSet::new();
     let mut extra_values = Vec::new();
-    let mut render_uses_user = false;
-    for (key, expr) in &data {
-        let lowered = lower_expr(env.schema, &info, expr, &callables, &defaults, validatable, &state, pagination)?;
-        render_uses_user |= lowered.ambient;
+    let lowered = lower_render(env, &info, &prefix_stmts, &data, &callables, &defaults, validatable, &state, pagination)?;
+    let render_uses_user = lowered.ambient;
+    let mut render_lines = lowered.lines;
+    for (key, code, value_ty) in &lowered.values {
         let local = ident(&snake(key));
-        render_lines.extend(lowered.prelude);
-        render_lines.push(format!("let {local} = {};", lowered.code));
-        let (ty, arg) = match &lowered.ty {
+        render_lines.push(format!("let {local} = {code};"));
+        let (ty, arg) = match value_ty {
             Ty::Other(t) if t.starts_with("laravel::db::Paginated<") => {
                 let model = t.trim_start_matches("laravel::db::Paginated<").trim_end_matches('>').rsplit("::").next().unwrap_or_default().to_owned();
                 paginated.insert(key.clone());
@@ -390,8 +396,11 @@ fn url_attr(attr: &super::class::Attr) -> Result<String, Gap> {
     Ok(if parts.is_empty() { "url".into() } else { format!("url({})", parts.join(", ")) })
 }
 
-fn render_parts(method: &Method) -> Result<(String, Vec<(String, Expr)>, Layout), Gap> {
-    let [Stmt::Return(Some(expr))] = method.body.as_slice() else { return Err(Gap::Unsupported("render() with statements".into())) };
+type RenderParts = (Vec<Stmt>, String, Vec<(String, Expr)>, Layout);
+
+fn render_parts(method: &Method) -> Result<RenderParts, Gap> {
+    let Some((Stmt::Return(Some(expr)), prefix)) = method.body.split_last() else { return Err(Gap::Unsupported("render() that does not end in a return".into())) };
+    let prefix = prefix.to_vec();
     let mut layout = Layout::default();
     let mut current = expr;
     loop {
@@ -426,46 +435,63 @@ fn render_parts(method: &Method) -> Result<(String, Vec<(String, Expr)>, Layout)
                     }
                     Some(_) => return Err(Gap::Untyped("view data that is not an array literal".into())),
                 };
-                return Ok((view.clone(), data, layout));
+                return Ok((prefix, view.clone(), data, layout));
             }
             _ => return Err(Gap::Unsupported("render() that does not return view()".into())),
         }
     }
 }
 
-struct LoweredExpr {
-    prelude: Vec<String>,
-    code: String,
-    ty: Ty,
+struct LoweredRender {
+    lines: Vec<String>,
+    values: Vec<(String, String, Ty)>,
     ambient: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn lower_expr(
-    schema: &Schema,
+fn lower_render(
+    env: &Env<'_>,
     info: &ModelInfo,
-    expr: &Expr,
+    prefix: &[Stmt],
+    data: &[(String, Expr)],
     callables: &BTreeMap<String, Callable>,
     defaults: &BTreeMap<String, String>,
     validatable: bool,
     state: &RefCell<State>,
     pagination: bool,
-) -> Result<LoweredExpr, Gap> {
+) -> Result<LoweredRender, Gap> {
     let empty = BTreeMap::new();
-    let body = [Stmt::Return(Some(expr.clone()))];
-    let hook = Livewire { methods: callables, defaults, limits: BTreeMap::new(), method: "render".into(), validatable, pagination, state: RefCell::new(State::default()) };
-    let mut ctx = Ctx::new(schema, info, &empty, false, Vec::new(), None, &body);
+    let hook = Livewire {
+        methods: callables,
+        defaults,
+        numbers: env.numbers,
+        limits: BTreeMap::new(),
+        method: "render".into(),
+        validatable,
+        pagination,
+        state: RefCell::new(State::default()),
+    };
+    let body: Vec<Stmt> = prefix.iter().cloned().chain(data.iter().map(|(_, e)| Stmt::Expr(e.clone()))).collect();
+    let mut ctx = Ctx::new(env.schema, info, &empty, false, Vec::new(), None, &body);
     ctx.hook = Some(&hook);
     ctx.is_async = true;
     ctx.fallible = true;
-    let v = ctx.expr(expr, None)?;
+    let mut lines = ctx.body(prefix)?;
+    let mut values = Vec::new();
+    for (key, expr) in data {
+        let v = ctx.expr(expr, None)?;
+        values.push((key.clone(), v.code, v.ty));
+    }
     let (ambient, ambient_request) = (ctx.ambient, ctx.ambient_request);
     let uses = std::mem::take(&mut ctx.uses);
     drop(ctx);
-    state.borrow_mut().notes.extend(hook.state.into_inner().notes);
+    let inner = hook.state.into_inner();
+    state.borrow_mut().notes.extend(inner.notes);
     state.borrow_mut().uses.extend(uses);
-    let prelude = if ambient_request { vec!["let request = cx.request();".to_owned()] } else { Vec::new() };
-    Ok(LoweredExpr { prelude, code: v.code, ty: v.ty, ambient })
+    if ambient_request {
+        lines.insert(0, "let request = cx.request();".to_owned());
+    }
+    Ok(LoweredRender { lines, values, ambient })
 }
 
 fn param_ty(declared: Option<&str>, name: &str) -> Result<Ty, Gap> {
@@ -483,7 +509,7 @@ fn param_ty(declared: Option<&str>, name: &str) -> Result<Ty, Gap> {
 
 #[allow(clippy::too_many_arguments)]
 fn lower(
-    schema: &Schema,
+    env: &Env<'_>,
     info: &ModelInfo,
     func: &Func,
     silent: &dyn Fn(&str) -> bool,
@@ -528,9 +554,11 @@ fn lower(
     let body = super::hook::rewrite(&method.body, silent, &mut rewrite_notes);
     state.borrow_mut().notes.extend(rewrite_notes);
     let empty = BTreeMap::new();
+    let schema = env.schema;
     let hook = Livewire {
         methods: callables,
         defaults,
+        numbers: env.numbers,
         limits: super::hook::limits(&body),
         method: php.to_owned(),
         validatable,

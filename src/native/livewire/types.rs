@@ -37,7 +37,10 @@ pub struct Typed {
     pub default: Option<String>,
 }
 
-pub fn prop(schema: &Schema, class: &LwClass, prop: &Prop) -> Result<Typed, Gap> {
+pub fn prop(schema: &Schema, class: &LwClass, prop: &Prop, assigned: bool) -> Result<Typed, Gap> {
+    if prop.ty.is_none() && matches!(prop.default, None | Some(Expr::Null)) && !assigned {
+        return Ok(Typed { ty: Ty::Opt(Box::new(Ty::Str)), rust: "Option<String>".into(), view: Some(T::Opt(Box::new(T::Str))), default: None });
+    }
     let declared = prop.ty.as_deref().map(str::trim);
     let (nullable, base) = match declared {
         Some(t) if t.starts_with('?') => (true, Some(&t[1..])),
