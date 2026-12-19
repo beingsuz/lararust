@@ -2255,5 +2255,88 @@
   ],
   "php": "\\App\\Helpers\\ExtensionHelper::cancelSubscription(\\App\\Models\\Service::find(1))",
   "rust": "app::classes::ExtensionHelper::cancel_subscription(&app::models::Service::find(1u64).await?.unwrap()).await?"
+ },
+ {
+  "name": "ExtensionHelper::suspendServer writes the audit row",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "ada@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 5,
+     "name": "VF",
+     "extension": "Virtfusion",
+     "type": "server",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "slug": "hosting",
+     "name": "Hosting",
+     "full_slug": "hosting",
+     "sort": 0,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "sort": 0,
+     "allow_quantity": "disabled",
+     "hidden": false,
+     "server_id": 5,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "user_id": 1,
+     "product_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "audits",
+    "values": {
+     "id": 900,
+     "event": "seed",
+     "auditable_type": "x",
+     "auditable_id": 0,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { $message = ''; try { \\App\\Helpers\\ExtensionHelper::suspendServer(\\App\\Models\\Service::find(1)); } catch (\\Throwable $e) { $message = $e->getMessage(); } $a = \\Illuminate\\Support\\Facades\\DB::table('audits')->where('id', '!=', 900)->first(); return [$message, $a->event, $a->auditable_type, (int) $a->auditable_id, $a->old_values, $a->new_values, $a->url, $a->ip_address, $a->user_agent, $a->user_id, $a->tags]; })()",
+  "rust": "{ let message = match app::classes::ExtensionHelper::suspend_server(&app::models::Service::find(1u64).await?.unwrap()).await { Ok(_) => String::new(), Err(e) => e.to_string() }; let row = laravel::db::query!(\"SELECT event, auditable_type, auditable_id, old_values, new_values, url, ip_address, user_agent, user_id, tags FROM audits WHERE id != 900\").select_one().await?.unwrap(); let event: String = row.try_get(\"event\")?; let auditable_type: String = row.try_get(\"auditable_type\")?; let auditable_id: i64 = row.try_get(\"auditable_id\")?; let old_values: Option<String> = row.try_get(\"old_values\")?; let new_values: Option<String> = row.try_get(\"new_values\")?; let url: Option<String> = row.try_get(\"url\")?; let ip_address: Option<String> = row.try_get(\"ip_address\")?; let user_agent: Option<String> = row.try_get(\"user_agent\")?; let user_id: Option<i64> = row.try_get(\"user_id\")?; let tags: Option<String> = row.try_get(\"tags\")?; serde_json::json!([message, event, auditable_type, auditable_id, old_values, new_values, url, ip_address, user_agent, user_id, tags]) }"
  }
 ]
