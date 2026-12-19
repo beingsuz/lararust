@@ -498,23 +498,24 @@ fn dependency(rust_app: &Path, name: &str, line: &str) -> Result<()> {
 fn wire(rust_app: &Path, middleware: &[String], report: &mut Report) -> Result<()> {
     let path = rust_app.join("src/app.rs");
     let mut code = std::fs::read_to_string(&path)?;
-    let tail = "UserSessions>().optional())\n                    .append(";
-    if let (Some(start), Some(end)) = (code.find("web.append(crate::auth::queue_cookies)"), code.find(tail)) {
-        code.replace_range(start..end + tail.len(), "web.append(");
+    let head = "            middleware.web(|auth| {\n";
+    if let Some(start) = code.find(head)
+        && let Some(len) = code[start..].find("            });\n")
+    {
+        code.replace_range(start..start + len + "            });\n".len(), "");
     }
-    let anchor = "middleware.web(|web| {\n                web.append(";
+    let anchor = "            middleware.web(|web| {\n";
     let Some(at) = code.find(anchor) else {
         report.notes.insert("src/app.rs: no web middleware group to wire crate::auth into; add it by hand".into());
         return Ok(());
     };
-    let mut chain = String::from("crate::auth::queue_cookies)\n");
+    let mut block = format!("{head}                auth.append(crate::auth::queue_cookies)\n");
     for name in middleware {
-        chain.push_str(&format!("                    .append(crate::auth::{name})\n"));
+        block.push_str(&format!("                    .append(crate::auth::{name})\n"));
     }
-    chain.push_str("                    .append(laravel::auth::Authenticate::via::<crate::auth::UserSessions>().optional())\n                    .append(");
-    let insert = at + anchor.len();
-    let wired = format!("{}{chain}{}", &code[..insert], &code[insert..]);
-    std::fs::write(&path, wired)?;
+    block.push_str("                    .append(laravel::auth::Authenticate::via::<crate::auth::UserSessions>().optional());\n            });\n");
+    code.insert_str(at, &block);
+    std::fs::write(&path, code)?;
     Ok(())
 }
 
@@ -626,17 +627,20 @@ mod tests {
     }
 
     #[test]
-    fn wires_the_guard_into_the_web_group_once() {
+    fn wires_the_guard_ahead_of_the_web_group_once() {
         let dir = std::env::temp_dir().join(format!("lararust-auth-wire-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).expect("dir");
         let app = "        .with_middleware(|middleware, _| {\n            middleware.web(|web| {\n                web.append(inertia::middleware(HandleInertiaRequests));\n            });\n        })\n";
         std::fs::write(dir.join("src/app.rs"), app).expect("write");
         let mut report = Report::default();
         wire(&dir, &["resolve_user_session".into()], &mut report).expect("wired");
-        wire(&dir, &["resolve_user_session".into()], &mut report).expect("again");
+        wire(&dir, &["resolve_user_session".into(), "lock_session".into()], &mut report).expect("again");
         let code = std::fs::read_to_string(dir.join("src/app.rs")).expect("read");
         assert_eq!(code.matches("crate::auth::queue_cookies").count(), 1);
-        assert!(code.contains("web.append(crate::auth::queue_cookies)\n                    .append(crate::auth::resolve_user_session)\n                    .append(laravel::auth::Authenticate::via::<crate::auth::UserSessions>().optional())\n                    .append(inertia::middleware(HandleInertiaRequests));"), "{code}");
+        assert_eq!(
+            code,
+            "        .with_middleware(|middleware, _| {\n            middleware.web(|auth| {\n                auth.append(crate::auth::queue_cookies)\n                    .append(crate::auth::resolve_user_session)\n                    .append(crate::auth::lock_session)\n                    .append(laravel::auth::Authenticate::via::<crate::auth::UserSessions>().optional());\n            });\n            middleware.web(|web| {\n                web.append(inertia::middleware(HandleInertiaRequests));\n            });\n        })\n"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
