@@ -1353,7 +1353,14 @@ fn is_place(scope: &Scope, node: Node) -> bool {
 }
 
 fn ref_call(scope: &Scope, method: &str, nodes: &[Node], values: &[String], call: impl Fn(&str) -> String) -> Option<String> {
-    if !scope.file.ref_methods.contains(&method.to_ascii_lowercase())
+    if !scope.file.ref_methods.contains(&method.to_ascii_lowercase()) {
+        return None;
+    }
+    any_ref_call(scope, nodes, values, call)
+}
+
+fn any_ref_call(scope: &Scope, nodes: &[Node], values: &[String], call: impl Fn(&str) -> String) -> Option<String> {
+    if values.iter().any(|v| v.starts_with(SPREAD))
         || values.iter().any(|v| v.starts_with(SPREAD))
         || !nodes.iter().any(|n| is_place(scope, *n))
     {
@@ -1423,6 +1430,14 @@ fn member_call(scope: &Scope, node: Node, nullsafe: bool) -> String {
     {
         return code;
     }
+    if static_name.is_none()
+        && !nullsafe
+        && let Some(code) = any_ref_call(scope, &nodes, &values, |args| {
+            format!("async {{ let __target = {target}; let __method: String = ({method}).to_string(); php_rt::class::call_method_refs(&__target, &__method, {args}, ctx.class).await }}")
+        })
+    {
+        return code;
+    }
     let call = if file.text(object) == "$this" { format!(".call({method}, {})", vec_args(&values)) } else { format!(".call_in({method}, {}, ctx.class)", vec_args(&values)) };
     if nullsafe {
         let tmp = scope.tmp("o");
@@ -1472,6 +1487,20 @@ fn scoped_call(scope: &Scope, node: Node) -> String {
     let class_text = file.text(class);
     if name.kind() != "name" {
         let method = format!("&{}.to_php_string()", expr(scope, name));
+        let class_value = match class_text.to_ascii_lowercase().as_str() {
+            "self" => Some("Self::CLASS.to_owned()".to_owned()),
+            "static" => Some("ctx.static_class.to_string()".to_owned()),
+            _ if matches!(class.kind(), "name" | "qualified_name" | "relative_scope") => Some(format!("{:?}.to_owned()", resolve_class(scope, class_text))),
+            "parent" => None,
+            _ => Some(format!("php_rt::class::scope_name(&{}).to_string()", expr(scope, class))),
+        };
+        if let Some(class_value) = class_value
+            && let Some(code) = any_ref_call(scope, &nodes, &values, |args| {
+                format!("async {{ let __class: String = {class_value}; let __method: String = ({method}).to_string(); {host}::scoped_call_refs(&ctx, &__class, &__method, {args}).await }}")
+            })
+        {
+            return code;
+        }
         let args = vec_args(&values);
         return match class_text.to_ascii_lowercase().as_str() {
             "self" => format!("php_rt::class::call_in(&ctx, Self::CLASS, {method}, {args}).await?"),

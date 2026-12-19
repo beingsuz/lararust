@@ -55,6 +55,29 @@ pub async fn invoke_refs(callable: &Value, args: Vec<Value>) -> Result<(Value, V
             return Ok((value, updated, mask));
         }
     }
+    if let Value::Array(pair) = callable
+        && pair.len() == 2
+        && let (Some(target), Some(method @ Value::Str(_))) = (pair.get_key(&crate::Key::Int(0)), pair.get_key(&crate::Key::Int(1)))
+    {
+        let method = method.to_php_string();
+        match target {
+            Value::Object(o) => return crate::class::call_method_refs(target, &method, args, o.class()).await,
+            Value::Str(_) => {
+                let class_name = target.to_php_string();
+                let class_name = class_name.trim_start_matches('\\');
+                if let Some(def) = crate::class::class(class_name)
+                    && let Some(entry) = crate::class::ref_entry(def.name, &method)
+                    && let Some(info) = crate::class::find_method(def.name, &method)
+                    && info.is_static
+                {
+                    let mask = crate::class::ref_mask(def.name, &method, args.len());
+                    let (value, updated) = entry(crate::class::Ctx::for_static(info.class, def.name), args).await?;
+                    return Ok((value, updated, mask));
+                }
+            }
+            _ => {}
+        }
+    }
     let value = invoke(callable, args.clone()).await?;
     Ok((value, args, Vec::new()))
 }
