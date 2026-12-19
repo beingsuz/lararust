@@ -236,3 +236,7 @@ pub const GENERATED_METHODS: &[&str] = &[
     "delete", "delete_quietly", "fresh", "refresh", "insert", "upsert", "increment", "decrement",
     "load", "load_missing", "is", "is_not", "replicate", "save",
 ];
+
+pub const MODEL_METHODS: &[&str] = &[
+    "is", "isNot", "save", "update", "delete", "fresh", "refresh", "load", "replicate", "toArray", "toJson", "getKey",
+];

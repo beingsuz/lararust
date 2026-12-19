@@ -24,6 +24,7 @@ pub enum Expr {
     New(String, Vec<Arg>),
     Assign(Box<Expr>, Box<Expr>),
     AssignOp(String, Box<Expr>, Box<Expr>),
+    Index(Box<Expr>, Option<Box<Expr>>),
     Throw(Box<Expr>),
     Match(Box<Expr>, Vec<(Vec<Expr>, Expr)>, Option<Box<Expr>>),
     Unsupported(String),
@@ -562,6 +563,14 @@ impl Reader<'_> {
                 sub("value"),
             ),
             "assignment_expression" => Expr::Assign(sub("left"), sub("right")),
+            "subscript_expression" => {
+                let parts: Vec<Node> = named(node).collect();
+                match parts.as_slice() {
+                    [base] => Expr::Index(Box::new(self.expr(*base)), None),
+                    [base, key] => Expr::Index(Box::new(self.expr(*base)), Some(Box::new(self.expr(*key)))),
+                    _ => Expr::Unsupported("subscript expression".into()),
+                }
+            }
             "augmented_assignment_expression" => Expr::AssignOp(
                 field("operator").map(|o| self.text(o).trim_end_matches('=').to_owned()).unwrap_or_default(),
                 sub("left"),

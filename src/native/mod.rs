@@ -248,6 +248,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         rust_app.join("src/http/inputs.rs"),
         crate::codegen::inputs(&probe, &tables, &mut input_notes),
     )?;
+    ensure_indexmap(rust_app)?;
     report.schema = schema;
     Ok(report)
 }
@@ -385,7 +386,27 @@ pub async fn flag(key: &str) -> laravel::Result<Option<bool>> {
 }
 ";
 
-const SUPPORT_RS: &str = "pub fn number_string(value: &laravel::numeric::Decimal) -> String {
+const SUPPORT_RS: &str = "pub async fn relation<T: Clone>(
+    loaded: Option<&T>,
+    query: impl std::future::Future<Output = laravel::Result<T>>,
+) -> laravel::Result<T> {
+    match loaded {
+        Some(value) => Ok(value.clone()),
+        None => query.await,
+    }
+}
+
+pub async fn relation_list<T: Clone>(
+    loaded: Option<&[T]>,
+    query: impl std::future::Future<Output = laravel::Result<Vec<T>>>,
+) -> laravel::Result<Vec<T>> {
+    match loaded {
+        Some(values) => Ok(values.to_vec()),
+        None => query.await,
+    }
+}
+
+pub fn number_string(value: &laravel::numeric::Decimal) -> String {
     let text = value.to_string();
     match text.split_once('.') {
         Some((whole, fraction)) => {
@@ -466,6 +487,24 @@ fn config_tables(php_app: &Path, schema: &mut Schema) -> String {
         }
     }
     code
+}
+
+fn ensure_indexmap(rust_app: &Path) -> Result<()> {
+    let mut needed = false;
+    for dir in ["src/models", "src/classes"] {
+        for entry in std::fs::read_dir(rust_app.join(dir)).into_iter().flatten().flatten() {
+            if std::fs::read_to_string(entry.path()).is_ok_and(|c| c.contains("indexmap::")) {
+                needed = true;
+            }
+        }
+    }
+    let manifest = rust_app.join("Cargo.toml");
+    let code = std::fs::read_to_string(&manifest)?;
+    if needed && !code.lines().any(|l| l.starts_with("indexmap")) {
+        let code = code.replacen("[dependencies]\n", "[dependencies]\nindexmap = { version = \"2\", features = [\"serde\"] }\n", 1);
+        std::fs::write(&manifest, code)?;
+    }
+    Ok(())
 }
 
 fn write_support(rust_app: &Path, tables: &str) -> Result<()> {
@@ -1194,6 +1233,10 @@ fn lower_method(
         Some(t) => t.clone(),
         None => unify_returns(&first.returns)?,
     };
+    let shown = ret.to_string();
+    if shown == "_" || shown.contains("<_") || shown.contains(", _") {
+        return Err(Gap::Untyped("array element type never known".into()));
+    }
     let mut ctx = Ctx::new(schema, info, signatures, method.is_static, params.clone(), Some(ret.clone()), &body);
     ctx.is_async = is_async;
     ctx.fallible = fallible;
@@ -1247,6 +1290,9 @@ fn lower_method(
     if ctx.ambient {
         args.push("auth_user: Option<&crate::models::User>".into());
     }
+    if ctx.ambient_request {
+        args.push("request: &laravel::http::Request".into());
+    }
     let ret_code = signature_ty(&ret, &info.name);
     let ret_code = if fallible { format!("laravel::Result<{ret_code}>") } else { ret_code };
     let vis = "pub ";
@@ -1280,11 +1326,15 @@ fn lower_method(
         defaults: method.params.iter().map(|p| p.default.clone()).collect(),
         owned,
         ambient: ctx.ambient,
+        ambient_request: ctx.ambient_request,
         fallible,
         ret,
     };
     if sig.ambient {
         notes.insert(format!("{}::{} takes the signed-in user as `auth_user` for Auth::user()", info.name, method.name));
+    }
+    if sig.ambient_request {
+        notes.insert(format!("{}::{} takes the current request as `request` for request()/Cookie", info.name, method.name));
     }
     if matches!(method.body.as_slice(), [Stmt::Return(Some(Expr::Call(f, _)))] if f == "once") {
         notes.insert(format!("{}::{} drops once() memoization", info.name, method.name));
