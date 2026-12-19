@@ -28,6 +28,7 @@ pub struct ModelInfo {
     pub aliases: BTreeMap<String, String>,
     pub inputs: BTreeMap<String, String>,
     pub plain: bool,
+    pub enum_unit: bool,
     pub defaults: BTreeMap<String, super::ast::Expr>,
     pub param_hints: BTreeMap<String, Ty>,
 }

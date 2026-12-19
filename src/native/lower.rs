@@ -452,6 +452,11 @@ impl<'a> Ctx<'a> {
                         if v.code == local.code {
                             return Ok(Vec::new());
                         }
+                        if self.depth == 0 && matches!(&local.ty, Ty::Opt(inner) if **inner == v.ty) {
+                            let code = if v.place && !v.ty.is_copy() { v.owned() } else { v.code.clone() };
+                            self.declare(name, V::place(local.code.clone(), v.ty.owned()));
+                            return Ok(vec![format!("let {} = {code};", local.code)]);
+                        }
                         let v = self.coerce(v, &local.ty)?;
                         Ok(vec![format!("{} = {};", local.code, v.owned())])
                     }
@@ -853,6 +858,9 @@ impl<'a> Ctx<'a> {
                 _ => Err(Gap::Untyped("null".into())),
             },
             Expr::Interp(parts) => self.interp(parts),
+            Expr::Var(name) if name == "this" && self.model.enum_unit && !self.is_static => {
+                Ok(V::new("*self", Ty::Enum(self.model.name.clone())))
+            }
             Expr::Var(name) if name == "this" => Err(Gap::Unsupported("$this as a value".into())),
             Expr::Var(name) => self
                 .lookup(name)
@@ -1247,7 +1255,7 @@ impl<'a> Ctx<'a> {
             return self.call_signature(&sig, values);
         }
         let receiver = self.expr(recv, None)?;
-        if let Ty::Model(model) = &receiver.ty
+        if let Ty::Model(model) | Ty::Enum(model) = &receiver.ty
             && let Some(sig) = self.other_signature(model, name)?
             && sig.receiver == Receiver::Ref
         {
@@ -1258,6 +1266,8 @@ impl<'a> Ctx<'a> {
             Ty::Query(model) => self.query_method(receiver, &model, name, args),
             Ty::Zoned | Ty::Timestamp | Ty::Date => self.date_method(receiver, name, args),
             Ty::Models(model) => self.collection_method(receiver, &model, name, args),
+            Ty::List(inner) => self.list_method(receiver, &inner, name, args),
+            Ty::Map(_, _) if matches!(name, "all" | "toArray") && args.is_empty() => Ok(receiver),
             Ty::Opt(inner) if matches!(*inner, Ty::Models(_)) => {
                 let Ty::Models(model) = *inner else { unreachable!() };
                 let item = V::place("items", Ty::Models(model.clone()));
@@ -1283,6 +1293,60 @@ impl<'a> Ctx<'a> {
                 Ok(self.apply(binding, Some(&receiver), &values))
             }
             other => Err(Gap::Unbound(format!("{other}::{name}()"))),
+        }
+    }
+
+    fn list_method(&mut self, receiver: V, element: &Ty, name: &str, args: &[Arg]) -> Lowered<V> {
+        let list = receiver.wrapped();
+        let closure = |args: &[Arg]| match args {
+            [Arg { value: Expr::Closure(c), .. }] => match (&c.params.as_slice(), &c.body) {
+                ([p], Body::Expr(e)) => Some((p.name.clone(), (**e).clone())),
+                ([p], Body::Block(b)) => match b.as_slice() {
+                    [Stmt::Return(Some(e))] => Some((p.name.clone(), e.clone())),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        match (name, args) {
+            ("all" | "toArray" | "values", []) => Ok(receiver),
+            ("count", []) => Ok(V::new(format!("{list}.len()"), Ty::Int("usize"))),
+            ("isEmpty", []) => Ok(V::new(format!("{list}.is_empty()"), Ty::Bool)),
+            ("isNotEmpty", []) => Ok(V::op(format!("!{list}.is_empty()"), Ty::Bool)),
+            ("first", []) => Ok(V::new(format!("{list}.first().cloned()"), Ty::Opt(Box::new(element.clone())))),
+            ("map" | "filter" | "mapWithKeys", _) => {
+                let (param, body) = closure(args).ok_or_else(|| Gap::Unsupported(format!("{name} closure")))?;
+                let item = ident(&param);
+                self.scopes.push(BTreeMap::new());
+                let binding = if element.is_copy() { format!("&{item}") } else { item.clone() };
+                self.declare(&param, V::place(item.clone(), element.clone()));
+                let result = match (name, &body) {
+                    ("mapWithKeys", Expr::Array(items)) if items.len() == 1 && items[0].0.is_some() => {
+                        let (k, v) = &items[0];
+                        let k = self.expr(k.as_ref().expect("checked"), None);
+                        let v = self.expr(v, None);
+                        match (k, v) {
+                            (Ok(k), Ok(v)) => Ok(V::new(
+                                format!("{list}.iter().map(|{binding}| ({}, {})).collect::<indexmap::IndexMap<_, _>>()", k.owned(), v.owned()),
+                                Ty::Map(Box::new(k.ty.owned()), Box::new(v.ty.owned())),
+                            )),
+                            (Err(e), _) | (_, Err(e)) => Err(e),
+                        }
+                    }
+                    ("mapWithKeys", _) => Err(Gap::Unsupported("mapWithKeys closure that is not one pair".into())),
+                    ("map", _) => self.expr(&body, None).map(|v| {
+                        V::new(format!("{list}.iter().map(|{binding}| {}).collect::<Vec<_>>()", v.owned()), Ty::List(Box::new(v.ty.owned())))
+                    }),
+                    _ => self.expr(&body, Some(&Ty::Bool)).and_then(|v| {
+                        let t = self.truthy(&v)?;
+                        Ok(V::new(format!("{list}.iter().filter(|{binding}| {t}).cloned().collect::<Vec<_>>()"), Ty::List(Box::new(element.clone()))))
+                    }),
+                };
+                self.scopes.pop();
+                result
+            }
+            _ => Err(Gap::Unbound(format!("Collection::{name}()"))),
         }
     }
 
@@ -1394,6 +1458,17 @@ impl<'a> Ctx<'a> {
     }
 
     fn date_method(&mut self, receiver: V, name: &str, args: &[Arg]) -> Lowered<V> {
+        if matches!(name, "startOfDay" | "endOfDay") && args.is_empty() {
+            return match receiver.ty {
+                Ty::Zoned => {
+                    self.fallible = true;
+                    let method = if name == "startOfDay" { "start_of_day" } else { "end_of_day" };
+                    Ok(V::new(format!("{}.{method}()?", receiver.wrapped()), Ty::Zoned))
+                }
+                Ty::Date if name == "startOfDay" => Ok(receiver),
+                ref other => Err(Gap::Unbound(format!("{other}::{name}()"))),
+            };
+        }
         if name == "format" {
             let [Arg { value: Expr::Str(php), .. }] = args else {
                 return Err(Gap::Untyped("date format".into()));
@@ -1492,6 +1567,29 @@ impl<'a> Ctx<'a> {
                 values.push(self.arg(&arg.value, *kind)?);
             }
             return Ok(self.apply(binding, None, &values));
+        }
+        let enum_name = if matches!(short, "self" | "static") && self.model.enum_unit {
+            Some(self.model.name.clone())
+        } else {
+            let key = self.model.aliases.get(short).cloned().unwrap_or_else(|| short.to_owned());
+            self.schema.enums.contains_key(&key).then_some(key)
+        };
+        if let Some(name) = enum_name.filter(|_| matches!(method, "tryFrom" | "from" | "cases")) {
+            self.uses.insert(format!("crate::enums::{name}"));
+            if method == "cases" {
+                return Ok(V::new(format!("{name}::CASES.to_vec()"), Ty::List(Box::new(Ty::Enum(name)))));
+            }
+            let [arg] = args else { return Err(Gap::Unsupported(format!("{method} arity"))) };
+            let v = self.text(&arg.value)?;
+            let value = if v.ty == Ty::Str { format!("&{}", v.wrapped()) } else { v.code.clone() };
+            if method == "tryFrom" {
+                return Ok(V::new(format!("{name}::try_from_value({value})"), Ty::Opt(Box::new(Ty::Enum(name)))));
+            }
+            self.fallible = true;
+            return Ok(V::new(
+                format!("{name}::try_from_value({value}).ok_or_else(|| laravel::Error::msg(\"not a valid backing value\"))?"),
+                Ty::Enum(name),
+            ));
         }
         if short == "Auth" && matches!(method, "check" | "guest" | "id") && args.is_empty() {
             self.ambient = true;
@@ -1607,6 +1705,8 @@ impl<'a> Ctx<'a> {
 
     fn class_const(&mut self, class: &str, name: &str) -> Lowered<V> {
         let short = class.trim_start_matches('\\').rsplit('\\').next().unwrap_or(class);
+        let short = if matches!(short, "self" | "static") && self.model.enum_unit { self.model.name.as_str() } else { short };
+        let short = self.model.aliases.get(short).map(String::as_str).unwrap_or(short);
         if let Some(cases) = self.schema.enums.get(short) {
             if !cases.iter().any(|(c, _)| c == name) {
                 return Err(Gap::Unbound(format!("{short}::{name}")));
@@ -1710,7 +1810,15 @@ impl<'a> Ctx<'a> {
                 }
                 Ok(V::op(tests.join(" && "), Ty::Bool))
             }
-                        "request" if args.is_empty() => {
+                        "collect" => {
+                let [arg] = args else { return Err(Gap::Unsupported("collect arity".into())) };
+                let v = self.expr(&arg.value, None)?;
+                match v.ty {
+                    Ty::List(_) | Ty::Models(_) | Ty::Map(_, _) => Ok(v),
+                    other => Err(Gap::Untyped(format!("collect of {other}"))),
+                }
+            }
+            "request" if args.is_empty() => {
                 self.ambient_request = true;
                 Ok(V::place("request", Ty::Other(bind::REQUEST.to_owned())))
             }
@@ -2342,10 +2450,55 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    fn enum_match(&mut self, s: &V, name: &str, arms: &[(Vec<Expr>, Expr)], default: Option<&Expr>, want: Option<&Ty>) -> Lowered<V> {
+        let mut covered = BTreeSet::new();
+        let mut lowered = Vec::new();
+        for (conditions, value) in arms {
+            let mut alts = Vec::new();
+            for c in conditions {
+                let Expr::ClassConst(class, case) = c else {
+                    return Err(Gap::Untyped("enum match arm that is not a case".into()));
+                };
+                let v = self.class_const(class, case)?;
+                if v.ty != Ty::Enum(name.to_owned()) {
+                    return Err(Gap::Untyped("enum match arm of another enum".into()));
+                }
+                covered.insert(case.clone());
+                alts.push(v.code);
+            }
+            let v = self.expr(value, want.or(lowered.first().map(|(_, v): &(String, V)| &v.ty)))?;
+            lowered.push((alts.join(" | "), v));
+        }
+        let all = self.schema.enums.get(name).is_some_and(|cases| cases.iter().all(|(c, _)| covered.contains(c)));
+        let fallback = match default {
+            Some(d) => Some(self.expr(d, lowered.first().map(|(_, v)| v.ty.clone()).as_ref())?),
+            None if all => None,
+            None => {
+                self.fallible = true;
+                Some(V::new("return Err(laravel::Error::msg(\"Unhandled match case\"))", Ty::Infer))
+            }
+        };
+        let ty = lowered.first().map(|(_, v)| v.ty.owned()).ok_or_else(|| Gap::Untyped("empty match".into()))?;
+        let mut code = format!("match {} {{\n", s.code);
+        for (pattern, v) in lowered {
+            let v = self.coerce(v, &ty)?;
+            code.push_str(&format!("    {pattern} => {},\n", v.owned()));
+        }
+        if let Some(f) = fallback {
+            let f = if f.code.starts_with("return ") { f } else { self.coerce(f, &ty)? };
+            code.push_str(&format!("    _ => {},\n", f.owned()));
+        }
+        code.push('}');
+        Ok(V::new(code, ty))
+    }
+
     fn match_expr(&mut self, subject: &Expr, arms: &[(Vec<Expr>, Expr)], default: Option<&Expr>, want: Option<&Ty>) -> Lowered<V> {
         let unhandled = Expr::Throw(Box::new(Expr::New("UnhandledMatchError".into(), vec![Arg { name: None, value: Expr::Str("Unhandled match case".into()) }])));
-        let default = default.unwrap_or(&unhandled);
         let s = self.expr(subject, None)?;
+        if let Ty::Enum(name) = s.ty.clone() {
+            return self.enum_match(&s, &name, arms, default, want);
+        }
+        let default = default.unwrap_or(&unhandled);
         let (scrutinee, wrap) = match &s.ty {
             Ty::Str => (format!("{}.as_str()", s.wrapped()), false),
             Ty::StrRef | Ty::Int(_) | Ty::Bool => (s.code.clone(), false),

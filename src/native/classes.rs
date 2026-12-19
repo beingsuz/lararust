@@ -7,7 +7,7 @@ use super::schema::{ModelInfo, Schema};
 use super::ty::Ty;
 use crate::naming::{ident, snake};
 
-pub const DIRS: &[&str] = &["app/Classes", "app/Helpers", "app/Services"];
+pub const DIRS: &[&str] = &["app/Classes", "app/Helpers", "app/Services", "app/Enums"];
 
 pub struct AppClass {
     pub key: String,
@@ -29,9 +29,12 @@ pub fn load(php_app: &Path, taken: &BTreeSet<String>) -> Vec<AppClass> {
             if class.name.is_empty() {
                 continue;
             }
+            if class.is_enum && class.methods.is_empty() {
+                continue;
+            }
             let fqcn = format!("{}\\{}", class.namespace, class.name);
             let mut key = class.name.clone();
-            if taken.contains(&key) || out.iter().any(|c| c.key == key) {
+            if !class.is_enum && (taken.contains(&key) || out.iter().any(|c| c.key == key)) {
                 let segment = class.namespace.rsplit('\\').next().unwrap_or("App");
                 let singular = segment.strip_suffix("sses").map(|s| format!("{s}ss")).unwrap_or_else(|| segment.trim_end_matches('s').to_owned());
                 key = format!("{}{}", class.name, singular);
@@ -437,6 +440,7 @@ pub fn declared_ty(schema: &Schema, info: &ModelInfo, declared: &str) -> Option<
         "int" => Ty::Int("i64"),
         "float" => Ty::Float,
         "bool" => Ty::Bool,
+        "CarbonInterface" | "Carbon" | "CarbonImmutable" | "Carbon\\Carbon" | "Carbon\\CarbonInterface" => Ty::Zoned,
         other => {
             let key = info.aliases.get(other).cloned().or_else(|| schema.by_fqcn.get(other).cloned())?;
             if schema.enums.contains_key(&key) {

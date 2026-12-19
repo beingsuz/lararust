@@ -81,14 +81,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let mut report = Report::default();
     write_enums(&schema, rust_app, &mut report)?;
     *report.dir_totals.entry("app/Enums".into()).or_default() += 0;
-    for (name, methods) in &enum_methods {
-        report.dirs.insert(name.clone(), "app/Enums".into());
-        for method in methods {
-            report.total += 1;
-            *report.dir_totals.entry("app/Enums".into()).or_default() += 1;
-            report.skipped.push((name.clone(), method.clone(), Gap::Unsupported("enum methods are not translated yet".into())));
-        }
-    }
+    let _ = &enum_methods;
     let mut classes = BTreeMap::new();
     for model in &probe.models {
         if !schema.models.contains_key(&model.short) {
@@ -114,7 +107,13 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         schema.by_fqcn.insert(app.fqcn.clone(), app.key.clone());
         schema.models.insert(
             app.key.clone(),
-            ModelInfo { name: app.key.clone(), key: String::new(), dir: app.dir.clone(), ..Default::default() },
+            ModelInfo {
+                name: app.key.clone(),
+                key: String::new(),
+                dir: app.dir.clone(),
+                enum_unit: app.class.is_enum,
+                ..Default::default()
+            },
         );
     }
     for (short, class) in &classes {
@@ -217,6 +216,20 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             continue;
         }
         let generated = emit_unit(info, class, pending, Hooks::default(), &mut state, rust_app, &mut report);
+        if info.enum_unit {
+            let file = rust_app.join(format!("src/enums/{}.rs", snake(&app.key)));
+            let mut code = std::fs::read_to_string(&file)?;
+            let mut head = String::new();
+            for u in generated.uses.iter().filter(|u| !u.ends_with(&format!("::{}", app.key))) {
+                let _ = writeln!(head, "use {u};");
+            }
+            let items: Vec<String> = generated.items.iter().map(|i| indent(i, 1)).collect();
+            if !items.is_empty() {
+                let _ = write!(code, "\nimpl {} {{\n{}\n}}\n", app.key, items.join("\n\n"));
+            }
+            std::fs::write(&file, format!("{head}{code}"))?;
+            continue;
+        }
         let code = class_file(&schema, info, plan, class, generated, &report);
         let module = snake(&app.key);
         std::fs::create_dir_all(rust_app.join("src/classes"))?;
@@ -547,7 +560,12 @@ fn write_enums(schema: &Schema, rust_app: &Path, report: &mut Report) -> Result<
         for (case, value) in cases {
             let _ = writeln!(code, "    #[serde(rename = {})]\n    {case},", rust_string(value));
         }
-        let _ = writeln!(code, "}}\n\nimpl {name} {{\n    pub fn value(self) -> &'static str {{\n        match self {{");
+        let list: Vec<String> = cases.iter().map(|(c, _)| format!("Self::{c}")).collect();
+        let _ = writeln!(
+            code,
+            "}}\n\nimpl {name} {{\n    pub const CASES: &[Self] = &[{}];\n\n    pub fn try_from_value(value: &str) -> Option<Self> {{\n        Self::CASES.iter().copied().find(|case| case.value() == value)\n    }}\n\n    pub fn value(self) -> &'static str {{\n        match self {{",
+            list.join(", ")
+        );
         for (case, value) in cases {
             let _ = writeln!(code, "            Self::{case} => {},", rust_string(value));
         }
@@ -1070,7 +1088,7 @@ fn param_ty(declared: Option<&str>, model: &str) -> Result<Ty, Gap> {
 
 fn return_ty(declared: Option<&str>, model: &str) -> Result<Option<Ty>, Gap> {
     let Some(declared) = declared else { return Ok(None) };
-    if declared == "Attribute" {
+    if declared == "Attribute" || declared == "array" || declared == "iterable" {
         return Ok(None);
     }
     if let Some(inner) = declared.strip_prefix('?') {
@@ -1214,6 +1232,7 @@ fn lower_method(
         Ok(t) => t,
     };
     let declared = declared.map(|t| match t {
+        Ty::Model(m) if m == "Self" && info.enum_unit => Ty::Enum(info.name.clone()),
         Ty::Model(m) if m == "Self" => Ty::Model(info.name.clone()),
         Ty::Opt(inner) if matches!(&*inner, Ty::Model(m) if m == "Self") => Ty::Opt(Box::new(Ty::Model(info.name.clone()))),
         other => other,

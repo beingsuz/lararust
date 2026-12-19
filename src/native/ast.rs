@@ -90,6 +90,7 @@ pub struct Const {
 
 #[derive(Debug, Clone, Default)]
 pub struct Class {
+    pub is_enum: bool,
     pub name: String,
     pub namespace: String,
     pub extends: Option<String>,
@@ -149,8 +150,8 @@ pub fn parse_class(source: &str) -> Option<Class> {
         .ok()?;
     let tree = parser.parse(source, None)?;
     let reader = Reader { src: source.as_bytes() };
-    let class = find_kind(tree.root_node(), "class_declaration")?;
-    let mut out = Class::default();
+    let class = find_kind(tree.root_node(), "class_declaration").or_else(|| find_kind(tree.root_node(), "enum_declaration"))?;
+    let mut out = Class { is_enum: class.kind() == "enum_declaration", ..Default::default() };
     out.name = class.child_by_field_name("name").map(|n| reader.text(n)).unwrap_or_default();
     out.extends = named(class)
         .find(|c| c.kind() == "base_clause")
