@@ -172,7 +172,7 @@ fn snippet(php_app: &Path, rust_app: &Path, view: &str, case: &Case) -> Result<(
     let roots: BTreeMap<String, T> = case.data.iter().map(|(k, v)| (super::Env::var_name(k), json_type(v))).collect();
     let probe: crate::probe::Probe = serde_json::from_str(&std::fs::read_to_string(rust_app.join(".lararust/probe.json"))?)?;
     let decimals = super::decimal_casts(&probe);
-    let closure = super::convert_root(&lib, &models.schema, &models.signatures, &[view.to_owned()], &roots, &BTreeMap::new(), BTreeMap::new(), false, &decimals)
+    let closure = super::convert_root(&lib, &models.schema, &models.signatures, &[view.to_owned()], &roots, &std::collections::BTreeSet::new(), BTreeMap::new(), false, &decimals)
         .map_err(|gap| anyhow::anyhow!("{}: {}: {}", case.name, gap.category(), gap.detail()))?;
     for (name, text) in &closure.outputs {
         let path = rust_app.join("resources/views").join(format!("{}.html", name.replace('.', "/")));
