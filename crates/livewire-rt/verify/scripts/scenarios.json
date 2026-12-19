@@ -478,5 +478,91 @@
     }
    ]
   ]
+ ],
+ "persistent": [
+  [
+   "get",
+   "/login",
+   "quiet"
+  ],
+  [
+   "update",
+   "auth.login",
+   {
+    "email": "alice@example.test",
+    "password": "secret123"
+   },
+   [
+    {
+     "method": "submit",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "get",
+   "/invoices",
+   "quiet"
+  ],
+  [
+   "update",
+   "invoices",
+   {},
+   [
+    {
+     "method": "$refresh",
+     "params": []
+    }
+   ],
+   "nohtml"
+  ],
+  [
+   "sql",
+   "update users set email_verified_at=null where id=2"
+  ],
+  [
+   "update",
+   "invoices",
+   {},
+   [
+    {
+     "method": "$refresh",
+     "params": []
+    }
+   ],
+   "nohtml"
+  ],
+  [
+   "sql",
+   "update users set email_verified_at='2026-12-01 00:00:00' where id=2"
+  ],
+  [
+   "update",
+   "invoices",
+   {},
+   [
+    {
+     "method": "$refresh",
+     "params": []
+    }
+   ],
+   "nohtml"
+  ],
+  [
+   "fresh",
+   "/login"
+  ],
+  [
+   "update",
+   "invoices",
+   {},
+   [
+    {
+     "method": "$refresh",
+     "params": []
+    }
+   ],
+   "nohtml"
+  ]
  ]
 }

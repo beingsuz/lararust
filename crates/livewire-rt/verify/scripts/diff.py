@@ -2,16 +2,27 @@ import html, json, os, re, sys, urllib.request, http.cookiejar
 
 PHP = os.environ.get("LW_PHP", "http://127.0.0.1:8211")
 RUST = os.environ.get("LW_RUST", "http://127.0.0.1:8212")
+DATABASES = {PHP: os.environ.get("LW_PHP_DB", "/tmp/lw-php.sqlite"), RUST: os.environ.get("LW_RUST_DB", "/tmp/lw-rust.sqlite")}
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 class Client:
     def __init__(self, base):
         self.base = base
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.fresh()
         self.snapshots = {}
+
+    def fresh(self):
+        jar = urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+        self.opener = urllib.request.build_opener(jar)
+        self.poster = urllib.request.build_opener(jar, NoRedirect)
 
     def get(self, path):
         body = self.opener.open(self.base + path).read().decode()
-        self.token = re.search(r'data-csrf="([^"]*)"', body).group(1)
+        self.token = re.search(r'data-csrf="([^"]*)"|"csrf":"([^"]*)"', body).group(1, 2)
+        self.token = self.token[0] or self.token[1]
         found = []
         for m in re.finditer(r'wire:snapshot="([^"]*)"', body):
             snap = html.unescape(m.group(1))
@@ -21,13 +32,17 @@ class Client:
         return body, found
 
     def update(self, index, updates=None, calls=None):
+        if isinstance(index, str):
+            index = next(i for i, (n, _) in enumerate(self.order) if n == index)
         name, snap = self.order[index]
         payload = {"_token": self.token, "components": [{"snapshot": snap, "updates": updates or {}, "calls": calls or []}]}
         req = urllib.request.Request(self.base + "/paymenter/update", data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json", "X-Livewire": "1", "Referer": self.base + self.path})
         try:
-            res = self.opener.open(req)
+            res = self.poster.open(req)
         except urllib.error.HTTPError as e:
+            if e.code in (301, 302, 303):
+                return {"status": e.code, "location": e.headers.get("Location", "").replace(self.base, "BASE")}
             return {"status": e.code}
         out = json.loads(res.read().decode())
         comp = out["components"][0]
@@ -44,6 +59,8 @@ def norm_html(s):
     return s.strip()
 
 def norm(value):
+    if isinstance(value, str):
+        return value.replace(PHP, "BASE").replace(RUST, "BASE")
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
@@ -66,8 +83,12 @@ def norm(value):
     return value
 
 def page_view(body):
-    body = body[body.index("<body>"):]
-    body = body[:body.index("<script")]
+    if "<body>" in body:
+        body = body[body.index("<body>"):]
+        body = body[:body.index("<script")]
+    else:
+        body = body[body.index("<body"):]
+        body = re.sub(r'<script.*?</script>', '', body, flags=re.S)
     return norm_html(body)
 
 def run(scenario):
@@ -76,14 +97,32 @@ def run(scenario):
         c = Client(base)
         steps = []
         for step in scenario:
+            if step[0] == "sql":
+                import sqlite3
+                db = sqlite3.connect(DATABASES[base])
+                db.executescript(step[1])
+                db.commit()
+                db.close()
+                continue
+            if step[0] == "fresh":
+                order = c.order
+                c.fresh()
+                c.get(step[1])
+                c.order = order
+                continue
             if step[0] == "get":
                 c.path = step[1]
                 body, found = c.get(step[1])
+                if len(step) > 2:
+                    continue
                 steps.append({"get": step[1], "page": page_view(body), "snapshots": [norm(json.loads(s)) for _, s in found],
                               "effects": [norm(json.loads(html.unescape(m))) for m in re.findall(r'wire:effects="([^"]*)"', body)]})
             else:
-                _, index, updates, calls = step
-                steps.append(norm(c.update(index, updates, calls)))
+                _, index, updates, calls = step[:4]
+                result = c.update(index, updates, calls)
+                if "nohtml" in step[4:]:
+                    result.get("effects", {}).pop("html", None)
+                steps.append(norm(result))
         results.append(steps)
     return results
 
@@ -108,6 +147,8 @@ for name, scenario in SCENARIOS.items():
     total += len(problems)
     print(f"== {name}: {len(scenario)} steps, {len(problems)} differences")
     for p in problems: print("  ", p)
+    if os.environ.get("LW_DUMP"):
+        json.dump({"php": php, "rust": rust}, open(f"{os.environ['LW_DUMP']}.{name}.json", "w"), indent=1)
     if "-v" in sys.argv:
         print(json.dumps(php, indent=1)[:6000])
 print("TOTAL DIFFERENCES", total)
