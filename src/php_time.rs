@@ -64,6 +64,11 @@ const EDITS: &[(&str, &str, &str)] = &[
     ),
     (
         "src/db/driver/postgres.rs",
+        "        Value::Timestamp(_) => Type::TIMESTAMPTZ,\n",
+        "        Value::Timestamp(_) => Type::TIMESTAMP,\n",
+    ),
+    (
+        "src/db/driver/postgres.rs",
         "                let micros = timestamp_to_pg_micros(*ts, self.time_precision)?;\n",
         "                let micros = if *ty == Type::TIMESTAMP {\n                    datetime_to_pg_micros(crate::db::storage_time_zone().to_datetime(*ts), self.time_precision)?\n                } else {\n                    timestamp_to_pg_micros(*ts, self.time_precision)?\n                };\n",
     ),
