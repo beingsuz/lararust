@@ -17,7 +17,10 @@ const RESPONSE_METHODS: &[&str] = &["successful", "failed", "clientError", "serv
 
 pub type BodyFields = Vec<(String, String, String)>;
 
+pub const LENIENT: &str = "__lenient";
+
 thread_local! {
+    static LENIENT_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static BODIES: RefCell<BTreeMap<String, (String, BodyFields)>> = const { RefCell::new(BTreeMap::new()) };
 }
 
@@ -41,6 +44,12 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
     match e {
         Expr::Str(s) if want == Some(&other(METHOD)) => Some(verb(s).map(|code| value(code, other(METHOD)))),
         Expr::Array(items) if want == Some(&other(DATA)) => Some(data_literal(ctx, items)),
+        Expr::Call(name, args) if name == LENIENT && args.len() == 1 => {
+            LENIENT_DEPTH.with(|d| d.set(d.get() + 1));
+            let v = ctx.expr(&args[0].value, want);
+            LENIENT_DEPTH.with(|d| d.set(d.get() - 1));
+            Some(v)
+        }
         Expr::Call(name, args) => call(ctx, name, args),
         Expr::Method(recv, name, args) => {
             if let Some(calls) = flatten(e) {
@@ -53,6 +62,15 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Resul
                 return receiver(ctx, recv, RESPONSE).map(|r| r.and_then(|r| response(ctx, r, name, args)));
             }
             None
+        }
+        Expr::Index(base, Some(key)) if matches!(&**key, Expr::Int(_)) && LENIENT_DEPTH.with(|d| d.get()) == 0 => {
+            let Expr::Int(n) = &**key else { return None };
+            let base = ctx.expr(base, None).ok()?;
+            let Ty::List(inner) = &base.ty else { return None };
+            let Ty::Model(m) = &**inner else { return None };
+            ctx.schema.model(m).filter(|i| i.dir == super::JSON_DIR)?;
+            ctx.fallible = true;
+            Some(Ok(value(format!("crate::extensions::item(&{}, {n})?", wrap(&base)), (**inner).clone())))
         }
         Expr::Index(base, Some(key)) if matches!(&**key, Expr::Str(_)) => {
             let Expr::Str(key) = &**key else { return None };
@@ -190,11 +208,19 @@ fn response(ctx: &mut Ctx<'_>, r: V, name: &str, args: &[Arg]) -> Result<V, Gap>
         ("status", []) => value(format!("i64::from({r_code}.status().as_u16())"), Ty::Int("i64")),
         ("body", []) => value(format!("{r_code}.text().into_owned()"), Ty::Str),
         ("json", [Arg { value: Expr::Str(mark), .. }]) if mark.starts_with(super::shapes::MARK) => {
-            let shape = mark.trim_start_matches(super::shapes::MARK).to_owned();
+            let shape = mark.trim_start_matches(super::shapes::MARK);
+            let (shape, default) = match shape.strip_suffix("|default") {
+                Some(s) => (s.to_owned(), true),
+                None => (shape.to_owned(), false),
+            };
             ctx.uses.insert(ctx.schema.path(&shape));
-            value(format!("{r_code}.json::<{shape}>().unwrap_or_default()"), Ty::Model(shape))
+            if default {
+                value(format!("{r_code}.json::<{shape}>().unwrap_or_default()"), Ty::Model(shape))
+            } else {
+                value(format!("{r_code}.json::<{shape}>().ok()"), Ty::Opt(Box::new(Ty::Model(shape))))
+            }
         }
-        ("json", []) => return Err(Gap::Untyped("decoded JSON that is never indexed".into())),
+        ("json", []) => value(format!("{r_code}.json::<serde::de::IgnoredAny>().ok()"), other("Option<serde::de::IgnoredAny>")),
         ("throw", []) => {
             ctx.fallible = true;
             value(format!("crate::extensions::throw({r_code})?"), other(RESPONSE))
@@ -216,12 +242,18 @@ fn shape_field(ctx: &mut Ctx<'_>, base: V, key: &str) -> Option<Result<V, Gap>> 
     let Some((field, ty)) = info.field(key) else {
         return Some(Err(Gap::Unbound(format!("{shape} has no field `{key}`"))));
     };
-    if !optional {
-        return Some(Ok(V { code: format!("{}.{field}", wrap(&base)), ty, atom: true, place: true }));
-    }
-    let code = match &ty {
-        Ty::Opt(_) => format!("{}.as_ref().and_then(|v| v.{field}.clone())", wrap(&base)),
-        _ => format!("{}.as_ref().map(|v| v.{field}.clone()).unwrap_or_default()", wrap(&base)),
+    let list = matches!(ty, Ty::List(_));
+    let tail = if list { ".unwrap_or_default()" } else { "" };
+    let code = if LENIENT_DEPTH.with(|d| d.get()) > 0 {
+        if optional {
+            format!("{}.as_ref().and_then(|v| v.{field}.clone().flatten()){tail}", wrap(&base))
+        } else {
+            format!("{}.{field}.clone().flatten(){tail}", wrap(&base))
+        }
+    } else {
+        ctx.fallible = true;
+        let owner = if optional { format!("crate::extensions::offset({}.as_ref())?", wrap(&base)) } else { wrap(&base) };
+        format!("crate::extensions::key(&{owner}.{field}, {})?.cloned(){tail}", rust_string(key))
     };
     Some(Ok(value(code, ty)))
 }

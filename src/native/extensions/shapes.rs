@@ -25,8 +25,17 @@ enum Key {
     Item,
 }
 
+pub const DEFAULT: &str = "__default";
+
 fn is_source(e: &Expr) -> bool {
-    matches!(e, Expr::Method(_, name, args) if name == "json" && args.is_empty())
+    match e {
+        Expr::Method(_, name, args) if name == "json" => match args.as_slice() {
+            [] => true,
+            [Arg { value: Expr::Str(s), .. }] => s == DEFAULT,
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 fn path(e: &Expr, roots: &BTreeMap<String, (String, Vec<Key>)>) -> Option<(String, Vec<Key>)> {
@@ -180,8 +189,9 @@ fn field_ty(name: &str, node: &Node, out: &mut Vec<ShapeDef>) -> Ty {
 }
 
 fn mark(e: &Expr, shape: &str) -> Expr {
-    let Expr::Method(recv, name, _) = e else { return e.clone() };
-    Expr::Method(recv.clone(), name.clone(), vec![Arg { name: None, value: Expr::Str(format!("{MARK}{shape}")) }])
+    let Expr::Method(recv, name, args) = e else { return e.clone() };
+    let suffix = if args.is_empty() { "" } else { "|default" };
+    Expr::Method(recv.clone(), name.clone(), vec![Arg { name: None, value: Expr::Str(format!("{MARK}{shape}{suffix}")) }])
 }
 
 pub fn infer(unit: &str, method: &mut Method, out: &mut Vec<ShapeDef>) {

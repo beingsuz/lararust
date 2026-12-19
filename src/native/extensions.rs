@@ -775,6 +775,7 @@ pub fn prepare_all(schema: &mut Schema, exts: &mut [Ext]) -> Vec<Class> {
         for m in class.methods.iter_mut() {
             m.body = decode_calls(&m.body, &helpers);
             shapes::infer(&ext.name, m, &mut defs);
+            m.body = map_stmts(&m.body, &mut guard_reads);
         }
         for def in &defs {
             let mut info = ModelInfo { name: def.name.clone(), dir: JSON_DIR.into(), plain: true, ..Default::default() };
@@ -1324,7 +1325,7 @@ fn decode_calls(stmts: &[Stmt], helpers: &BTreeSet<String>) -> Vec<Stmt> {
     let mut wrap_call = |e: &Expr| match e {
         Expr::Method(recv, name, args) if is_this(recv) && helpers.contains(name) => {
             let inner = Expr::Method(recv.clone(), name.clone(), args.clone());
-            Some(Expr::Method(Box::new(inner), "json".into(), Vec::new()))
+            Some(Expr::Method(Box::new(inner), "json".into(), vec![Arg { name: None, value: Expr::Str(shapes::DEFAULT.into()) }]))
         }
         _ => None,
     };
@@ -1337,7 +1338,7 @@ fn unwrap_bare(stmts: Vec<Stmt>) -> Vec<Stmt> {
         .into_iter()
         .map(|s| match s {
             Stmt::Expr(Expr::Method(inner, name, args))
-                if name == "json" && args.is_empty() && matches!(&*inner, Expr::Method(r, _, _) if is_this(r)) =>
+                if name == "json" && args.len() == 1 && matches!(&*inner, Expr::Method(r, _, _) if is_this(r)) =>
             {
                 Stmt::Expr(*inner)
             }
@@ -1357,16 +1358,16 @@ fn shape_struct(def: &shapes::ShapeDef) -> String {
     let mut code = format!("#[derive(Clone, Debug, Default, serde::Deserialize)]\n#[serde(default)]\npub struct {} {{\n", def.name);
     for (key, rust, ty) in &def.fields {
         let mut attrs: Vec<String> = renamed(key, rust).into_iter().collect();
-        match ty {
-            Ty::List(_) => attrs.push("deserialize_with = \"crate::extensions::list\"".into()),
-            Ty::Opt(inner) if **inner == Ty::Str => attrs.push("deserialize_with = \"crate::extensions::text\"".into()),
-            Ty::Opt(inner) if matches!(**inner, Ty::Int(_)) => attrs.push("deserialize_with = \"crate::extensions::number\"".into()),
-            _ => {}
-        }
-        if !attrs.is_empty() {
-            let _ = writeln!(code, "    #[serde({})]", attrs.join(", "));
-        }
-        let _ = writeln!(code, "    pub {rust}: {ty},");
+        let (reader, inner) = match ty {
+            Ty::List(_) => ("present", ty.clone()),
+            Ty::Opt(inner) if **inner == Ty::Str => ("present_text", (**inner).clone()),
+            Ty::Opt(inner) if matches!(**inner, Ty::Int(_)) => ("present_number", (**inner).clone()),
+            Ty::Opt(inner) => ("present", (**inner).clone()),
+            other => ("present", other.clone()),
+        };
+        attrs.push(format!("deserialize_with = \"crate::extensions::{reader}\""));
+        let _ = writeln!(code, "    #[serde({})]", attrs.join(", "));
+        let _ = writeln!(code, "    pub {rust}: Option<Option<{inner}>>,");
     }
     code.push_str("}\n");
     code
@@ -1457,6 +1458,33 @@ pub fn number<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Optio
         Scalar::Bool(flag) => Some(i64::from(flag)),
         Scalar::Other(_) => None,
     })
+}
+
+pub fn present_text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
+    Ok(Some(text(deserializer)?))
+}
+
+pub fn present_number<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<i64>>, D::Error> {
+    Ok(Some(number(deserializer)?))
+}
+
+pub fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(deserializer: D) -> Result<Option<Option<T>>, D::Error> {
+    Ok(Some(<Option<T> as serde::Deserialize>::deserialize(deserializer)?))
+}
+
+pub fn key<'a, T>(field: &'a Option<Option<T>>, name: &str) -> laravel::Result<Option<&'a T>> {
+    match field {
+        Some(value) => Ok(value.as_ref()),
+        None => Err(laravel::Error::msg(format!(\"Undefined array key \\\"{name}\\\"\"))),
+    }
+}
+
+pub fn offset<T>(value: Option<T>) -> laravel::Result<T> {
+    value.ok_or_else(|| laravel::Error::msg(\"Trying to access array offset on null\"))
+}
+
+pub fn item<T: Clone>(list: &[T], index: usize) -> laravel::Result<T> {
+    list.get(index).cloned().ok_or_else(|| laravel::Error::msg(format!(\"Undefined array key {index}\")))
 }
 
 pub fn list<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(deserializer: D) -> Result<Vec<T>, D::Error> {
@@ -1569,4 +1597,20 @@ fn hoist_try_return(stmts: Vec<Stmt>) -> Vec<Stmt> {
         }
     }
     out
+}
+
+fn guard_reads(e: &Expr) -> Option<Expr> {
+    let lenient = |e: &Expr| match e {
+        Expr::Index(..) => Expr::Call(http::LENIENT.into(), vec![Arg { name: None, value: map_expr(e, &mut guard_reads) }]),
+        other => map_expr(other, &mut guard_reads),
+    };
+    match e {
+        Expr::Binary(op, l, r) if op == "??" && matches!(&**l, Expr::Index(..)) => {
+            Some(Expr::Binary(op.clone(), Box::new(lenient(l)), Box::new(map_expr(r, &mut guard_reads))))
+        }
+        Expr::Call(name, args) if name == "isset" || name == "empty" => {
+            Some(Expr::Call(name.clone(), args.iter().map(|a| Arg { name: a.name.clone(), value: lenient(&a.value) }).collect()))
+        }
+        _ => None,
+    }
 }
