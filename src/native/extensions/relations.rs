@@ -17,6 +17,11 @@ fn relation_of(ctx: &mut Ctx<'_>, recv: &Expr, name: &str) -> Option<(V, Rel)> {
 pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr) -> Option<Result<V, Gap>> {
     let Expr::Method(recv, name, args) = e else { return None };
     match (name.as_str(), args.as_slice()) {
+        ("lockForUpdate", []) => {
+            let builder = ctx.expr(recv, None).ok()?;
+            let Ty::Query(_) = builder.ty else { return None };
+            Some(Ok(V { code: format!("{}\n    .lock_for_update()", builder.code), ..builder }))
+        }
         ("delete", []) => {
             let builder = ctx.expr(recv, None).ok()?;
             let Ty::Query(_) = builder.ty else { return None };
@@ -72,23 +77,32 @@ fn write(ctx: &mut Ctx<'_>, method: &str, owner: &V, rel: &Rel, args: &[Arg]) ->
             Ty::Model(related),
         ));
     }
-    if rel.kind != "MorphMany" {
-        return Err(Gap::Unsupported(format!("updateOrCreate through a {} relation", rel.kind)));
-    }
-    let morph = ctx
-        .schema
-        .model(&related)
-        .and_then(|i| i.relations.values().find(|r| r.kind == "MorphTo").map(|r| r.field.clone()))
-        .ok_or_else(|| Gap::Unbound(format!("{related} morph_to descriptor")))?;
     let Ty::Model(owner_model) = &owner.ty else { return Err(Gap::Untyped("relation owner".into())) };
-    let owner_ref = if owner.place { format!("&{}", owner.code) } else { format!("&{}", wrap(owner)) };
-    let mut condition = vec![format!("{related}::{morph}.is::<{owner_model}>({owner_ref})")];
+    let mut condition = if rel.kind == "MorphMany" {
+        let morph = ctx
+            .schema
+            .model(&related)
+            .and_then(|i| i.relations.values().find(|r| r.kind == "MorphTo").map(|r| r.field.clone()))
+            .ok_or_else(|| Gap::Unbound(format!("{related} morph_to descriptor")))?;
+        let owner_ref = if owner.place { format!("&{}", owner.code) } else { format!("&{}", wrap(owner)) };
+        ctx.uses.insert("laravel::model::MorphRelation as _".into());
+        vec![format!("{related}::{morph}.is::<{owner_model}>({owner_ref})")]
+    } else {
+        let owner_info = ctx.schema.model(owner_model).ok_or_else(|| Gap::Unbound(owner_model.clone()))?;
+        let (key, _) = owner_info.field(&owner_info.key).ok_or_else(|| Gap::Unbound(format!("{owner_model} key")))?;
+        let fk = format!("{}_id", crate::naming::snake(owner_model));
+        let (fk_field, _) = ctx
+            .schema
+            .model(&related)
+            .and_then(|i| i.field(&fk))
+            .ok_or_else(|| Gap::Unbound(format!("{related}::${fk}")))?;
+        vec![format!("{related}::{fk_field}.eq({}.{key})", wrap(owner))]
+    };
     for (f, v) in columns(ctx, &related, args.first())? {
         condition.push(format!("{related}::{f}.eq({})", owned(&v)));
     }
     let fields = columns(ctx, &related, args.get(1))?;
     let fields: Vec<String> = fields.iter().map(|(f, v)| format!("{f}: {}", owned(v))).collect();
-    ctx.uses.insert("laravel::model::MorphRelation as _".into());
     Ok(value(
         format!(
             "{related}::update_or_create({}, laravel::model::create!({related} {{ {}, .. }})).await?",

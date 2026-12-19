@@ -11,6 +11,7 @@ use super::ty::Ty;
 use crate::naming::{ident, rust_string, snake};
 
 mod http;
+mod payments;
 mod relations;
 mod shapes;
 
@@ -496,6 +497,7 @@ pub fn adjust_helper(class: &mut Class, info: &mut ModelInfo) -> HelperPlan {
     class.methods.retain(|m| !removed.iter().any(|(n, _)| *n == m.name));
     for m in class.methods.iter_mut() {
         m.body = map_stmts(&m.body, &mut helper_rewrite);
+        payments::prepare(m, info);
     }
     notes.push(format!("{HELPER}: recordAudit writes the audits row with the console request values (url, ip, user agent) and no user"));
     for m in class.methods.iter_mut() {
@@ -841,7 +843,18 @@ pub fn intercept(ctx: &mut super::lower::Ctx<'_>, e: &Expr, want: Option<&Ty>) -
     {
         return Some(attempt(ctx, args, want));
     }
-    if ctx.model.dir.starts_with("extensions/")
+    if let Some(v) = payments::narrowed(e) {
+        return Some(Ok(v));
+    }
+    if let Some(done) = payments::isset_ternary(ctx, e, want) {
+        return Some(done);
+    }
+    if ctx.model.name == HELPER
+        && let Some(done) = payments::transaction(ctx, e)
+    {
+        return Some(done);
+    }
+    if (ctx.model.dir.starts_with("extensions/") || ctx.model.name == HELPER)
         && let Some(done) = relations::intercept(ctx, e)
     {
         return Some(done);
