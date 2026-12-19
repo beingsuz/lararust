@@ -15,6 +15,7 @@ pub struct Env<'a> {
     pub policies: &'a BTreeMap<String, String>,
     pub audits: &'a BTreeMap<String, Result<Audited, Gap>>,
     pub columns: &'a BTreeMap<String, Vec<(String, String, Ty)>>,
+    pub fillable: &'a BTreeMap<String, (Vec<String>, Vec<String>)>,
 }
 
 pub struct Audited {
@@ -24,13 +25,15 @@ pub struct Audited {
     pub stored: BTreeMap<String, crate::probe::Stored>,
 }
 
-fn data_ty(resource: &Resource, field: &Field) -> (String, Ty) {
-    match &field.kind {
-        Kind::TextInput | Kind::NativeSelect { .. } => ("Option<String>".into(), Ty::Opt(Box::new(Ty::Str))),
-        Kind::RichEditor => ("filament::RichText".into(), Ty::Other("filament::RichText".into())),
-        Kind::Select { .. } => ("Option<filament::wire::Key>".into(), Ty::Other(format!("{}::Key", resource.class))),
-        Kind::FileUpload { .. } => ("filament::wire::Files".into(), Ty::Other("filament::wire::Files".into())),
+fn data_ty(info: &super::super::schema::ModelInfo, field: &Field) -> (String, Ty) {
+    super::form::emit::data_ty(field, info.fields.get(&field.name).map(|(_, t)| t))
+}
+
+fn override_code(target: &str, pairs: &[String]) -> String {
+    if pairs.is_empty() {
+        return String::new();
     }
+    format!("        for (name, value) in [{}] {{\n            if let Some(slot) = {target}.iter_mut().find(|(column, _)| *column == name) {{\n                slot.1 = value;\n            }}\n        }}\n", pairs.join(", "))
 }
 
 fn closure_body(closure: &Closure) -> Vec<Stmt> {
@@ -107,8 +110,10 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     let column_ty = |name: &str| -> Result<Ty, Gap> { info.fields.get(name).map(|(_, t)| t.clone()).ok_or_else(|| Gap::Unbound(format!("{}.{name}", resource.model))) };
     let mut fields_ty = BTreeMap::new();
     for field in &resource.fields {
-        fields_ty.insert(field.name.clone(), data_ty(resource, field).1);
-        column_ty(&field.name)?;
+        fields_ty.insert(field.name.clone(), data_ty(info, field).1);
+        if !matches!(field.kind, Kind::Select { multiple: true, .. }) {
+            column_ty(&field.name)?;
+        }
     }
     let mut out = String::new();
     let mut helpers = String::new();
@@ -120,13 +125,18 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     if resource.fields.iter().any(|f| matches!(f.kind, Kind::Select { .. })) {
         imports.push("SelectOption");
     }
+    if super::form::emit::uses_sections(resource) {
+        imports.push("Section");
+    }
     imports.sort();
     let _ = writeln!(out, "use filament::{{{}}};\n", imports.join(", "));
     let audit_marker = out.len();
     let _ = writeln!(out, "#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]\npub struct {data} {{");
     for field in &resource.fields {
-        let (ty, _) = data_ty(resource, field);
-        if matches!(field.kind, Kind::Select { .. }) {
+        let (ty, _) = data_ty(info, field);
+        if matches!(field.kind, Kind::Select { multiple: true, .. } | Kind::TagsInput { .. }) {
+            let _ = writeln!(out, "    #[serde(default)]");
+        } else if matches!(field.kind, Kind::Select { .. }) {
             let _ = writeln!(out, "    #[serde(default, deserialize_with = \"filament::wire::key\")]");
         }
         let _ = writeln!(out, "    pub {}: {ty},", ident(&field.name));
@@ -135,10 +145,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     let defaults: Vec<String> = resource
         .fields
         .iter()
-        .map(|f| match &f.default {
-            Some(value) => format!("            {}: Some({}.to_owned()),", ident(&f.name), rust_string(value)),
-            None => format!("            {}: Default::default(),", ident(&f.name)),
-        })
+        .map(|f| format!("            {}: {},", ident(&f.name), super::form::emit::default_value(f)))
         .chain(std::iter::once("            extra: Default::default(),".to_owned()))
         .collect();
     let _ = writeln!(out, "impl Default for {data} {{\n    fn default() -> Self {{\n        {data} {{\n{}\n        }}\n    }}\n}}\n", defaults.join("\n"));
@@ -264,52 +271,8 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
             super::super::lower::indent(&lines.join("\n"), 3)
         );
     }
-    let fields: Vec<String> = resource
-        .fields
-        .iter()
-        .map(|f| {
-            let kind = match &f.kind {
-                Kind::TextInput => "Kind::TextInput".to_owned(),
-                Kind::RichEditor => "Kind::RichEditor".to_owned(),
-                Kind::Select { searchable, .. } => format!("Kind::Select {{ searchable: {searchable} }}"),
-                Kind::NativeSelect { options } => {
-                    format!("Kind::NativeSelect {{ options: &[{}] }}", options.iter().map(|(k, v)| format!("({}, {})", rust_string(k), rust_string(v))).collect::<Vec<_>>().join(", "))
-                }
-                Kind::FileUpload { accepted } => format!("Kind::FileUpload {{ accepted: &[{}] }}", accepted.iter().map(|a| rust_string(a)).collect::<Vec<_>>().join(", ")),
-            };
-            let mut code = format!("Field::new({}, {}, {kind})", rust_string(&f.name), rust_string(&f.label));
-            if f.required {
-                code.push_str(".required()");
-            }
-            if let Some(max) = f.max_length {
-                let _ = write!(code, ".max_length({max})");
-            }
-            match f.live {
-                ".live" => code.push_str(".live(Live::Live)"),
-                ".live.blur" => code.push_str(".live(Live::OnBlur)"),
-                _ => {}
-            }
-            if f.span_full {
-                code.push_str(".span_full()");
-            }
-            if let Some(placeholder) = &f.placeholder {
-                let _ = write!(code, ".placeholder({})", rust_string(placeholder));
-            }
-            if let Some(helper) = &f.helper {
-                let _ = write!(code, ".helper({})", rust_string(helper));
-            }
-            if let Some(mask) = &f.mask {
-                let _ = write!(code, ".mask({})", rust_string(mask));
-            }
-            if let Some(suffix) = &f.suffix {
-                let _ = write!(code, ".suffix({})", rust_string(suffix));
-            }
-            if let Some(operation) = f.disabled_on {
-                let _ = write!(code, ".disabled_on(Operation::{operation})");
-            }
-            format!("                {code},")
-        })
-        .collect();
+    let number_columns: Vec<String> = resource.fields.iter().filter(|f| matches!(data_ty(info, f).1, Ty::Other(ref t) if t == "filament::Number")).map(|f| f.name.clone()).collect();
+    let form_code = super::form::emit::form(resource, &number_columns);
     let columns: Vec<String> = resource
         .table
         .iter()
@@ -378,39 +341,49 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     } else {
         format!("        if let Some(pattern) = query_spec.pattern() {{\n            query = query.filter({});\n        }}\n", search.join(" | "))
     };
+    let fillable = |name: &str| env.fillable.get(&resource.model).is_none_or(|(fillable, guarded)| fillable.iter().any(|f| f == name) || (fillable.is_empty() && !guarded.iter().any(|g| g == "*" || g == name)));
     let mut fill = Vec::new();
     let mut create = Vec::new();
     let mut update = Vec::new();
+    let mut prepare = Vec::new();
+    let mut relations = Vec::new();
+    let mut audit_overrides = Vec::new();
     let mut checks = Vec::new();
     for f in &resource.fields {
         let name = ident(&f.name);
-        let ty = column_ty(&f.name)?;
-        let (fill_code, save_code) = match (&f.kind, &ty) {
-            (Kind::TextInput | Kind::NativeSelect { .. }, Ty::Str) => (format!("Some(record.{name}.clone())"), format!("data.{name}.clone().unwrap_or_default()")),
-            (Kind::TextInput | Kind::NativeSelect { .. }, Ty::Opt(inner)) if **inner == Ty::Str => (format!("record.{name}.clone()"), format!("data.{name}.clone()")),
-            (Kind::TextInput, Ty::Decimal) if f.required => (
-                format!("Some(record.{name}.to_string())"),
-                format!("data.{name}.as_deref().unwrap_or_default().trim().parse::<laravel::numeric::Decimal>().map_err(|_| laravel::abort(422))?"),
-            ),
-            (Kind::RichEditor, Ty::Opt(inner)) if **inner == Ty::Str => (format!("filament::RichText::from_html(record.{name}.as_deref().unwrap_or_default())"), format!("Some(data.{name}.to_html())")),
-            (Kind::RichEditor, Ty::Str) => (format!("filament::RichText::from_html(&record.{name})"), format!("data.{name}.to_html()")),
-            (Kind::Select { .. }, Ty::Opt(inner)) if matches!(**inner, Ty::Int("u64")) => (format!("record.{name}.map(filament::wire::Key::of)"), format!("data.{name}.map(|key| key.0)")),
-            (Kind::FileUpload { .. }, Ty::Opt(inner)) if **inner == Ty::Str => (format!("filament::wire::Files::single(record.{name}.as_deref())"), format!("data.{name}.first()")),
-            (kind, ty) => return Err(Gap::Untyped(format!("{kind:?} field {} over a {ty} column", f.name))),
-        };
-        fill.push(format!("{name}: {fill_code}"));
-        if f.disabled_on != Some("Create") {
-            create.push(format!("{name}: {save_code}"));
+        let column = info.fields.get(&f.name).map(|(_, t)| t);
+        let record_field = info.field(&f.name).map(|(field, _)| field).unwrap_or_else(|| name.clone());
+        let persist = super::form::emit::persist(f, column.filter(|_| !matches!(f.kind, Kind::Select { multiple: true, .. })), &record_field)?;
+        fill.push(format!("{name}: {}", persist.fill));
+        let field = rust_string(&f.name);
+        let dynamic = f.dynamic.iter().any(|(which, _)| matches!(which, super::form::Dynamic::Visible | super::form::Dynamic::Hidden | super::form::Dynamic::Disabled));
+        if !fillable(&f.name) && persist.relation.is_none() {
+            checks.push(format!("        filament::check(&Self::field({field}, data, operation, record).await?, &data.{name}, operation, &mut errors);"));
+            continue;
         }
-        if f.disabled_on != Some("Edit") {
-            update.push(format!("{name}: {save_code}"));
+        if let Some(sync) = &persist.relation {
+            relations.push((field.clone(), dynamic, f.disabled_on, sync.clone()));
+        } else {
+            if dynamic && !matches!(column, Some(Ty::Opt(_))) {
+                return Err(Gap::Unsupported(format!("a conditionally hidden or disabled field {} over a non-null column", f.name)));
+            }
+            if f.disabled_on != Some("Create") && f.hidden_on != Some("Create") {
+                let value = if dynamic { format!("if Self::field({field}, data, Operation::Create, None).await?.dehydrated(Operation::Create) {{ {} }} else {{ None }}", persist.save) } else { persist.save.clone() };
+                create.push(format!("{record_field}: {value}"));
+            }
+            if f.disabled_on != Some("Edit") && f.hidden_on != Some("Edit") {
+                if dynamic {
+                    prepare.push(format!("        let {record_field} = if Self::field({field}, data, Operation::Edit, Some(&record)).await?.dehydrated(Operation::Edit) {{ {} }} else {{ record.{record_field}.clone() }};", persist.save));
+                    update.push(record_field.clone());
+                } else {
+                    update.push(format!("{record_field}: {}", persist.save));
+                }
+            }
+            if let Some(audit) = &persist.audit {
+                audit_overrides.push((f.name.clone(), dynamic, audit.clone()));
+            }
         }
-        match &f.kind {
-            Kind::TextInput | Kind::NativeSelect { .. } => checks.push(format!("        form.check({}, &data.{name}, operation, &mut errors);", rust_string(&f.name))),
-            Kind::RichEditor => checks.push(format!("        form.check_rich({}, &data.{name}, &mut errors);", rust_string(&f.name))),
-            _ if f.required => return Err(Gap::Unsupported(format!("required {:?} field {}", f.kind, f.name))),
-            _ => {}
-        }
+        checks.push(format!("        filament::check(&Self::field({field}, data, operation, record).await?, &data.{name}, operation, &mut errors);"));
         if f.unique {
             let ty = column_ty(&f.name)?;
             if !matches!(ty.base(), Ty::Str) {
@@ -419,26 +392,39 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
             let key = ident(&info.key);
             let key_value = if matches!(info.key_ty(), Ty::Str) { format!("record.{key}.clone()") } else { format!("record.{key}") };
             checks.push(format!(
-                "        if form.checks({field}, operation, &errors)\n            && let Some(value) = data.{name}.as_deref().filter(|value| !value.is_empty())\n        {{\n            let mut query = {model}::query().filter({model}::{name}.eq(value));\n            if let Some(record) = record {{\n                query = query.filter({model}::{key}.ne({key_value}));\n            }}\n            if query.exists().await? {{\n                form.reject_taken({field}, &mut errors);\n            }}\n        }}",
-                field = rust_string(&f.name),
+                "        if filament::passes(&Self::field({field}, data, operation, record).await?, operation, &errors)\n            && let Some(value) = data.{name}.as_deref().filter(|value| !value.is_empty())\n        {{\n            let mut query = {model}::query().filter({model}::{name}.eq(value));\n            if let Some(record) = record {{\n                query = query.filter({model}::{key}.ne({key_value}));\n            }}\n            if query.exists().await? {{\n                form.reject_taken({field}, &mut errors);\n            }}\n        }}",
             ));
         }
     }
     let mut options = String::new();
+    let form_lowering = super::form::emit::Lowering { schema: env.schema, signatures: env.signatures, fields: &fields_ty };
     for f in &resource.fields {
         if let Kind::Select { relationship: (relation, title), .. } = &f.kind {
             let rel = info.relations.get(relation).ok_or_else(|| Gap::Unbound(format!("{}::{relation}()", resource.model)))?;
             let related = rel.related.as_str();
             let related_path = env.schema.path(related);
             let related_info = env.schema.model(related).ok_or_else(|| Gap::Unbound(format!("model {related}")))?;
-            match related_info.fields.get(title).map(|(_, t)| t) {
-                Some(Ty::Str) => {}
+            let label = super::form::emit::label_using(&form_lowering, f, related, &related_path)?;
+            let title_ty = related_info.fields.get(title).map(|(_, t)| t);
+            let label_code = match (&label, title_ty) {
+                (Some((name, helper)), _) => {
+                    helpers.push_str(helper);
+                    helpers.push('\n');
+                    format!("{name}(&item).await?")
+                }
+                (None, Some(Ty::Str)) => format!("item.{}.clone()", ident(title)),
+                (None, other) => return Err(Gap::Untyped(format!("relationship title {title} of type {other:?}"))),
+            };
+            let search = match title_ty {
+                Some(Ty::Str) => format!("                if let Some(search) = search {{\n                    query = query.filter({related_path}::{t}.like(format!(\"%{{}}%\", search.to_lowercase())));\n                }}\n", t = ident(title)),
+                Some(Ty::Int(_)) => format!("                if let Some(search) = search {{\n                    query = query.filter({related_path}::{t}.expr().like(format!(\"%{{}}%\", search.to_lowercase())));\n                }}\n", t = ident(title)),
                 other => return Err(Gap::Untyped(format!("relationship title {title} of type {other:?}"))),
-            }
+            };
+            let base = super::form::emit::modified_query(&form_lowering, resource, f, related, &related_path)?;
             let disabled = if f.disable_when.is_some() { format!("{}_disabled(&value, record)", ident(&f.name)) } else { "false".to_owned() };
             let _ = write!(
                 options,
-                "            {} => {{\n                let mut query = {related_path}::query().order_by({related_path}::{t}.asc());\n                if let Some(search) = search {{\n                    query = query.filter({related_path}::{t}.like(format!(\"%{{}}%\", search.to_lowercase())));\n                }}\n                let mut out = Vec::new();\n                for item in query.limit(50).get().await? {{\n                    let value = item.id.to_string();\n                    out.push(SelectOption {{ label: item.{t}.clone(), is_disabled: {disabled}, value }});\n                }}\n                Ok(out)\n            }}\n",
+                "            {} => {{\n                let mut query = {base}.order_by({related_path}::{t}.asc());\n{search}                let mut out = Vec::new();\n                for item in query.limit(50).get().await? {{\n                    let value = item.id.to_string();\n                    out.push(SelectOption {{ label: {label_code}, is_disabled: {disabled}, value }});\n                }}\n                Ok(out)\n            }}\n",
                 rust_string(&f.name),
                 t = ident(title),
             );
@@ -486,25 +472,58 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         base_query = line.trim_start_matches("return ").trim_end_matches(';').to_owned();
     }
     let find_code = if resource.meta.query.is_empty() { find_code } else { find_code.replace(&format!("{model}::find("), &format!("{base_query}.find(")) };
-    let mut create_values = Vec::new();
+    let mut create_values = String::new();
+    let mut number_before = Vec::new();
+    let mut update_values = Vec::new();
     for f in &resource.fields {
-        if f.disabled_on == Some("Create") {
+        if matches!(f.kind, Kind::Select { multiple: true, .. }) || !fillable(&f.name) {
             continue;
         }
         let name = ident(&f.name);
-        let value = create.iter().find_map(|c| c.strip_prefix(&format!("{name}: "))).unwrap_or_default().to_owned();
-        create_values.push(format!("({}, serde_json::json!({value}))", rust_string(&f.name)));
+        let field = rust_string(&f.name);
+        let dynamic = f.dynamic.iter().any(|(which, _)| matches!(which, super::form::Dynamic::Visible | super::form::Dynamic::Hidden | super::form::Dynamic::Disabled));
+        let over = audit_overrides.iter().find(|(n, _, _)| *n == f.name).map(|(_, _, a)| a.clone());
+        if let Some(over) = &over {
+            let fill_code = fill.iter().find_map(|c| c.strip_prefix(&format!("{name}: "))).unwrap_or_default();
+            number_before.push(format!("({field}, {fill_code}.value())"));
+            let value = if dynamic { format!("if Self::field({field}, data, Operation::Edit, Some(&record)).await?.dehydrated(Operation::Edit) {{ {over} }} else {{ {fill_code}.value() }}") } else { over.clone() };
+            if f.disabled_on != Some("Edit") && f.hidden_on != Some("Edit") {
+                update_values.push(format!("({field}, {value})"));
+            }
+        }
+        if f.disabled_on == Some("Create") || f.hidden_on == Some("Create") {
+            continue;
+        }
+        let value = match (&over, &f.kind) {
+            (Some(over), _) => over.clone(),
+            (None, Kind::DatePicker) => format!("raw.iter().find(|(column, _)| *column == {field}).map(|(_, value)| value.clone()).unwrap_or_default()"),
+            (None, _) => {
+                let record_field = info.field(&f.name).map(|(field, _)| field).unwrap_or_else(|| name.clone());
+                let save = create.iter().find_map(|c| c.strip_prefix(&format!("{record_field}: "))).unwrap_or_default();
+                format!("serde_json::json!({save})")
+            }
+        };
+        let insert = format!("values.insert({field}.to_owned(), {value});");
+        if dynamic {
+            let _ = writeln!(create_values, "        if Self::field({field}, data, Operation::Create, None).await?.dehydrated(Operation::Create) {{\n            {insert}\n        }}");
+        } else {
+            let _ = writeln!(create_values, "        {insert}");
+        }
     }
-    let mut update_values = Vec::new();
-    for f in resource.fields.iter().filter(|f| f.disabled_on != Some("Edit")) {
-        let name = ident(&f.name);
-        let value = update.iter().find_map(|c| c.strip_prefix(&format!("{name}: "))).unwrap_or_default().to_owned();
-        update_values.push(format!("({}, serde_json::json!({value}))", rust_string(&f.name)));
-    }
+    let sync_code: String = relations
+        .iter()
+        .map(|(field, dynamic, disabled_on, sync)| {
+            let _ = disabled_on;
+            if *dynamic { format!("        if Self::field({field}, data, operation, Some(&record)).await?.dehydrated(operation) {{\n            {sync}\n        }}\n") } else { format!("        {sync}\n") }
+        })
+        .collect();
+    let create_sync = sync_code.replace("operation", "Operation::Create");
+    let update_sync = sync_code.replace("operation", "Operation::Edit");
+    let update_list = update.join(", ");
     let (create_code, save_code, delete_code) = match env.audits.get(&resource.model) {
         None => (
-            format!("        let _ = actor;\n        laravel::model::create!({model} {{ {} }}).await", create.join(", ")),
-            format!("        let _ = actor;\n        let mut record = record;\n        laravel::model::update!(record {{ {} }}).await?;\n        Ok(record)", update.join(", ")),
+            format!("        let _ = actor;\n        let record = laravel::model::create!({model} {{ {} }}).await?;\n{create_sync}        Ok(record)", create.join(", ")),
+            format!("        let _ = actor;\n        let mut record = record;\n{}        laravel::model::update!(record {{ {update_list} }}).await?;\n{update_sync}        Ok(record)", prepare.iter().map(|p| format!("{p}\n")).collect::<String>()),
             "        let _ = actor;\n        record.delete().await".to_owned(),
         ),
         Some(Err(gap)) => return Err(gap.clone()),
@@ -526,18 +545,23 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
             let key = format!("record.{key_field}");
             (
                 format!(
-                    "        let record = laravel::model::create!({model} {{ {} }}).await?;\n        let mut values = json_api::values(vec![{}]);\n{hooked}        values.insert({}.to_owned(), serde_json::json!({key}));\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"created\", {morph}, {key}, Default::default(), values).await?;\n        Ok(record)",
+                    "        let record = laravel::model::create!({model} {{ {} }}).await?;\n{create_sync}{}        let mut values = serde_json::Map::new();\n{create_values}{hooked}        values.insert({}.to_owned(), serde_json::json!({key}));\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"created\", {morph}, {key}, Default::default(), values).await?;\n        Ok(record)",
                     create.join(", "),
-                    create_values.join(", "),
+                    if create_values.contains("raw.") { "        let raw = audit_values(&record);\n" } else { "" },
                     rust_string(&info.key)
                 ),
                 format!(
-                    "        let mut record = record;\n        let before = audit_values(&record);\n        laravel::model::update!(record {{ {} }}).await?;\n        let mut after = audit_values(&record);\n        for (name, value) in [{}] {{\n            if let Some(slot) = after.iter_mut().find(|(column, _)| *column == name) {{\n                slot.1 = value;\n            }}\n        }}\n        let (old, new) = json_api::changes(before, after);\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"updated\", {morph}, {key}, old, new).await?;\n        Ok(record)",
-                    update.join(", "),
-                    update_values.join(", ")
+                    "        let mut record = record;\n        let {}before = audit_values(&record);\n{}{}        laravel::model::update!(record {{ {update_list} }}).await?;\n{update_sync}        let {}after = audit_values(&record);\n{}        let (old, new) = json_api::changes(before, after);\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"updated\", {morph}, {key}, old, new).await?;\n        Ok(record)",
+                    if number_before.is_empty() { "" } else { "mut " },
+                    override_code("before", &number_before),
+                    prepare.iter().map(|p| format!("{p}\n")).collect::<String>(),
+                    if update_values.is_empty() { "" } else { "mut " },
+                    override_code("after", &update_values)
                 ),
                 format!(
-                    "        let old = json_api::values(audit_values(&record));\n        let id = {key};\n        record.delete().await?;\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"deleted\", {morph}, id, old, Default::default()).await"
+                    "        let {}old = audit_values(&record);\n{}        let old = json_api::values(old);\n        let id = {key};\n        record.delete().await?;\n        json_api::audit_as(actor.request, actor.url(), Some(actor.user), \"deleted\", {morph}, id, old, Default::default()).await",
+                    if number_before.is_empty() { "" } else { "mut " },
+                    override_code("old", &number_before)
                 ),
             )
         }
@@ -555,6 +579,8 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     } else {
         ("use crate::http::json_api::Attribute as _;\n        ".to_owned(), format!("serde_json::Map::from_iter([{}])", extras.join(", ")))
     };
+    let (reactive_code, reactive_helpers) = super::form::emit::reactive(&form_lowering, resource, &data, &model)?;
+    helpers.push_str(&reactive_helpers);
     let bulk_actions = if resource.bulk_delete { "filament::BulkAction::Delete" } else { "" };
     let edit_action = if resource.edit_action { "filament::RecordAction::Edit" } else { "" };
     let _ = write!(
@@ -571,12 +597,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
     const PAGES: Pages = Pages {{ list: {list}, create: {create_page}, edit: {edit} }};{relations}
 
     fn form() -> Form {{
-        Form {{
-            columns: {columns},
-            fields: vec![
-{fields}
-            ],
-        }}
+        {form_code}
     }}
 
     fn table() -> Table {{
@@ -613,14 +634,13 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         vec![{cells}]
     }}
 
-    fn fill(record: &{model}) -> {data} {{
-        {extra_use}{data} {{ {fill}, extra: {extra} }}
+    async fn fill(record: &{model}) -> laravel::Result<{data}> {{
+        {extra_use}Ok({data} {{ {fill}, extra: {extra} }})
     }}
 
     async fn validate(data: &{data}, operation: Operation, record: Option<&{model}>) -> laravel::Result<Vec<(String, String)>> {{
         let _ = record;
-        let form = Self::form();
-        let mut errors = Vec::new();
+{form_line}        let mut errors = Vec::new();
 {checks}
         Ok(errors)
     }}
@@ -643,7 +663,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         }})
     }}
 
-{updated}{options}{before}{gates}}}
+{updated}{reactive}{options}{before}{gates}}}
 
 {helpers}",
         slug = rust_string(&resource.slug),
@@ -659,8 +679,8 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         list = rust_string(&resource.pages[0]),
         create_page = rust_string(&resource.pages[1]),
         edit = rust_string(&resource.pages[2]),
-        columns = resource.columns,
-        fields = fields.join("\n"),
+        form_code = form_code,
+        form_line = if resource.fields.iter().any(|f| f.unique) { "        let form = Self::form();\n" } else { "" },
         table_columns = columns.join("\n"),
         sorts = sorts.join("\n"),
         cells = cells.join(", "),
@@ -668,6 +688,7 @@ pub fn emit(env: &Env, resource: &Resource) -> Result<Emitted, Gap> {
         checks = checks.join("\n"),
 
         abilities = abilities.join("\n"),
+        reactive = reactive_code,
         updated = if updated.is_empty() {
             String::new()
         } else {

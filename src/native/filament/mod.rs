@@ -4,6 +4,7 @@ mod meta;
 mod nav;
 mod policy;
 mod emit;
+mod form;
 mod resource;
 mod runtime;
 
@@ -146,7 +147,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let navigation = navigation(&nav, &lowering, &policies.unguarded, &mut report.notes);
     let audits = audits(php_app, rust_app, &models.schema, &generated);
     let columns = columns(rust_app, &models.schema, &generated);
-    let env = emit::Env { schema: &models.schema, signatures: &sigs, policies: &policies.policies, audits: &audits, columns: &columns };
+    let fillable = fillable(rust_app);
+    let env = emit::Env { schema: &models.schema, signatures: &sigs, policies: &policies.policies, audits: &audits, columns: &columns, fillable: &fillable };
     let mut units = Vec::new();
     let mut icons = Vec::new();
     for r in &generated {
@@ -409,6 +411,11 @@ fn columns(rust_app: &Path, schema: &super::schema::Schema, resources: &[resourc
         out.insert(r.model.clone(), columns);
     }
     out
+}
+
+fn fillable(rust_app: &Path) -> BTreeMap<String, (Vec<String>, Vec<String>)> {
+    let probe: Option<crate::probe::Probe> = std::fs::read_to_string(rust_app.join(".lararust/probe.json")).ok().and_then(|text| serde_json::from_str(&text).ok());
+    probe.map(|p| p.models.into_iter().map(|m| (m.short, (m.fillable, m.guarded))).collect()).unwrap_or_default()
 }
 
 fn filament_title(label: &str) -> String {

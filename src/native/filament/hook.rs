@@ -38,13 +38,13 @@ fn field<'a>(fields: &'a BTreeMap<String, Ty>, args: &[Arg]) -> Lowered<(String,
 impl Hook for Filament<'_> {
     fn call(&self, cx: &mut Ctx<'_>, name: &str, args: &[Arg]) -> Option<Lowered<V>> {
         match name {
-            "$get" => Some(field(self.fields, args).map(|(name, ty)| V::place(format!("data.{name}"), ty.clone()))),
+            "$get" => Some(field(self.fields, args).map(|(name, ty)| V::place(format!("data.{}", crate::naming::ident(&name)), ty.clone()))),
             "$set" => Some((|| {
                 let (name, ty) = field(self.fields, args)?;
                 let value = args.get(1).ok_or_else(|| Gap::Unsupported("$set arity".into()))?;
                 let value = cx.expr(&value.value, Some(ty))?;
                 let value = cx.coerce(value, ty)?;
-                Ok(V::new(format!("data.{name} = {}", value.owned()), Ty::Unit))
+                Ok(V::new(format!("data.{} = {}", crate::naming::ident(&name), value.owned()), Ty::Unit))
             })()),
             "in_array" => {
                 let [needle, list] = args else { return None };
