@@ -80,6 +80,10 @@ pub fn run(php_app: &Path, rust_app: &Path, cases_file: &Path) -> Result<Vec<Out
                 settings.push(format!("{} => {}", php_string(key), php_string(value)));
             }
             let _ = write!(php_setup, "config(['settings' => [{}]]); ", settings.join(", "));
+            if let Some((zone, _)) = case.settings.get("timezone") {
+                let _ = writeln!(rust_setup, "app::clock::use_time_zone({});", rust_string(zone));
+                let _ = write!(php_setup, "date_default_timezone_set({0}); config(['app.timezone' => {0}]); ", php_string(zone));
+            }
             let mut tables: Vec<&str> = Vec::new();
             for row in &case.rows {
                 if !tables.contains(&row.table.as_str()) {

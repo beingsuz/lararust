@@ -310,6 +310,10 @@ fn setup(php_app: &Path, case: &Case) -> Result<(String, String)> {
         php_settings.push(format!("{} => {}", php_string(key), php_string(value)));
     }
     let _ = write!(php, "config(['settings' => [{}]]); ", php_settings.join(", "));
+    if let Some(zone) = case.settings.get("timezone") {
+        let _ = writeln!(rust, "app::clock::use_time_zone({});", rust_string(zone));
+        let _ = write!(php, "date_default_timezone_set({0}); config(['app.timezone' => {0}]); ", php_string(zone));
+    }
     let mut tables: Vec<&str> = Vec::new();
     for row in &case_rows {
         if !tables.contains(&row.table.as_str()) {
