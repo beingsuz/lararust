@@ -478,7 +478,7 @@ impl Ctx<'_> {
             if auditable {
                 let mut values = Vec::new();
                 for (column, field, ty) in wctx.audit_columns(&model, false)? {
-                    values.push(format!("({}, {})", rust_string(&column), write::raw_value(&rust, &field, &ty, self.probe.decimal_scale(&model, &column))?));
+                    values.push(format!("({}, {})", rust_string(&column), write::raw_value(&rust, &field, &ty, self.probe.stored(&model, &column))?));
                 }
                 lines.push(format!("let old = json_api::values(vec![{}]);", values.join(", ")));
                 lines.push(format!("let id = {rust}.{key_field};"));
@@ -550,7 +550,7 @@ impl Ctx<'_> {
                     let mut original = Vec::new();
                     for (column, field, ty) in wctx.audit_columns(&model, false)? {
                         if input.keys.contains(&column) {
-                            original.push(format!("({}, {})", rust_string(&column), write::raw_value(&rust, &field, &ty, self.probe.decimal_scale(&model, &column))?));
+                            original.push(format!("({}, {})", rust_string(&column), write::raw_value(&rust, &field, &ty, self.probe.stored(&model, &column))?));
                         }
                     }
                     lines.push(format!("let original = vec![{}];", original.join(", ")));

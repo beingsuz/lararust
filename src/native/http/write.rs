@@ -293,18 +293,19 @@ impl Ctx<'_> {
     }
 }
 
-pub fn raw_value(var: &str, field: &str, ty: &Ty, scale: Option<i64>) -> Lowered<String> {
+pub fn raw_value(var: &str, field: &str, ty: &Ty, stored: crate::probe::Stored) -> Lowered<String> {
     let optional = matches!(ty, Ty::Opt(_));
     let place = format!("{var}.{field}");
     let wrap = |w: &str| if optional { format!("{place}.as_ref().map({w}).attribute()") } else { format!("{w}(&{place}).attribute()") };
     Ok(match ty.base() {
         Ty::Timestamp => wrap("json_api::RawTime"),
         Ty::Date => wrap("json_api::RawDate"),
-        Ty::Decimal => match scale {
+        Ty::Decimal => match stored.scale {
             Some(places) if optional => format!("{place}.as_ref().map(|value| json_api::Scaled(value, {places})).attribute()"),
             Some(places) => format!("json_api::Scaled(&{place}, {places}).attribute()"),
             None => wrap("json_api::Number"),
         },
+        Ty::Bool if stored.native_bool => format!("(&{place}).attribute()"),
         Ty::Bool => if optional { format!("{place}.map(json_api::Flag).attribute()") } else { format!("json_api::Flag({place}).attribute()") },
         Ty::Json => wrap("json_api::RawJson"),
         Ty::Int(_) | Ty::Float | Ty::Str | Ty::Uuid => format!("(&{place}).attribute()"),

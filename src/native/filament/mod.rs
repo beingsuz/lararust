@@ -382,8 +382,8 @@ fn audits(php_app: &Path, rust_app: &Path, schema: &super::schema::Schema, resou
                     hooked.push(column.clone());
                 }
             }
-            let scales = columns.iter().filter_map(|(column, _, _)| Some((column.clone(), probe.decimal_scale(&r.model, column)?))).collect();
-            Ok(Some(emit::Audited { morph: model.class.clone(), columns, hooked, scales }))
+            let stored = columns.iter().map(|(column, _, _)| (column.clone(), probe.stored(&r.model, column))).collect();
+            Ok(Some(emit::Audited { morph: model.class.clone(), columns, hooked, stored }))
         })();
         match result {
             Ok(Some(audited)) => {

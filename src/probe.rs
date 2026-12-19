@@ -154,12 +154,26 @@ pub struct Column {
     pub auto_increment: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stored {
+    pub scale: Option<i64>,
+    pub native_bool: bool,
+}
+
+fn decimal_scale(kind: &str) -> Option<i64> {
+    let inner = kind.strip_prefix("decimal(").or_else(|| kind.strip_prefix("numeric("))?;
+    inner.split(')').next()?.split_once(',')?.1.trim().parse().ok()
+}
+
 impl Probe {
-    pub fn decimal_scale(&self, model: &str, column: &str) -> Option<i64> {
+    pub fn stored(&self, model: &str, column: &str) -> Stored {
+        let kind = self.column_kind(model, column).unwrap_or_default();
+        Stored { scale: decimal_scale(kind), native_bool: matches!(kind, "boolean" | "bool") }
+    }
+
+    fn column_kind(&self, model: &str, column: &str) -> Option<&str> {
         let table = &self.models.iter().find(|m| m.short == model)?.table;
-        let kind = &self.schema.iter().find(|t| &t.name == table)?.columns.iter().find(|c| c.name == column)?.kind;
-        let inner = kind.strip_prefix("decimal(").or_else(|| kind.strip_prefix("numeric("))?;
-        inner.split(')').next()?.split_once(',')?.1.trim().parse().ok()
+        Some(&self.schema.iter().find(|t| &t.name == table)?.columns.iter().find(|c| c.name == column)?.kind)
     }
 
     /// Migrate a scratch SQLite database for the app, then run the probe against it.
@@ -231,7 +245,7 @@ mod tests {
     use super::Probe;
 
     #[test]
-    fn decimal_scale_follows_the_probed_column_type() {
+    fn stored_values_follow_the_probed_column_type() {
         let probe: Probe = serde_json::from_value(serde_json::json!({
             "models": [{ "short": "Price", "table": "prices" }],
             "schema": [{ "name": "prices", "columns": [
@@ -239,12 +253,15 @@ mod tests {
                 { "name": "pgsql", "type": "numeric(10, 3)" },
                 { "name": "unsigned", "type": "decimal(8,4) unsigned" },
                 { "name": "sqlite", "type": "numeric" },
+                { "name": "flag", "type": "boolean" },
             ] }],
         }))
         .expect("probe");
-        assert_eq!(probe.decimal_scale("Price", "mysql"), Some(2));
-        assert_eq!(probe.decimal_scale("Price", "pgsql"), Some(3));
-        assert_eq!(probe.decimal_scale("Price", "unsigned"), Some(4));
-        assert_eq!(probe.decimal_scale("Price", "sqlite"), None);
+        assert_eq!(probe.stored("Price", "mysql").scale, Some(2));
+        assert_eq!(probe.stored("Price", "pgsql").scale, Some(3));
+        assert_eq!(probe.stored("Price", "unsigned").scale, Some(4));
+        assert_eq!(probe.stored("Price", "sqlite").scale, None);
+        assert!(probe.stored("Price", "flag").native_bool);
+        assert!(!probe.stored("Price", "sqlite").native_bool);
     }
 }

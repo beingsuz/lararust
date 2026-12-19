@@ -299,8 +299,9 @@ impl<'a> Resources<'a> {
             (Ty::Timestamp, Some("date" | "immutable_date")) => Ok(wrap("DateOf")),
             (Ty::Timestamp | Ty::Date, other) => Err(format!("{} cast {other:?}", base)),
             (Ty::Bool, Some("bool" | "boolean")) => Ok(format!("&{place}")),
+            (Ty::Bool, None) if self.probe.stored(model, name).native_bool => Ok(format!("&{place}")),
             (Ty::Bool, None) => Ok(if optional { format!("{place}.map(Flag)") } else { format!("Flag({place})") }),
-            (Ty::Decimal, None) => Ok(match self.probe.decimal_scale(model, name) {
+            (Ty::Decimal, None) => Ok(match self.probe.stored(model, name).scale {
                 Some(places) if optional => format!("{place}.as_ref().map(|value| Scaled(value, {places}))"),
                 Some(places) => format!("Scaled(&{place}, {places})"),
                 None => wrap("Number"),
