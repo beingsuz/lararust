@@ -16,6 +16,7 @@ mod gate;
 mod migrations;
 mod models_gen;
 mod naming;
+mod native;
 mod php;
 mod phpx;
 mod phpx_diff;
