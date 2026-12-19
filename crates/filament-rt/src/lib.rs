@@ -10,7 +10,7 @@ mod table;
 pub mod wire;
 
 pub use chrome::{Chrome, FilamentServiceProvider, GlobalSearch, Sidebar, Topbar, page};
-pub use form::{Field, Form, Kind, Live, Operation, SelectOption};
+pub use form::{Field, Form, Kind, Live, Number, Operation, SelectOption, php_number};
 pub use notify::{Notification, Notifications, publish, register_icons};
 pub use pages::{CreatePage, EditPage, ListPage, MountedAction};
 pub use panel::{NavItem, NavState, Panel, context_hash};

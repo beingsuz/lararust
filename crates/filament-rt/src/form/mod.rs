@@ -1,7 +1,11 @@
+mod number;
+
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::js;
+
+pub use number::{Number, php_number};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Live {
