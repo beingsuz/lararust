@@ -79,7 +79,7 @@ Put requests in `<php-app>/lararust.cases.json` (or pass `--cases`):
 
 ## Limits
 
-- Recording and gating use SQLite. Apps relying on MySQL/Postgres-only SQL need those queries checked by hand.
+- Recording and gating use SQLite, or the MySQL, MariaDB or Postgres server the PHP app's `.env` selects; on a server they work in scratch databases named `<DB_DATABASE>_<purpose>`, which the database user must be allowed to create and drop.
 - Generated code covers migrations, models, relationships (`BelongsTo`, `HasOne`, `HasMany`, `BelongsToMany`), FormRequest rules, and routes. Controllers, jobs, mail, notifications, policies, and commands go through the agent; anything the generator can't translate is left as a `TODO(lararust)` and listed by `scaffold`.
 - Session-authenticated and CSRF-protected browser flows need user-written cases; generated cases target JSON APIs.
 - Laravel for Rust is in beta, so generated code follows the `laravel-rust` 0.1 APIs. It has been tested against `laravel-rust` 0.1.4.
