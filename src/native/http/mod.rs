@@ -234,7 +234,12 @@ impl Ctx<'_> {
         if let Some(request) = route.params.iter().find(|p| p.kind == "form_request") {
             let fqcn = request.types.first().cloned().unwrap_or_default();
             let guard = guard.ok_or_else(|| Gap::Unsupported("form request authorization without a middleware".into()))?;
-            let authorizer = guard::authorizer(self.schema, self.classes, guard, &fqcn)?;
+            let uri_params: Vec<String> = route.uri.split('/').filter_map(|s| s.strip_prefix('{').and_then(|s| s.strip_suffix('}'))).map(str::to_owned).collect();
+            let routes: Vec<(String, String)> = uri_params
+                .iter()
+                .filter_map(|p| bound.values().find(|(rust, model)| rust == p || snake(model) == *p).map(|(_, m)| (p.clone(), m.clone())))
+                .collect();
+            let authorizer = guard::authorizer(self.schema, self.classes, guard, &fqcn, &routes)?;
             let mut values = Vec::new();
             for prop in &authorizer.props {
                 let Some(Expr::Str(value)) = self.classes.property(&fqcn, prop) else {
@@ -242,12 +247,17 @@ impl Ctx<'_> {
                 };
                 values.push(rust_string(&value));
             }
+            for (param, _) in &authorizer.routes {
+                let (rust, _) = bound.values().zip(bound.keys()).map(|(v, _)| v).find(|(rust, model)| rust == param || snake(model) == *param).cloned().unwrap_or_default();
+                values.push(format!("&{rust}"));
+            }
             uses.insert(format!("crate::http::requests::{}", authorizer.module));
             uses.insert("crate::http::json_api".into());
             lines.push(format!(
-                "json_api::authorized({}::authorize(&api{})?)?;",
+                "json_api::authorized({}::authorize(&api{}){}?)?;",
                 authorizer.module,
-                values.iter().map(|v| format!(", {v}")).collect::<String>()
+                values.iter().map(|v| format!(", {v}")).collect::<String>(),
+                if authorizer.asynchronous { ".await" } else { "" }
             ));
             self.authorizers.entry(authorizer.module.clone()).or_insert(authorizer);
             self.requests.insert(fqcn.clone(), self.classes.lines(&fqcn));

@@ -56,6 +56,8 @@ struct Lower<'a> {
     props: Vec<String>,
     lists: BTreeMap<String, Vec<(String, String)>>,
     uses: Vec<String>,
+    routes: Vec<(String, String)>,
+    used_routes: Vec<(String, String)>,
 }
 
 impl<'a> Lower<'a> {
@@ -71,6 +73,8 @@ impl<'a> Lower<'a> {
             props: Vec::new(),
             lists: BTreeMap::new(),
             uses: Vec::new(),
+            routes: Vec::new(),
+            used_routes: Vec::new(),
         }
     }
 
@@ -188,6 +192,43 @@ impl<'a> Lower<'a> {
                 let a = self.cond(a)?;
                 let b = self.cond(b)?;
                 Ok(Val::new(format!("({a} {op} {b})"), Ty::Bool))
+            }
+            Expr::Method(recv, route, args) if is_this(recv) && route == "route" => {
+                let [Arg { value: Expr::Str(param), .. }] = args.as_slice() else {
+                    return Err(Gap::Unsupported("route() without a parameter name".into()));
+                };
+                let (_, model) = self
+                    .routes
+                    .iter()
+                    .find(|(p, _)| p == param)
+                    .cloned()
+                    .ok_or_else(|| Gap::Unbound(format!("route parameter {param}")))?;
+                if !self.used_routes.iter().any(|(p, _)| p == param) {
+                    self.used_routes.push((param.clone(), model.clone()));
+                }
+                Ok(Val::new(ident(param), Ty::Model(model)))
+            }
+            Expr::Binary(op, a, b) if op == "instanceof" => {
+                let v = self.expr(a)?;
+                match (&v.ty, &**b) {
+                    (Ty::Model(m), Expr::Name(class)) if php::short(class) == m => Ok(Val::new("true", Ty::Bool)),
+                    _ => Err(Gap::Untyped("instanceof on an untyped value".into())),
+                }
+            }
+            Expr::Call(name, args) if name == "config" => match args.as_slice() {
+                [Arg { value: Expr::Str(key), .. }, Arg { value: Expr::Bool(default), .. }] if key.starts_with("settings.") => Ok(Val::new(
+                    format!("crate::settings::flag({}).await?.unwrap_or({default})", rust_string(&key["settings.".len()..])),
+                    Ty::Bool,
+                )),
+                _ => Err(Gap::Unbound("config() other than a boolean setting".into())),
+            },
+            Expr::Binary(op, a, b) if (op == "!==" || op == "===") && matches!(&**b, Expr::ClassConst(..)) => {
+                let Expr::ClassConst(class, name) = &**b else { unreachable!() };
+                let info = self.schema.model(php::short(class)).ok_or_else(|| Gap::Unbound(class.clone()))?;
+                let (_, value) = info.consts.get(name).ok_or_else(|| Gap::Unbound(format!("{class}::{name}")))?;
+                let text = value.trim_matches('"').to_owned();
+                let swapped = Expr::Binary(op.clone(), a.clone(), Box::new(Expr::Str(text)));
+                self.expr(&swapped)
             }
             Expr::Binary(op, a, b) if op == "!==" || op == "===" => {
                 let left = self.expr(a)?;
@@ -532,25 +573,28 @@ pub fn middleware(schema: &Schema, classes: &Classes, fqcn: &str) -> Lowered<Gua
 pub struct Authorizer {
     pub module: String,
     pub props: Vec<String>,
+    pub routes: Vec<(String, String)>,
+    pub asynchronous: bool,
     pub code: String,
     pub php_lines: usize,
 }
 
-pub fn authorizer(schema: &Schema, classes: &Classes, guard: &Guard, fqcn: &str) -> Lowered<Authorizer> {
-    let chain = classes.chain(fqcn);
+pub fn authorizer(schema: &Schema, classes: &Classes, guard: &Guard, fqcn: &str, routes: &[(String, String)]) -> Lowered<Authorizer> {
     let (owner, authorize) = classes.method(fqcn, "authorize").ok_or_else(|| Gap::Unbound(format!("{fqcn}::authorize")))?;
-    let _ = chain;
     let module = snake(php::short(&owner));
-    let mut code = String::new();
+    let mut fns: Vec<(String, Vec<String>, String)> = Vec::new();
+    let mut needs: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut php_lines = 0;
     let mut props = Vec::new();
-    let mut helpers = vec![("authorize".to_owned(), authorize)];
+    let mut route_params: Vec<(String, String)> = Vec::new();
+    let mut helpers = vec![("authorize".to_owned(), owner.clone(), authorize)];
     let mut done = Vec::new();
-    while let Some((name, method)) = helpers.pop() {
+    while let Some((name, class, method)) = helpers.pop() {
         if done.contains(&name) {
             continue;
         }
         let mut lower = Lower::new(schema, Some(guard));
+        lower.routes = routes.to_vec();
         let mut params = vec!["api: &crate::http::middleware::".to_owned() + &guard.module + "::" + &guard.name];
         for p in &method.params {
             if p.ty.as_deref() != Some("string") {
@@ -559,40 +603,185 @@ pub fn authorizer(schema: &Schema, classes: &Classes, guard: &Guard, fqcn: &str)
             lower.vars.insert(p.name.clone(), Val::new(ident(&p.name), Ty::StrRef));
             params.push(format!("{}: &str", ident(&p.name)));
         }
-        let [Stmt::Return(Some(value))] = method.body.as_slice() else {
-            return Err(Gap::Unsupported(format!("{name} is more than one return")));
-        };
-        let value = match value {
-            Expr::Method(recv, callee, args) if is_this(recv) => {
-                let (_, helper) = classes.method(fqcn, callee).ok_or_else(|| Gap::Unbound(format!("{fqcn}::{callee}")))?;
-                helpers.push((callee.clone(), helper));
-                let mut lowered = vec!["api".to_owned()];
-                for arg in args {
-                    let v = lower.expr(&arg.value)?;
-                    lowered.push(if v.ty == Ty::Str { format!("&{}", v.code) } else { v.code });
+        let mut body = Vec::new();
+        let last = method.body.len().saturating_sub(1);
+        for (i, stmt) in method.body.iter().enumerate() {
+            match stmt {
+                Stmt::Return(Some(value)) if i == last => {
+                    let v = call_or_expr(&mut lower, classes, &class, value, &mut helpers)?;
+                    if v.ty != Ty::Bool {
+                        return Err(Gap::Untyped(format!("{name} returns {}", v.ty)));
+                    }
+                    body.push(format!("Ok({})", v.code));
                 }
-                Val::new(format!("{}({})?", snake(callee), lowered.join(", ")), Ty::Bool)
+                Stmt::If(arms, None) if arms.len() == 1 => {
+                    let (condition, then) = &arms[0];
+                    let [Stmt::Return(Some(Expr::Bool(result)))] = then.as_slice() else {
+                        return Err(Gap::Unsupported(format!("{name} if statement shape")));
+                    };
+                    let c = call_or_expr(&mut lower, classes, &class, condition, &mut helpers)?;
+                    if c.ty != Ty::Bool {
+                        return Err(Gap::Untyped(format!("{name} condition {}", c.ty)));
+                    }
+                    body.push(format!("if {} {{\n            return Ok({result});\n        }}", strip_parens(&c.code)));
+                }
+                Stmt::Expr(Expr::Assign(target, value)) => {
+                    let Expr::Var(var) = &**target else {
+                        return Err(Gap::Unsupported(format!("{name} assignment target")));
+                    };
+                    let v = lower.expr(value)?;
+                    if v.code != ident(var) {
+                        body.push(format!("let {} = {};", ident(var), v.code));
+                    }
+                    lower.vars.insert(var.clone(), Val::new(ident(var), v.ty));
+                }
+                _ => return Err(Gap::Unsupported(format!("{name} statement shape"))),
             }
-            other => lower.expr(other)?,
-        };
-        if value.ty != Ty::Bool {
-            return Err(Gap::Untyped(format!("{name} returns {}", value.ty)));
         }
+        let mut own = Vec::new();
         for prop in &lower.props {
             if !props.contains(prop) {
                 props.push(prop.clone());
             }
-            params.push(format!("{}: &str", ident(prop)));
+            own.push(format!("prop:{prop}"));
         }
-        let body = value.code.strip_suffix('?').map(str::to_owned).unwrap_or(format!("Ok({})", value.code));
-        let vis = if name == "authorize" { "pub " } else { "" };
-        let _ = write!(code, "\n    {vis}fn {}({}) -> laravel::Result<bool> {{\n        {body}\n    }}\n", snake(&name), params.join(", "));
+        for (param, model) in &lower.used_routes {
+            if !route_params.iter().any(|(p, _)| p == param) {
+                route_params.push((param.clone(), model.clone()));
+            }
+            own.push(format!("route:{param}"));
+        }
+        needs.insert(snake(&name.replace("::", "_")), own);
+        fns.push((snake(&name.replace("::", "_")), params, body.join("\n        ")));
         php_lines += method.lines;
         done.push(name);
     }
+    let mut asynchronous: Vec<String> = fns.iter().filter(|(_, _, b)| b.contains(".await")).map(|(n, _, _)| n.clone()).collect();
+    loop {
+        let more: Vec<String> = fns
+            .iter()
+            .filter(|(n, _, b)| !asynchronous.contains(n) && asynchronous.iter().any(|a| b.contains(&format!("__CALL_{a}__"))))
+            .map(|(n, _, _)| n.clone())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        asynchronous.extend(more);
+    }
+    loop {
+        let mut changed = false;
+        for (name, _, body) in &fns {
+            let inherited: Vec<String> = fns
+                .iter()
+                .filter(|(callee, _, _)| body.contains(&format!("__CALL_{callee}__")))
+                .flat_map(|(callee, _, _)| needs.get(callee).cloned().unwrap_or_default())
+                .collect();
+            let entry = needs.entry(name.clone()).or_default();
+            for need in inherited {
+                if !entry.contains(&need) {
+                    entry.push(need);
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let order = |list: &[String]| -> Vec<String> {
+        let mut out: Vec<String> = props.iter().map(|p| format!("prop:{p}")).filter(|n| list.contains(n)).collect();
+        out.extend(route_params.iter().map(|(p, _)| format!("route:{p}")).filter(|n| list.contains(n)));
+        out
+    };
+    let shared = |list: &[String]| -> (Vec<String>, String) {
+        let mut params = Vec::new();
+        let mut args = String::new();
+        for need in order(list) {
+            if let Some(prop) = need.strip_prefix("prop:") {
+                params.push(format!("{}: &str", ident(prop)));
+                let _ = write!(args, ", {}", ident(prop));
+            } else if let Some(param) = need.strip_prefix("route:") {
+                let model = route_params.iter().find(|(p, _)| p == param).map(|(_, m)| m.clone()).unwrap_or_default();
+                params.push(format!("{}: &crate::models::{model}", ident(param)));
+                let _ = write!(args, ", {}", ident(param));
+            }
+        }
+        (params, args)
+    };
+    let fns: Vec<(String, Vec<String>, String)> = fns
+        .into_iter()
+        .map(|(name, mut params, body)| {
+            params.extend(shared(needs.get(&name).map(Vec::as_slice).unwrap_or_default()).0);
+            (name, params, body)
+        })
+        .collect();
+    let mut code = String::new();
+    for (name, params, body) in &fns {
+        let mut body = body.clone();
+        for (callee, _, _) in &fns {
+            let marker = format!("__CALL_{callee}__");
+            let awaited = if asynchronous.contains(callee) { ".await" } else { "" };
+            let shared_args = shared(needs.get(callee).map(Vec::as_slice).unwrap_or_default()).1;
+            while let Some(start) = body.find(&marker) {
+                let end = body[start..].find("__END__").map(|e| start + e).unwrap_or(start);
+                let args = body[start + marker.len()..end].to_owned();
+                body.replace_range(start..end + "__END__".len(), &format!("{callee}({args}{shared_args}){awaited}?"));
+            }
+        }
+        let body = body.replace("!true || ", "").replace("true && ", "");
+        let body = match body.rsplit_once("\n        ") {
+            Some((head, last)) if last.starts_with("Ok(") && last.ends_with("?)") && last.matches('?').count() == 1 => format!("{head}\n        {}", &last[3..last.len() - 2]),
+            None if body.starts_with("Ok(") && body.ends_with("?)") && body.matches('?').count() == 1 => body[3..body.len() - 2].to_owned(),
+            _ => body,
+        };
+        let vis = if name == "authorize" { "pub " } else { "" };
+        let kw = if asynchronous.contains(name) { "async fn" } else { "fn" };
+        let _ = write!(code, "\n    {vis}{kw} {name}({}) -> laravel::Result<bool> {{\n        {body}\n    }}\n", params.join(", "));
+    }
     let code = format!("pub mod {module} {{{code}}}\n");
     let php_lines = php_lines.max(classes.lines(&owner));
-    Ok(Authorizer { module, props, code, php_lines })
+    let asynchronous = asynchronous.iter().any(|a| a == "authorize");
+    Ok(Authorizer { module, props, routes: route_params, asynchronous, code, php_lines })
+}
+
+fn call_or_expr(lower: &mut Lower<'_>, classes: &Classes, class: &str, e: &Expr, helpers: &mut Vec<(String, String, Method)>) -> Lowered<Val> {
+    match e {
+        Expr::Method(recv, callee, args) if is_this(recv) && !matches!(callee.as_str(), "route" | "input" | "exists") => {
+            let (owner, helper) = classes.method(class, callee).ok_or_else(|| Gap::Unbound(format!("{class}::{callee}")))?;
+            helpers.push((callee.clone(), owner, helper));
+            let mut lowered = vec!["api".to_owned()];
+            for arg in args {
+                let v = lower.expr(&arg.value)?;
+                lowered.push(if v.ty == Ty::Str { format!("&{}", v.code) } else { v.code });
+            }
+            Ok(Val::new(format!("__CALL_{}__{}__END__", snake(callee), lowered.join(", ")), Ty::Bool))
+        }
+        Expr::Static(parent, callee, args) if parent == "parent" && args.is_empty() => {
+            let parent_class = classes.load(class).and_then(|c| c.extends.as_deref().map(|e| php::resolve(&c, e))).ok_or_else(|| Gap::Unbound(format!("parent of {class}")))?;
+            let (owner, helper) = classes.method(&parent_class, callee).ok_or_else(|| Gap::Unbound(format!("{parent_class}::{callee}")))?;
+            let name = format!("parent::{callee}");
+            helpers.push((name.clone(), owner, helper));
+            Ok(Val::new(format!("__CALL_{}__api__END__", snake(&name.replace("::", "_"))), Ty::Bool))
+        }
+        Expr::Unary(op, inner) if op == "!" => {
+            let v = call_or_expr(lower, classes, class, inner, helpers)?;
+            Ok(Val::new(format!("!{}", v.code), Ty::Bool))
+        }
+        Expr::Binary(op, a, b) if op == "||" || op == "&&" => {
+            let a = call_or_expr(lower, classes, class, a, helpers)?;
+            let b = call_or_expr(lower, classes, class, b, helpers)?;
+            Ok(Val::new(format!("({} {op} {})", a.code, b.code), Ty::Bool))
+        }
+        other => {
+            let v = lower.expr(other)?;
+            if let Ty::Opt(inner) = &v.ty
+                && **inner == Ty::Json
+            {
+                return Ok(Val::new(format!("crate::http::json_api::truthy(&{})", v.code), Ty::Bool));
+            }
+            Ok(v)
+        }
+    }
 }
 
 pub struct Helper {
