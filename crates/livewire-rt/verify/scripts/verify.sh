@@ -64,7 +64,7 @@ build() {
     fi
     sh "$here/overlay.sh" "$work/rust"
     mkdir -p "$work/rust/storage/framework/sessions"
-    sed -i "s#^APP_NAME=.*#APP_NAME=Paymenter#; s#^APP_URL=.*#APP_URL=http://127.0.0.1:$rust_port#; s#^DATABASE_URL=.*#DATABASE_URL=sqlite://$work/rust.sqlite?mode=rwc#; s#^LARAVEL_PHP_URL=.*#LARAVEL_PHP_URL=http://127.0.0.1:$backend_port#; s#^LARAVEL_PHP_PATH=.*#LARAVEL_PHP_PATH=$work/backend#; s#^CACHE_STORE=.*#CACHE_STORE=memory#" "$work/rust/.env"
+    sed -i "s#^APP_NAME=.*#APP_NAME=Paymenter#; s#^APP_URL=.*#APP_URL=http://127.0.0.1:$rust_port#; s#^DATABASE_URL=.*#DATABASE_URL=sqlite://$work/rust.sqlite?mode=rwc#; s#^LARAVEL_PHP_URL=.*#LARAVEL_PHP_URL=http://127.0.0.1:$backend_port#; s#^LARAVEL_PHP_PATH=.*#LARAVEL_PHP_PATH=$work/backend#; s#^CACHE_STORE=.*#CACHE_STORE=memory#; s#^QUEUE_CONNECTION=.*#QUEUE_CONNECTION=sync#" "$work/rust/.env"
     (cd "$work/rust" && CARGO_TARGET_DIR="$work/target" cargo build 2>&1 | grep -E "^(warning|error)" -A7 | tee "$work/build.txt")
     ! grep -q "^error" "$work/build.txt"
     if grep -q "^LOST " "$work/expect.txt"; then
@@ -154,7 +154,7 @@ shop() {
 }
 
 client() {
-    flow client.js "select id, user_id, currency_code, status from invoices where id > 23 order by id; select invoice_id, price, quantity, description, reference_type from invoice_items where invoice_id > 23 order by id; select user_id, currency_code, amount from credits order by id; select id, status from tickets order by id; select ticket_id, user_id, message from ticket_messages order by id; select a.ticket_message_id, a.filename, a.mime_type, a.filesize from ticket_message_attachments a order by a.id;" "$verify/db/client.sql"
+    flow client.js "select id, user_id, currency_code, status from invoices where id > 23 order by id; select invoice_id, price, quantity, description, reference_type from invoice_items where invoice_id > 23 order by id; select user_id, currency_code, amount from credits order by id; select id, status from tickets order by id; select ticket_id, user_id, message from ticket_messages order by id; select a.ticket_message_id, a.filename, a.mime_type, a.filesize from ticket_message_attachments a order by a.id; select service_id, type, reason from service_cancellations order by id; select id, status from services order by id;" "$verify/db/client.sql"
     for side in php:php/storage/app rust:rust/storage/app/private; do
         for f in $(sqlite3 "$work/${side%%:*}.sqlite" "select path from ticket_message_attachments order by id"); do sha1sum < "$work/${side#*:}/$f"; done > "$work/client-${side%%:*}.sha"
     done

@@ -24,11 +24,27 @@ const strip = s => s.split(base).join('').split(encodeURIComponent(base)).join('
   const record = async (step, extra = {}) => out.push({ step, url: strip(page.url()), main: (await text('main')).replace(/\b\d+ seconds? ago\b/g, 'seconds ago'), ...extra });
 
   try {
+  await page.goto(base + '/'); await settle();
+  await record('home as guest');
   await page.goto(base + '/login'); await settle();
   await page.fill('#email', 'alice@example.test'); await page.fill('#password', 'secret123');
   await Promise.all([page.waitForURL(u => !String(u).endsWith('/login'), { timeout: 10000 }), page.click('button[type=submit]')]);
   await settle();
 
+  await record('dashboard widgets');
+  await Promise.all([page.waitForURL(u => /\/tickets\/\d+$/.test(String(u)), { timeout: 10000 }), page.click('main a[href*="/tickets/"]:not([href$="/create"])')]);
+  await settle();
+  await record('ticket widget link');
+  await page.goto(base + '/'); await settle();
+  await record('home signed in');
+  for (const status of ['active', 'cancelled', 'bogus']) {
+    await page.goto(base + '/services?status=' + status); await settle();
+    await record('services ' + status);
+  }
+  await page.goto(base + '/tickets'); await settle();
+  await Promise.all([page.waitForURL(u => /\/tickets\/\d+$/.test(String(u)), { timeout: 10000 }), page.click('main a[href*="/tickets/"]:not([href$="/create"])')]);
+  await settle();
+  await record('tickets list link');
   await page.goto(base + '/account/credits'); await settle();
   await record('credits page', { amount: await page.inputValue('#amount'), gateway: await page.inputValue('#gateway') });
   await type('#amount', '');
@@ -84,6 +100,26 @@ const strip = s => s.split(base).join('').split(encodeURIComponent(base)).join('
   await Promise.all([page.waitForURL(u => /\/tickets\/\d+$/.test(String(u)), { timeout: 10000 }), page.click('form[wire\\:submit\\.prevent=create] button[type=submit]')]);
   await settle();
   await record('ticket created');
+
+  await page.goto(base + '/dashboard'); await settle();
+  await Promise.all([page.waitForURL(u => /\/services\/\d+$/.test(String(u)), { timeout: 10000 }), page.click('main a[href*="/services/"]')]);
+  await settle();
+  await record('service widget link');
+  await act('button[wire\\:click="$set(\'showCancel\', true)"]');
+  await record('service cancel form', { type: await page.inputValue('#type') });
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.click('[wire\\:click=cancelService]'); await page.waitForTimeout(800);
+  await record('service cancel dismissed');
+  page.once('dialog', dialog => dialog.accept());
+  await act('[wire\\:click=cancelService]');
+  await record('service cancel without reason');
+  await page.selectOption('#type', 'immediate'); await page.waitForTimeout(300);
+  await record('service cancel immediate warning');
+  await page.fill('#reason', 'Moving elsewhere');
+  page.once('dialog', dialog => dialog.accept());
+  await Promise.all([page.waitForURL(u => /\/services\/\d+$/.test(String(u)), { timeout: 10000 }), page.click('[wire\\:click=cancelService]')]);
+  await settle();
+  await record('service cancelled');
   } catch (e) {
     out.push({ step: 'failed', error: String(e).split('\n')[0], url: strip(page.url()), main: await text('main') });
   }
