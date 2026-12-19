@@ -82,6 +82,8 @@ def scrub(s):
 
 def norm_html(s):
     s = scrub(s)
+    for component in set(re.findall(r'wire:id="([^"]+)"', s)):
+        s = s.replace(component, "I")
     s = re.sub(r'wire:snapshot="[^"]*"', 'wire:snapshot="S"', s)
     s = re.sub(r'wire:effects="[^"]*"', 'wire:effects="E"', s)
     s = re.sub(r'wire:id="[^"]*"', 'wire:id="I"', s)
@@ -89,6 +91,8 @@ def norm_html(s):
     s = re.sub(r"Livewire\.find\('[A-Za-z0-9]{20}'\)", "Livewire.find('I')", s)
     s = re.sub(r'\s+', ' ', s)
     s = re.sub(r'> <', '><', s)
+    s = re.sub(r' />', '/>', s)
+    s = re.sub(r'(<[^<>]*?) +>', r'\1>', s)
     return s.strip()
 
 def upload(c, index, prop, files, multiple=True):
