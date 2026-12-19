@@ -471,7 +471,8 @@ impl Env<'_> {
                 Ok(Out::op(format!("{}|date({}{zone})", base.wrapped(), string(&pattern)), T::Str))
             }
             (T::Time | T::Date, "longAbsoluteDiffForHumans") if args.is_empty() => Ok(Out::op(format!("{}|absolute_for_humans", base.wrapped()), T::Str)),
-            (T::Time | T::Date, "diffForHumans") if args.is_empty() => Ok(Out::op(format!("{}|for_humans", base.wrapped()), T::Str)),
+            (T::Time, "diffForHumans") if args.is_empty() => Ok(Out::op(format!("{}|for_humans|carbon_relative", base.wrapped()), T::Str)),
+            (T::Date, "diffForHumans") if args.is_empty() => Ok(Out::op(format!("{}|for_humans", base.wrapped()), T::Str)),
             (T::Time, "toDateString") => Ok(Out::op(format!("{}|date(\"%Y-%m-%d\", tz=app_tz())", base.wrapped()), T::Str)),
             (T::List(inner), "where") => {
                 let T::Model(model, node) = inner.base().clone() else { return Err(Gap::Untyped("->where() on a list of values".into())) };

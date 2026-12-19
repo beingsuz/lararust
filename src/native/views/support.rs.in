@@ -64,6 +64,7 @@ pub fn configure(views: &mut ViewConfig, config: &Config) {
             if value.is_safe() { Value::from_safe_string(text) } else { Value::from(text) }
         });
         environment.add_filter("ucfirst", |text: &str| crate::support::ucfirst(text));
+        environment.add_filter("carbon_relative", |text: String| if text == "just now" { "0 seconds ago".to_owned() } else { text });
         environment.add_filter("preg_replace", |text: &str, pattern: &str, replacement: &str| -> Result<String, Error> {
             let regex = regex::Regex::new(pattern).map_err(|e| Error::new(ErrorKind::InvalidOperation, e.to_string()))?;
             Ok(regex.replace_all(text, replacement).into_owned())
