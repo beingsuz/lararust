@@ -1336,6 +1336,7 @@ fn lower_method(
             (None, Some(input)) => Ty::Opt(Box::new(Ty::Model(input.clone()))),
             (Some(declared), _) if param_ty(Some(declared), &info.name).is_err() => {
                 let ty = classes::declared_ty(schema, info, declared)
+                    .map(|ty| cart::sentinel::declared(declared, ty))
                     .ok_or_else(|| Gap::Unbound(format!("parameter type {declared}")))?;
                 match ty {
                     Ty::Str => Ty::StrRef,

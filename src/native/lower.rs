@@ -915,6 +915,9 @@ impl<'a> Ctx<'a> {
         };
         match op {
             "??" => {
+                if let Some(done) = super::cart::sentinel::coalesce_assign(self, target, value) {
+                    return done.map(|v| vec![format!("{};", v.code)]);
+                }
                 let Ty::Opt(inner) = place.ty.clone() else {
                     return Err(Gap::Untyped(format!("??= on {}", place.ty)));
                 };
@@ -1350,6 +1353,9 @@ impl<'a> Ctx<'a> {
             return v;
         }
         if let Some(v) = super::pricing::intercept(self, e, want) {
+            return v;
+        }
+        if let Some(v) = super::cart::intercept(self, e, want) {
             return v;
         }
         if let Some(v) = super::events::intercept(self, e, want) {
@@ -3446,6 +3452,7 @@ impl<'a> Ctx<'a> {
                 Ok(V::new(format!("Some({})", inner_v.owned()), to.clone()))
             }
             (Ty::Opt(a), Ty::Opt(b)) if **a == Ty::StrRef && **b == Ty::Str => Ok(V::new(v.owned(), to.clone())),
+            (Ty::Opt(_), Ty::Opt(b)) if **b == v.ty => Ok(V::new(format!("Some({})", v.owned()), to.clone())),
             (Ty::Json, Ty::Map(..) | Ty::List(_)) => {
                 self.fallible = true;
                 Ok(V::new(format!("serde_json::from_value::<{to}>({}.clone())?", v.wrapped()), to.clone()))
