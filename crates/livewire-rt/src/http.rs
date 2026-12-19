@@ -189,18 +189,108 @@ const FOREIGN_UPDATE_LIMIT: usize = 16 * 1024 * 1024;
 pub async fn forward_foreign_updates<R: Registry>(request: Request, next: laravel::http::Next) -> laravel::Result<Response> {
     let Some(fallback) = FALLBACK.get() else { return Ok(next.run(request).await) };
     if *request.method() != laravel::axum::http::Method::POST || request.uri().path() != config::get().update_uri {
-        return Ok(next.run(request).await);
+        return Ok(Box::pin(next.run(request)).await);
     }
+    Box::pin(route_batch::<R>(fallback, request, next)).await
+}
+
+async fn route_batch<R: Registry>(fallback: &Arc<FallbackFn>, request: Request, next: laravel::http::Next) -> laravel::Result<Response> {
     let (parts, body) = request.into_http().into_parts();
     let body = laravel::axum::body::to_bytes(body, FOREIGN_UPDATE_LIMIT).await.map_err(|_| laravel::abort(413))?;
-    let foreign = serde_json::from_slice::<UpdatePayload>(&body).is_ok_and(|payload| {
-        !payload.components.is_empty() && payload.components.iter().all(|c| component_name(&c.snapshot).is_some_and(|name| !R::knows(&name)))
-    });
-    let request = laravel::axum::http::Request::from_parts(parts, laravel::axum::body::Body::from(body));
-    if foreign {
-        return fallback(request).await;
+    let foreign: Vec<bool> = serde_json::from_slice::<UpdatePayload>(&body)
+        .map(|payload| payload.components.iter().map(|c| component_name(&c.snapshot).is_some_and(|name| !R::knows(&name))).collect())
+        .unwrap_or_default();
+    if !foreign.contains(&true) {
+        return Ok(next.run(Request::from_http(laravel::axum::http::Request::from_parts(parts, laravel::axum::body::Body::from(body)))).await);
     }
-    Ok(next.run(Request::from_http(request)).await)
+    if !foreign.contains(&false) {
+        return fallback(laravel::axum::http::Request::from_parts(parts, laravel::axum::body::Body::from(body))).await;
+    }
+    split_batch(fallback, parts, &body, &foreign, next).await
+}
+
+async fn split_batch(fallback: &Arc<FallbackFn>, parts: laravel::axum::http::request::Parts, body: &[u8], foreign: &[bool], next: laravel::http::Next) -> laravel::Result<Response> {
+    use laravel::axum::http::header::{CONTENT_LENGTH, COOKIE, SET_COOKIE};
+    let mut raw: Map<String, Value> = serde_json::from_slice(body).map_err(|_| laravel::abort(404))?;
+    let Some(Value::Array(components)) = raw.remove("components") else { return Err(laravel::abort(404)) };
+    let mut parts = parts;
+    parts.headers.remove(CONTENT_LENGTH);
+    let mut next = Some(next);
+    let mut cookies = Vec::new();
+    let mut answers: [Option<Value>; 2] = [None, None];
+    let php_first = foreign.first().copied().unwrap_or(true);
+    for php in [php_first, !php_first] {
+        let mut part = raw.clone();
+        let picked = components.iter().zip(foreign).filter(|(_, f)| **f == php).map(|(c, _)| c.clone()).collect();
+        part.insert("components".into(), Value::Array(picked));
+        let request = laravel::axum::http::Request::from_parts(parts.clone(), laravel::axum::body::Body::from(serde_json::to_vec(&part).unwrap_or_default()));
+        let response = match (php, next.take()) {
+            (true, taken) => {
+                next = taken;
+                fallback(request).await?
+            }
+            (false, Some(next)) => next.run(Request::from_http(request)).await,
+            (false, None) => return Err(laravel::abort(500)),
+        };
+        let response = response.into_http();
+        let set: Vec<_> = response.headers().get_all(SET_COOKIE).iter().cloned().collect();
+        if response.status() != StatusCode::OK {
+            let (mut head, body) = response.into_parts();
+            let own: Vec<_> = head.headers.get_all(SET_COOKIE).iter().cloned().collect();
+            head.headers.remove(SET_COOKIE);
+            for cookie in cookies.into_iter().chain(own) {
+                head.headers.append(SET_COOKIE, cookie);
+            }
+            return Ok(Response::from_http(laravel::axum::http::Response::from_parts(head, body)));
+        }
+        let bytes = laravel::axum::body::to_bytes(response.into_body(), usize::MAX).await.map_err(|_| laravel::abort(502))?;
+        answers[usize::from(!php)] = Some(serde_json::from_slice(&bytes).map_err(|_| laravel::abort(502))?);
+        let jar = parts.headers.get_all(COOKIE).iter().filter_map(|v| v.to_str().ok()).collect::<Vec<_>>().join("; ");
+        let (jar, xsrf) = relay_cookies(&jar, set.iter().filter_map(|v| v.to_str().ok()));
+        parts.headers.remove(COOKIE);
+        if let Ok(value) = jar.parse() {
+            parts.headers.insert(COOKIE, value);
+        }
+        if let Some(token) = xsrf.and_then(|t| t.parse().ok()) {
+            raw.remove("_token");
+            parts.headers.remove("x-csrf-token");
+            parts.headers.insert("x-xsrf-token", token);
+        }
+        cookies.extend(set);
+    }
+    let list = |answer: &Option<Value>, key: &str| answer.as_ref().and_then(|a| a.get(key)).and_then(Value::as_array).cloned().unwrap_or_default();
+    let (mut php_components, mut rust_components) = (list(&answers[0], "components").into_iter(), list(&answers[1], "components").into_iter());
+    let merged: Vec<Value> = foreign.iter().filter_map(|f| if *f { php_components.next() } else { rust_components.next() }).collect();
+    let mut assets = list(&answers[0], "assets");
+    assets.extend(list(&answers[1], "assets"));
+    let mut response = Json(json!({"components": merged, "assets": assets})).into_response();
+    for cookie in cookies {
+        response.headers_mut().append(SET_COOKIE, cookie);
+    }
+    Ok(response)
+}
+
+fn relay_cookies<'a>(jar: &str, set: impl Iterator<Item = &'a str>) -> (String, Option<String>) {
+    let mut pairs: Vec<(String, String)> = jar
+        .split(';')
+        .filter_map(|pair| pair.trim().split_once('='))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+    let mut xsrf = None;
+    for cookie in set {
+        let mut attributes = cookie.split(';');
+        let Some((name, value)) = attributes.next().and_then(|pair| pair.trim().split_once('=')) else { continue };
+        let expired = attributes.any(|a| a.trim().split_once('=').is_some_and(|(k, v)| k.eq_ignore_ascii_case("max-age") && v.trim().parse::<i64>().is_ok_and(|age| age <= 0)));
+        pairs.retain(|(existing, _)| existing != name);
+        if expired {
+            continue;
+        }
+        if name == "XSRF-TOKEN" {
+            xsrf = Some(form_urlencoded::parse(format!("v={value}").as_bytes()).next().map(|(_, v)| v.into_owned()).unwrap_or_default());
+        }
+        pairs.push((name.to_owned(), value.to_owned()));
+    }
+    (pairs.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "), xsrf)
 }
 
 pub fn endpoint_prefix(app_key: &str) -> String {
@@ -365,5 +455,20 @@ impl<R: Registry> ServiceProvider for LivewireServiceProvider<R> {
             environment.add_function("livewire_scripts", scripts);
             environment.add_function("livewire_unsupported", unsupported);
         });
+    }
+}
+
+#[cfg(test)]
+mod relay_tests {
+    use super::relay_cookies;
+
+    #[test]
+    fn replaces_rotated_cookies_and_drops_forgotten_ones() {
+        let (jar, xsrf) = relay_cookies(
+            "paymenter_session=old; XSRF-TOKEN=a; theme=dark; remember=x",
+            ["paymenter_session=new; expires=Sat, 19 Dec 2026 16:03:37 GMT; Max-Age=7200; path=/; httponly", "XSRF-TOKEN=b%3D; Max-Age=7200; path=/", "remember=deleted; Max-Age=0; path=/"].into_iter(),
+        );
+        assert_eq!(jar, "theme=dark; paymenter_session=new; XSRF-TOKEN=b%3D");
+        assert_eq!(xsrf.as_deref(), Some("b="));
     }
 }
