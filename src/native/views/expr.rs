@@ -345,6 +345,7 @@ impl Env<'_> {
                 let jinja = Self::var_name(name);
                 self.scopes.iter().any(|s| s.contains_key(&jinja)) || self.tree.roots.contains_key(&jinja)
             }
+            Expr::Index(..) => false,
             _ => true,
         };
         Ok(if local && !self.mixed_vars {

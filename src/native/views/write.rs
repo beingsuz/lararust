@@ -51,6 +51,7 @@ pub(super) fn write(rust_app: &Path, php_app: &Path, outputs: &BTreeMap<String, 
     add_module(rust_app, "views")?;
     configure_app(rust_app)?;
     dependencies(rust_app)?;
+    copy_theme_builds(php_app, rust_app)?;
     let notes = write_lang(php_app, rust_app)?;
     report.notes.extend(notes);
     Ok(())
@@ -162,4 +163,27 @@ fn flatten(prefix: &str, items: &[(Option<Expr>, Expr)], out: &mut BTreeMap<Stri
             _ => notes.push(format!("translation {full} is not a literal string")),
         }
     }
+}
+
+fn copy_theme_builds(php_app: &Path, rust_app: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(php_app.join("public")).into_iter().flatten().flatten() {
+        let dir = entry.path();
+        if dir.join("manifest.json").is_file() {
+            copy_dir(&dir, &rust_app.join("public").join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            copy_dir(&path, &to.join(entry.file_name()))?;
+        } else {
+            std::fs::copy(&path, to.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
 }

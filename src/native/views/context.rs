@@ -434,9 +434,16 @@ pub fn emit_ambient(tree: &Tree, schema: &Schema) -> Result<String, Gap> {
         "    pub path: String,".to_owned(),
         "    pub url: String,".to_owned(),
         "    pub full_url: String,".to_owned(),
+        "    pub csrf_token: Option<String>,".to_owned(),
     ];
     let mut lets = Vec::new();
-    let mut inits = vec!["route_name".to_owned(), "path".to_owned(), "url".to_owned(), "full_url".to_owned()];
+    let mut inits = vec![
+        "route_name".to_owned(),
+        "path".to_owned(),
+        "url".to_owned(),
+        "full_url".to_owned(),
+        "csrf_token: session.map(|s| s.token())".to_owned(),
+    ];
     if let Some(&root) = tree.roots.get("ambient") {
         for (key, &id) in &tree.nodes[root].children {
             let node = &tree.nodes[id];

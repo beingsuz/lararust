@@ -1,4 +1,5 @@
 mod blade;
+mod callers;
 mod component;
 pub mod check;
 mod context;
@@ -135,6 +136,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let mut outputs: BTreeMap<String, String> = BTreeMap::new();
     let mut contexts = String::new();
     let mut ambient = Tree::default();
+    let callers = callers::view_data(php_app, schema);
     let accept = |closure: Closure, root: &str, kind: &str, report: &mut Report, outputs: &mut BTreeMap<String, String>, contexts: &mut String, ambient: &mut Tree| {
         if let Some(&id) = closure.tree.roots.get("ambient") {
             context::merge(&closure.tree, id, ambient, None, "ambient");
@@ -204,7 +206,11 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         if !matches!(kind.as_str(), "page" | "layout" | "extension view") || view.starts_with("notifications.") {
             continue;
         }
-        match convert_root(lib, schema, sigs, std::slice::from_ref(view), &BTreeMap::new(), &BTreeSet::new(), BTreeMap::new(), false, &facts) {
+        let roots = match callers.get(view) {
+            Some(Ok(roots)) => roots.clone(),
+            _ => BTreeMap::new(),
+        };
+        match convert_root(lib, schema, sigs, std::slice::from_ref(view), &roots, &BTreeSet::new(), BTreeMap::new(), false, &facts) {
             Ok(closure) => {
                 accept(closure, view, kind, &mut report, &mut outputs, &mut contexts, &mut ambient);
             }
@@ -246,6 +252,9 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             }
             Err(gap) => report.files.push(Outcome { view: view.clone(), kind: kind.clone(), result: Err(gap) }),
         }
+    }
+    for (view, text) in &lib.jinja {
+        outputs.entry(view.clone()).or_insert_with(|| text.clone());
     }
     match context::emit_ambient(&ambient, schema) {
         Ok(code) => contexts.push_str(&code),

@@ -60,7 +60,14 @@ pub fn discover(php_app: &Path) -> Discovered {
 fn icons(php_app: &Path, lib: &Library) -> BTreeMap<String, String> {
     let dir = php_app.join("vendor/andreiio/blade-remix-icon/resources/svg");
     let mut out = BTreeMap::new();
-    let navigation = std::fs::read_to_string(php_app.join("app/Classes/Navigation.php")).unwrap_or_default().replace("'ri-", "<x-ri-");
+    let navigation_source = std::fs::read_to_string(php_app.join("app/Classes/Navigation.php")).unwrap_or_default();
+    let mut navigation = String::new();
+    for (i, _) in navigation_source.match_indices("'ri-") {
+        let name: String = navigation_source[i + 4..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+        for suffix in ["", "-fill", "-line"] {
+            navigation.push_str(&format!("<x-ri-{name}{suffix} "));
+        }
+    }
     let sources = lib.files.keys().chain(lib.sources.keys()).filter_map(|view| lib.source(view)).chain(std::iter::once(navigation));
     for source in sources {
         for (i, _) in source.match_indices("<x-ri-") {
@@ -71,7 +78,7 @@ fn icons(php_app: &Path, lib: &Library) -> BTreeMap<String, String> {
             }
             if let Ok(svg) = std::fs::read_to_string(dir.join(format!("{name}.svg"))) {
                 let svg = convert::raw_text(svg.trim_end());
-                out.insert(key, svg.replacen("<svg", "<svg{% if attrs %} {{ attrs }}{% endif %}", 1));
+                out.insert(key, svg.replacen("<svg", "<svg{% if attrs %} {{ attrs|attributes_html }}{% endif %}", 1));
             }
         }
     }
