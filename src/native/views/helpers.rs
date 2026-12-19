@@ -114,6 +114,18 @@ impl Env<'_> {
                 }
                 Ok(Out::new(format!("trans({})", call.join(", ")), T::Str))
             }
+            "gettype" => {
+                let v = arg(self, 0)?;
+                let name = match v.ty.base() {
+                    T::List(_) | T::Map(_) => "array",
+                    T::Str | T::Html => "string",
+                    T::Int => "integer",
+                    T::Float => "double",
+                    T::Bool => "boolean",
+                    other => return Err(Gap::Untyped(format!("gettype() of {other:?}"))),
+                };
+                Ok(Out::new(string(name), T::Str))
+            }
             "trans_choice" => {
                 let line = arg(self, 0)?;
                 let count = arg(self, 1)?;

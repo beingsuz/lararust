@@ -541,7 +541,7 @@ pub fn emit_ambient(tree: &Tree, schema: &Schema) -> Result<String, Gap> {
     Ok(code)
 }
 
-fn route_key(info: &super::super::schema::ModelInfo, key: &super::super::ast::Expr) -> Result<String, Gap> {
+pub(crate) fn route_key(info: &super::super::schema::ModelInfo, key: &super::super::ast::Expr) -> Result<String, Gap> {
     use super::super::ast::Expr;
     use super::super::ty::Ty;
     let column = |e: &Expr| match e {
