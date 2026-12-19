@@ -993,6 +993,9 @@ impl<'a> Ctx<'a> {
                 let Some(Arg { value: Expr::Str(key), .. }) = args.first() else {
                     return Err(Gap::Untyped("config() with a computed key".into()));
                 };
+                if let Some(name) = key.strip_prefix("settings.") {
+                    return self.setting(name, args.get(1).map(|a| &a.value));
+                }
                 let (code, ty) = bind::config(key).ok_or_else(|| Gap::Unbound(format!("config('{key}')")))?;
                 Ok(V::op(code, ty))
             }
@@ -1097,6 +1100,36 @@ impl<'a> Ctx<'a> {
             }
             _ => Err(Gap::Unbound(format!("{name}()"))),
         }
+    }
+
+    fn setting(&mut self, name: &str, default: Option<&Expr>) -> Lowered<V> {
+        let kind = self
+            .schema
+            .settings
+            .get(name)
+            .ok_or_else(|| Gap::Unbound(format!("setting {name} without a definition")))?;
+        let (accessor, inner) = match kind.as_str() {
+            "boolean" => ("flag", Ty::Bool),
+            "" | "string" | "text" => ("text", Ty::Str),
+            other => return Err(Gap::Unbound(format!("setting {name} of database type {other}"))),
+        };
+        self.is_async = true;
+        let read = format!("crate::settings::{accessor}({}).await?", rust_string(name));
+        let Some(default) = default else {
+            return Ok(V::new(read, Ty::Opt(Box::new(inner))));
+        };
+        let opt = Ty::Opt(Box::new(inner.clone()));
+        let fallback = self.expr(default, Some(&inner))?;
+        if fallback.ty == opt {
+            return Ok(V::new(format!("{read}.or({})", fallback.code), opt));
+        }
+        let fallback = self.coerce(fallback, &inner)?;
+        let code = if inner.is_copy() {
+            format!("{read}.unwrap_or({})", fallback.code)
+        } else {
+            format!("{read}.unwrap_or_else(|| {})", fallback.owned())
+        };
+        Ok(V::new(code, inner))
     }
 
     fn in_array(&mut self, needle: &Expr, list: &Expr) -> Lowered<V> {

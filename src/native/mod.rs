@@ -68,6 +68,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let mut schema = Schema::build(&probe, &tables);
     schema.enums = enums;
     schema.classes = app_classes(php_app);
+    schema.settings = setting_definitions(php_app);
+    write_settings(&schema, rust_app)?;
     let mut report = Report::default();
     write_enums(&schema, rust_app, &mut report)?;
     let mut classes = BTreeMap::new();
@@ -152,6 +154,101 @@ fn app_classes(php_app: &Path) -> BTreeMap<String, String> {
     classes
 }
 
+fn setting_definitions(php_app: &Path) -> BTreeMap<String, String> {
+    fn walk(e: &Expr, out: &mut BTreeMap<String, String>) {
+        match e {
+            Expr::Array(items) => {
+                let field = |key: &str| {
+                    items.iter().find_map(|(k, v)| match (k, v) {
+                        (Some(Expr::Str(k)), Expr::Str(v)) if k == key => Some(v.clone()),
+                        _ => None,
+                    })
+                };
+                if let Some(name) = field("name") {
+                    out.insert(name, field("database_type").unwrap_or_default());
+                }
+                for (_, v) in items {
+                    walk(v, out);
+                }
+            }
+            Expr::Ternary(_, then, otherwise) => {
+                if let Some(then) = then {
+                    walk(then, out);
+                }
+                walk(otherwise, out);
+            }
+            _ => {}
+        }
+    }
+    fn stmts(body: &[Stmt], out: &mut BTreeMap<String, String>) {
+        for stmt in body {
+            match stmt {
+                Stmt::Expr(Expr::Assign(_, e)) => walk(e, out),
+                Stmt::Return(Some(e)) | Stmt::Expr(e) => walk(e, out),
+                Stmt::If(arms, otherwise) => {
+                    for (_, b) in arms {
+                        stmts(b, out);
+                    }
+                    if let Some(b) = otherwise {
+                        stmts(b, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    let Ok(source) = std::fs::read_to_string(php_app.join("app/Classes/Settings.php")) else { return out };
+    let Some(class) = ast::parse_class(&source) else { return out };
+    for method in class.methods.iter().filter(|m| m.name == "settings") {
+        stmts(&method.body, &mut out);
+    }
+    out
+}
+
+const SETTINGS_RS: &str = "use crate::models::Setting;
+
+async fn value(key: &str) -> laravel::Result<Option<String>> {
+    let Some(setting) = Setting::query()
+        .filter(Setting::key.eq(key) & Setting::settingable_type.is_null())
+        .first()
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(match setting.value {
+        Some(value) if setting.encrypted => laravel::crypt::decrypt_string(&value).ok(),
+        value => value,
+    })
+}
+
+pub async fn text(key: &str) -> laravel::Result<Option<String>> {
+    value(key).await
+}
+
+pub async fn flag(key: &str) -> laravel::Result<Option<bool>> {
+    Ok(value(key).await?.map(|v| !v.is_empty() && v != \"0\"))
+}
+";
+
+fn write_settings(schema: &Schema, rust_app: &Path) -> Result<()> {
+    if schema.settings.is_empty() || !schema.models.contains_key("Setting") {
+        return Ok(());
+    }
+    std::fs::write(rust_app.join("src/settings.rs"), SETTINGS_RS)?;
+    add_module(rust_app, "settings")
+}
+
+fn add_module(rust_app: &Path, module: &str) -> Result<()> {
+    let lib = rust_app.join("src/lib.rs");
+    let code = std::fs::read_to_string(&lib)?;
+    let line = format!("pub mod {module};");
+    if !code.lines().any(|l| l.trim() == line) {
+        std::fs::write(&lib, format!("{line}\n{code}"))?;
+    }
+    Ok(())
+}
+
 fn write_enums(schema: &Schema, rust_app: &Path, report: &mut Report) -> Result<()> {
     if schema.enums.is_empty() {
         return Ok(());
@@ -180,12 +277,7 @@ fn write_enums(schema: &Schema, rust_app: &Path, report: &mut Report) -> Result<
         report.enums += 1;
     }
     std::fs::write(dir.join("mod.rs"), format!("{mods}\n{exports}"))?;
-    let lib = rust_app.join("src/lib.rs");
-    let lib_code = std::fs::read_to_string(&lib)?;
-    if !lib_code.lines().any(|l| l.trim() == "pub mod enums;") {
-        std::fs::write(&lib, format!("pub mod enums;\n{lib_code}"))?;
-    }
-    Ok(())
+    add_module(rust_app, "enums")
 }
 
 fn const_value(e: &Expr) -> Option<(Ty, String)> {
