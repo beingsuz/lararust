@@ -368,5 +368,68 @@
     }
    ]
   ]
+ ],
+ "synths": [
+  [
+   "get",
+   "/probe/synths"
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "later",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "discount",
+     "params": []
+    }
+   ]
+  ],
+  [
+   "update",
+   0,
+   {
+    "status": "failed"
+   },
+   []
+  ],
+  [
+   "update",
+   0,
+   {
+    "maybe": ""
+   },
+   []
+  ],
+  [
+   "update",
+   0,
+   {
+    "when": "2026-01-02 05:06:07"
+   },
+   []
+  ],
+  [
+   "update",
+   0,
+   {},
+   [
+    {
+     "method": "$refresh",
+     "params": []
+    }
+   ]
+  ]
  ]
 }

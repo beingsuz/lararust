@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::components::{page, paymenter, probes};
+use crate::components::{page, paymenter, probes, synths};
 
 pub async fn counter(request: Request) -> laravel::Result<Response> {
     page::<probes::Counter>(request, "probe.layout").await
@@ -53,4 +53,8 @@ pub async fn password_reset(Params(token): Params<String>, request: Request) -> 
 
 pub async fn record(request: Request) -> laravel::Result<Response> {
     page::<probes::Record>(request, "probe.layout").await
+}
+
+pub async fn synths(request: Request) -> laravel::Result<Response> {
+    page::<synths::Synths>(request, "probe.layout").await
 }

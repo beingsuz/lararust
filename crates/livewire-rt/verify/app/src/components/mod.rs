@@ -1,5 +1,6 @@
 pub mod paymenter;
 pub mod probes;
+pub mod synths;
 
 use laravel::prelude::*;
 use laravel::view::Html;
@@ -13,6 +14,7 @@ livewire::components! {
         probes::Child,
         probes::Pager,
         probes::Record,
+        synths::Synths,
         paymenter::Login,
         paymenter::Account,
         paymenter::InvoicesIndex,

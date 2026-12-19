@@ -1,6 +1,7 @@
-import html, json, re, sys, urllib.request, http.cookiejar
+import html, json, os, re, sys, urllib.request, http.cookiejar
 
-PHP, RUST = "http://127.0.0.1:8211", "http://127.0.0.1:8212"
+PHP = os.environ.get("LW_PHP", "http://127.0.0.1:8211")
+RUST = os.environ.get("LW_RUST", "http://127.0.0.1:8212")
 
 class Client:
     def __init__(self, base):
