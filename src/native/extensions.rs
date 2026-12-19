@@ -1,0 +1,1075 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::Path;
+
+use anyhow::Result;
+
+use super::ast::{self, Arg, Body, Class, Closure, Expr, Part, Stmt};
+use super::lower::{Gap, Receiver, Signature, method_name};
+use super::schema::{ModelInfo, Schema};
+use super::ty::Ty;
+use crate::naming::{ident, rust_string, snake};
+
+pub const HELPER: &str = "ExtensionHelper";
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Kind {
+    Gateway,
+    Server,
+}
+
+impl Kind {
+    pub fn dir(self) -> &'static str {
+        match self {
+            Kind::Gateway => "extensions/Gateways",
+            Kind::Server => "extensions/Servers",
+        }
+    }
+
+    pub fn any(self) -> &'static str {
+        match self {
+            Kind::Gateway => "AnyGateway",
+            Kind::Server => "AnyServer",
+        }
+    }
+
+    fn trait_name(self) -> &'static str {
+        match self {
+            Kind::Gateway => "GatewayExtension",
+            Kind::Server => "ServerExtension",
+        }
+    }
+
+    fn functions(self) -> &'static str {
+        match self {
+            Kind::Gateway => "GatewayFunction",
+            Kind::Server => "ServerFunction",
+        }
+    }
+
+    fn model(self) -> &'static str {
+        match self {
+            Kind::Gateway => "Gateway",
+            Kind::Server => "Server",
+        }
+    }
+
+    fn module(self) -> &'static str {
+        match self {
+            Kind::Gateway => "gateways",
+            Kind::Server => "servers",
+        }
+    }
+}
+
+pub struct Field {
+    pub php: String,
+    pub rust: String,
+    pub ty: Ty,
+    pub default: Option<String>,
+}
+
+pub struct Ext {
+    pub kind: Kind,
+    pub php: String,
+    pub name: String,
+    pub module: String,
+    pub class: Class,
+    pub fields: Vec<Field>,
+    pub config_lines: usize,
+    pub skipped: Vec<(String, Gap)>,
+}
+
+impl Ext {
+    pub fn config_name(&self) -> String {
+        format!("{}Config", self.name)
+    }
+}
+
+pub struct Spec {
+    pub php: &'static str,
+    pub params: Vec<(&'static str, Ty)>,
+    pub ret: Ty,
+    pub is_async: bool,
+    pub base: bool,
+}
+
+fn model(name: &str) -> Ty {
+    Ty::Model(name.to_owned())
+}
+
+fn map() -> Ty {
+    Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str))
+}
+
+pub fn specs(kind: Kind) -> Vec<Spec> {
+    let spec = |php, params, ret, is_async, base| Spec { php, params, ret, is_async, base };
+    match kind {
+        Kind::Gateway => vec![
+            spec("pay", vec![("invoice", model("Invoice")), ("total", Ty::Float)], Ty::Str, true, true),
+            spec("supportsBillingAgreements", vec![], Ty::Bool, false, true),
+            spec("createBillingAgreement", vec![("user", model("User"))], Ty::Str, true, true),
+            spec("cancelBillingAgreement", vec![("billingAgreement", model("BillingAgreement"))], Ty::Bool, true, true),
+            spec(
+                "charge",
+                vec![("invoice", model("Invoice")), ("total", Ty::Float), ("billingAgreement", model("BillingAgreement"))],
+                Ty::Bool,
+                true,
+                true,
+            ),
+            spec("supportsRefunds", vec![], Ty::Bool, false, true),
+            spec("refund", vec![("transaction", model("InvoiceTransaction")), ("amount", Ty::Float)], Ty::Bool, true, true),
+            spec("cancelSubscription", vec![("service", model("Service"))], Ty::Bool, true, false),
+        ],
+        Kind::Server => {
+            let lifecycle = |php| spec(php, vec![("service", model("Service")), ("settings", map()), ("properties", map())], Ty::Bool, true, false);
+            vec![
+                spec("testConfig", vec![], Ty::Opt(Box::new(Ty::Str)), true, false),
+                lifecycle("createServer"),
+                lifecycle("suspendServer"),
+                lifecycle("unsuspendServer"),
+                lifecycle("terminateServer"),
+                lifecycle("upgradeServer"),
+                spec(
+                    "getActions",
+                    vec![("service", model("Service")), ("settings", map()), ("properties", map())],
+                    Ty::List(Box::new(model("ServerAction"))),
+                    true,
+                    false,
+                ),
+            ]
+        }
+    }
+}
+
+pub fn struct_name(php: &str) -> String {
+    php.split('_')
+        .map(|part| {
+            if part.chars().all(|c| !c.is_lowercase()) {
+                let lower = part.to_lowercase();
+                let mut chars = lower.chars();
+                chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+            } else {
+                part.to_owned()
+            }
+        })
+        .collect()
+}
+
+pub fn load(php_app: &Path) -> Vec<Ext> {
+    let mut out = Vec::new();
+    for kind in [Kind::Gateway, Kind::Server] {
+        let Ok(entries) = std::fs::read_dir(php_app.join(kind.dir())) else { continue };
+        let mut dirs: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        dirs.sort();
+        for dir in dirs {
+            let Some(php) = dir.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+            let Ok(source) = std::fs::read_to_string(dir.join(format!("{php}.php"))) else { continue };
+            let Some(class) = ast::parse_class(&source) else { continue };
+            let name = struct_name(&php);
+            let (fields, config_lines) = config_fields(&class);
+            out.push(Ext { kind, module: snake(&name), php, name, class, fields, config_lines, skipped: Vec::new() });
+        }
+    }
+    out
+}
+
+fn config_fields(class: &Class) -> (Vec<Field>, usize) {
+    let Some(method) = class.methods.iter().find(|m| m.name == "getConfig") else { return (Vec::new(), 0) };
+    let Some(Stmt::Return(Some(Expr::Array(items)))) = method.body.last() else { return (Vec::new(), 0) };
+    let mut fields = Vec::new();
+    for (_, item) in items {
+        let Expr::Array(entries) = item else { continue };
+        let get = |key: &str| {
+            entries.iter().find_map(|(k, v)| match k {
+                Some(Expr::Str(k)) if k == key => Some(v.clone()),
+                _ => None,
+            })
+        };
+        let Some(Expr::Str(php)) = get("name") else { continue };
+        let kind = match get("type") {
+            Some(Expr::Str(t)) => t,
+            _ => "text".into(),
+        };
+        let required = matches!(get("required"), Some(Expr::Bool(true)));
+        let default = match get("default") {
+            Some(Expr::Str(d)) => Some(d),
+            _ => None,
+        };
+        let ty = match kind.as_str() {
+            "checkbox" | "toggle" => Ty::Bool,
+            _ if required || default.is_some() => Ty::Str,
+            _ => Ty::Opt(Box::new(Ty::Str)),
+        };
+        fields.push(Field { rust: ident(&php), php, ty, default });
+    }
+    (fields, method.lines)
+}
+
+pub fn register(schema: &mut Schema, exts: &[Ext]) {
+    for kind in [Kind::Gateway, Kind::Server] {
+        schema.by_fqcn.insert(kind.any().into(), kind.any().into());
+        let info = ModelInfo { name: kind.any().into(), dir: "extensions".into(), ..Default::default() };
+        schema.models.insert(info.name.clone(), info);
+    }
+    let mut action = ModelInfo { name: "ServerAction".into(), dir: "extensions".into(), plain: true, ..Default::default() };
+    for (php, ty) in [("type", Ty::Str), ("label", Ty::Str), ("function", Ty::Opt(Box::new(Ty::Str))), ("url", Ty::Opt(Box::new(Ty::Str)))] {
+        action.fields.insert(php.into(), (ident(php), ty));
+    }
+    schema.models.insert(action.name.clone(), action);
+    for ext in exts {
+        let mut config = ModelInfo { name: ext.config_name(), dir: "extensions".into(), plain: true, ..Default::default() };
+        for f in &ext.fields {
+            config.fields.insert(f.php.clone(), (f.rust.clone(), f.ty.clone()));
+        }
+        schema.models.insert(config.name.clone(), config);
+        let mut info = ModelInfo { name: ext.name.clone(), dir: ext.kind.dir().into(), ..Default::default() };
+        info.fields.insert("config".into(), ("config".into(), Ty::Model(ext.config_name())));
+        for method in &ext.class.methods {
+            info.declared.insert(method.name.clone());
+        }
+        schema.by_fqcn.insert(format!("{}\\{}", ext.class.namespace, ext.class.name), ext.name.clone());
+        schema.models.insert(ext.name.clone(), info);
+    }
+}
+
+pub fn seed() -> BTreeMap<String, Signature> {
+    let mut out = BTreeMap::new();
+    for kind in [Kind::Gateway, Kind::Server] {
+        out.insert(
+            format!("{}::load", kind.any()),
+            Signature {
+                name: "load".into(),
+                is_async: true,
+                receiver: Receiver::None,
+                params: vec![(snake(kind.model()), model(kind.model()))],
+                php_params: vec![snake(kind.model())],
+                defaults: vec![None],
+                owned: vec![false],
+                ambient: false,
+                ambient_request: false,
+                fallible: true,
+                ret: model(kind.any()),
+            },
+        );
+        for spec in specs(kind) {
+            out.insert(
+                format!("{}::{}", kind.any(), spec.php),
+                Signature {
+                    name: method_name(spec.php),
+                    is_async: spec.is_async,
+                    receiver: Receiver::Ref,
+                    params: spec.params.iter().map(|(n, t)| (ident(n), t.clone())).collect(),
+                    php_params: spec.params.iter().map(|(n, _)| (*n).to_owned()).collect(),
+                    defaults: spec.params.iter().map(|_| None).collect(),
+                    owned: spec.params.iter().map(|(_, t)| matches!(t, Ty::Map(..))).collect(),
+                    ambient: false,
+                    ambient_request: false,
+                    fallible: spec.is_async,
+                    ret: spec.ret.clone(),
+                },
+            );
+        }
+    }
+    out
+}
+
+fn map_expr(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Expr {
+    if let Some(done) = f(e) {
+        return done;
+    }
+    let args = |args: &[Arg], f: &mut dyn FnMut(&Expr) -> Option<Expr>| -> Vec<Arg> {
+        args.iter().map(|a| Arg { name: a.name.clone(), value: map_expr(&a.value, f) }).collect()
+    };
+    let b = |e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>| Box::new(map_expr(e, f));
+    match e {
+        Expr::Prop(r, n, s) => Expr::Prop(b(r, f), n.clone(), *s),
+        Expr::Call(n, a) => Expr::Call(n.clone(), args(a, f)),
+        Expr::Method(r, n, a) => {
+            let r = b(r, f);
+            Expr::Method(r, n.clone(), args(a, f))
+        }
+        Expr::Static(c, n, a) => Expr::Static(c.clone(), n.clone(), args(a, f)),
+        Expr::New(c, a) => Expr::New(c.clone(), args(a, f)),
+        Expr::Interp(parts) => Expr::Interp(
+            parts
+                .iter()
+                .map(|p| match p {
+                    Part::Expr(e) => Part::Expr(map_expr(e, f)),
+                    other => other.clone(),
+                })
+                .collect(),
+        ),
+        Expr::Array(items) => Expr::Array(items.iter().map(|(k, v)| (k.as_ref().map(|k| map_expr(k, f)), map_expr(v, f))).collect()),
+        Expr::Binary(o, l, r) => {
+            let l = b(l, f);
+            Expr::Binary(o.clone(), l, b(r, f))
+        }
+        Expr::Unary(o, i) => Expr::Unary(o.clone(), b(i, f)),
+        Expr::Ternary(c, t, o) => {
+            let c = b(c, f);
+            let t = t.as_ref().map(|t| b(t, f));
+            Expr::Ternary(c, t, b(o, f))
+        }
+        Expr::Cast(t, i) => Expr::Cast(t.clone(), b(i, f)),
+        Expr::Closure(c) => Expr::Closure(Closure {
+            params: c.params.clone(),
+            body: match &c.body {
+                Body::Expr(e) => Body::Expr(b(e, f)),
+                Body::Block(s) => Body::Block(map_stmts(s, f)),
+            },
+        }),
+        Expr::Assign(l, r) => {
+            let l = b(l, f);
+            Expr::Assign(l, b(r, f))
+        }
+        Expr::AssignOp(o, l, r) => {
+            let l = b(l, f);
+            Expr::AssignOp(o.clone(), l, b(r, f))
+        }
+        Expr::Index(base, k) => {
+            let base = b(base, f);
+            Expr::Index(base, k.as_ref().map(|k| b(k, f)))
+        }
+        Expr::Throw(i) => Expr::Throw(b(i, f)),
+        Expr::Match(s, arms, d) => {
+            let s = b(s, f);
+            let arms = arms.iter().map(|(c, v)| (c.iter().map(|c| map_expr(c, f)).collect(), map_expr(v, f))).collect();
+            Expr::Match(s, arms, d.as_ref().map(|d| b(d, f)))
+        }
+        other => other.clone(),
+    }
+}
+
+pub fn map_stmts(stmts: &[Stmt], f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Vec<Stmt> {
+    stmts
+        .iter()
+        .map(|s| match s {
+            Stmt::Return(e) => Stmt::Return(e.as_ref().map(|e| map_expr(e, f))),
+            Stmt::Expr(e) => Stmt::Expr(map_expr(e, f)),
+            Stmt::If(arms, o) => Stmt::If(
+                arms.iter().map(|(c, b)| (map_expr(c, f), map_stmts(b, f))).collect(),
+                o.as_ref().map(|o| map_stmts(o, f)),
+            ),
+            Stmt::Try(b, c) => Stmt::Try(map_stmts(b, f), c.iter().map(|(t, v, b)| (t.clone(), v.clone(), map_stmts(b, f))).collect()),
+            Stmt::Foreach(e, k, v, b) => Stmt::Foreach(map_expr(e, f), k.clone(), v.clone(), map_stmts(b, f)),
+            other => other.clone(),
+        })
+        .collect()
+}
+
+fn is_this(e: &Expr) -> bool {
+    matches!(e, Expr::Var(v) if v == "this")
+}
+
+fn owner_of<'e>(e: &'e Expr, prop: &str) -> Option<&'e Expr> {
+    match e {
+        Expr::Prop(owner, name, _) if name == prop => Some(owner),
+        _ => None,
+    }
+}
+
+fn load_call(args: &[Arg]) -> Option<Expr> {
+    let [Arg { value: Expr::Str(kind), .. }, name, settings] = args else { return None };
+    let owner = owner_of(&name.value, "extension")?;
+    let same = owner_of(&settings.value, "settings").is_some_and(|o| format!("{o:?}") == format!("{owner:?}"));
+    let any = match kind.as_str() {
+        "gateway" => Kind::Gateway.any(),
+        "server" => Kind::Server.any(),
+        _ => return None,
+    };
+    same.then(|| Expr::Static(any.into(), "load".into(), vec![Arg { name: None, value: owner.clone() }]))
+}
+
+fn scoped(class: &str, method: &str, args: &[Arg]) -> Option<Expr> {
+    let short = class.trim_start_matches('\\').rsplit('\\').next().unwrap_or(class);
+    let kind = match short {
+        "Gateway" => "gateway",
+        "Server" => "server",
+        _ => return None,
+    };
+    let filter = Expr::Static(short.into(), "where".into(), vec![
+        Arg { name: None, value: Expr::Str("type".into()) },
+        Arg { name: None, value: Expr::Str(kind.into()) },
+    ]);
+    match (method, args) {
+        ("all", []) => Some(Expr::Method(Box::new(filter), "get".into(), Vec::new())),
+        ("with", [Arg { value: Expr::Str(_), .. }]) => Some(filter),
+        ("where" | "first" | "get", _) => Some(Expr::Method(Box::new(filter), method.into(), args.to_vec())),
+        _ => None,
+    }
+}
+
+fn helper_rewrite(e: &Expr) -> Option<Expr> {
+    match e {
+        Expr::Static(class, method, args) if class == "self" && method == "getExtension" => load_call(args),
+        Expr::Method(recv, method, args) if method == "get" && args.is_empty() => match &**recv {
+            Expr::Static(class, with, wargs) if with == "with" => scoped(class, with, wargs).map(|f| Expr::Method(Box::new(f), "get".into(), Vec::new())),
+            _ => None,
+        },
+        Expr::Static(class, method, args) => scoped(class, method, args),
+        _ => None,
+    }
+}
+
+fn specialize(class: &mut Class, method: &str, param: usize) -> BTreeSet<String> {
+    let Some(template) = class.methods.iter().find(|m| m.name == method).cloned() else { return BTreeSet::new() };
+    let Some(var) = template.params.get(param).map(|p| p.name.clone()) else { return BTreeSet::new() };
+    let mut literals = BTreeSet::new();
+    let mut rename = |e: &Expr| match e {
+        Expr::Static(c, m, args) if c == "self" && m == method => match args.get(param).map(|a| &a.value) {
+            Some(Expr::Str(lit)) => {
+                literals.insert(lit.clone());
+                let mut rest = args.clone();
+                rest.remove(param);
+                Some(Expr::Static(c.clone(), format!("{method}{}", super::classes::studly(lit)), rest))
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    for m in class.methods.iter_mut() {
+        m.body = map_stmts(&m.body, &mut rename);
+    }
+    for lit in &literals {
+        let mut copy = template.clone();
+        copy.name = format!("{method}{}", super::classes::studly(lit));
+        copy.params.remove(param);
+        let mut subst = |e: &Expr| matches!(e, Expr::Var(v) if *v == var).then(|| Expr::Str(lit.clone()));
+        copy.body = map_stmts(&copy.body, &mut subst);
+        class.methods.push(copy);
+    }
+    class.methods.retain(|m| m.name != method);
+    literals
+}
+
+pub struct HelperPlan {
+    pub replaced: Vec<(String, String)>,
+    pub notes: Vec<String>,
+}
+
+pub fn adjust_helper(class: &mut Class, info: &mut ModelInfo) -> HelperPlan {
+    let mut replaced = Vec::new();
+    let mut notes = Vec::new();
+    let removed = [
+        ("getExtension", "the AnyGateway/AnyServer registry (from_config, load)"),
+        ("hasFunction", "AnyGateway::has / AnyServer::has over GatewayFunction/ServerFunction"),
+        ("settingsToArray", "crate::extensions::settings_map"),
+    ];
+    for (name, how) in removed {
+        if class.methods.iter().any(|m| m.name == name) {
+            replaced.push((name.to_owned(), how.to_owned()));
+        }
+    }
+    class.methods.retain(|m| !removed.iter().any(|(n, _)| *n == m.name));
+    for m in class.methods.iter_mut() {
+        m.body = map_stmts(&m.body, &mut helper_rewrite);
+        let before = m.body.len();
+        m.body.retain(|s| !matches!(s, Stmt::Expr(Expr::Static(c, n, _)) if c == "self" && n == "recordAudit"));
+        if m.body.len() != before {
+            notes.push(format!("{HELPER}::{} does not write the OwenIt audit row (no binding for AuditCustom)", m.name));
+        }
+    }
+    for m in class.methods.iter_mut() {
+        m.body = guard_throws(&m.body);
+    }
+    let specialized = specialize(class, "checkServer", 1);
+    if !specialized.is_empty() {
+        notes.push(format!("{HELPER}::checkServer is specialized per action ({})", specialized.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    let hints = [
+        ("pay", 0, "Gateway"),
+        ("pay", 1, "Invoice"),
+        ("createBillingAgreement", 0, "User"),
+        ("createBillingAgreement", 1, "Gateway"),
+    ];
+    for (method, index, model_name) in hints {
+        info.param_hints.insert(format!("{method}:{index}"), model(model_name));
+    }
+    for m in &class.methods {
+        info.declared.insert(m.name.clone());
+    }
+    HelperPlan { replaced, notes }
+}
+
+pub fn helper_intercept(name: &str, args: &[Arg]) -> Option<(&'static str, Kind, Option<String>)> {
+    match (name, args) {
+        ("hasFunction", [_, Arg { value: Expr::Str(function), .. }]) => {
+            let gateway = specs(Kind::Gateway).into_iter().find(|s| s.php == function);
+            let server = specs(Kind::Server).into_iter().find(|s| s.php == function);
+            match (gateway, server) {
+                (Some(spec), _) if spec.base => Some(("base", Kind::Gateway, None)),
+                (Some(spec), _) => Some(("has", Kind::Gateway, Some(super::classes::studly(spec.php)))),
+                (_, Some(spec)) => Some(("has", Kind::Server, Some(super::classes::studly(spec.php)))),
+                _ => None,
+            }
+        }
+        ("settingsToArray", [_]) => Some(("settings", Kind::Server, None)),
+        _ => None,
+    }
+}
+
+pub fn ty_code(ty: &Ty) -> String {
+    match ty {
+        Ty::Model(m) => format!("&{m}"),
+        Ty::Map(..) => "indexmap::IndexMap<String, String>".into(),
+        other => other.to_string(),
+    }
+}
+
+fn ret_code(spec: &Spec) -> String {
+    if spec.is_async { format!("laravel::Result<{}>", spec.ret) } else { spec.ret.to_string() }
+}
+
+fn header(spec: &Spec, unused: bool) -> String {
+    let mut params = vec!["&self".to_owned()];
+    for (n, t) in &spec.params {
+        params.push(format!("{}{}: {}", if unused { "_" } else { "" }, ident(n), ty_code(t)));
+    }
+    let asyncness = if spec.is_async { "async " } else { "" };
+    format!("{asyncness}fn {}({}) -> {}", method_name(spec.php), params.join(", "), ret_code(spec))
+}
+
+fn default_body(spec: &Spec) -> String {
+    match (&spec.ret, spec.is_async) {
+        (_, false) => "false".into(),
+        _ if spec.base => "Err(laravel::Error::msg(\"Not implemented\"))".into(),
+        _ => "Err(laravel::Error::msg(\"Function not found\"))".into(),
+    }
+}
+
+fn models_used(kind: Kind) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for spec in specs(kind) {
+        for (_, t) in &spec.params {
+            if let Ty::Model(m) = t {
+                out.insert(m.clone());
+            }
+        }
+    }
+    out
+}
+
+pub fn runtime(exts: &[&Ext]) -> String {
+    let mut code = String::new();
+    let mut models: BTreeSet<String> = ["Setting".to_owned()].into();
+    for kind in [Kind::Gateway, Kind::Server] {
+        models.extend(models_used(kind));
+        models.insert(kind.model().into());
+    }
+    code.push_str("use laravel::model::MorphRelation as _;\n");
+    for m in &models {
+        let _ = writeln!(code, "use crate::models::{m};");
+    }
+    code.push('\n');
+    for kind in [Kind::Gateway, Kind::Server] {
+        let _ = writeln!(code, "mod {};", kind.module());
+    }
+    code.push('\n');
+    for kind in [Kind::Gateway, Kind::Server] {
+        let _ = writeln!(code, "pub use {}::*;", kind.module());
+    }
+    code.push_str(
+        "\n#[derive(Clone, Debug, Default, serde::Serialize)]\npub struct ServerAction {\n    pub r#type: String,\n    pub label: String,\n    #[serde(skip_serializing_if = \"Option::is_none\")]\n    pub function: Option<String>,\n    #[serde(skip_serializing_if = \"Option::is_none\")]\n    pub url: Option<String>,\n}\n\n",
+    );
+    code.push_str(
+        "pub fn settings_map(settings: &[Setting]) -> indexmap::IndexMap<String, String> {\n    settings\n        .iter()\n        .filter_map(|setting| {\n            let value = setting.value.clone()?;\n            let value = if setting.encrypted { laravel::crypt::decrypt_string(&value).ok()? } else { value };\n            Some((setting.key.clone(), value))\n        })\n        .collect()\n}\n\n",
+    );
+    code.push_str("pub fn flag(map: &indexmap::IndexMap<String, String>, key: &str) -> bool {\n    map.get(key).is_some_and(|v| !v.is_empty() && v != \"0\")\n}\n");
+    for kind in [Kind::Gateway, Kind::Server] {
+        let members: Vec<&&Ext> = exts.iter().filter(|e| e.kind == kind).collect();
+        let specs = specs(kind);
+        let functions: Vec<&Spec> = specs.iter().filter(|s| !s.base).collect();
+        let _ = write!(code, "\n#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum {} {{\n", kind.functions());
+        for s in &functions {
+            let _ = writeln!(code, "    {},", super::classes::studly(s.php));
+        }
+        code.push_str("}\n\n#[allow(async_fn_in_trait)]\n");
+        let _ = writeln!(code, "pub trait {} {{\n    const FUNCTIONS: &'static [{}];\n", kind.trait_name(), kind.functions());
+        for s in &specs {
+            let _ = writeln!(code, "    {} {{\n        {}\n    }}\n", header(s, true), default_body(s));
+        }
+        code.truncate(code.trim_end().len());
+        code.push_str("\n}\n\n");
+        let _ = writeln!(code, "#[derive(Clone, Debug)]\npub enum {} {{", kind.any());
+        for e in &members {
+            let _ = writeln!(code, "    {0}({0}),", e.name);
+        }
+        let _ = writeln!(code, "}}\n\nimpl {} {{", kind.any());
+        let _ = writeln!(
+            code,
+            "    pub fn from_config(name: &str, config: &indexmap::IndexMap<String, String>) -> laravel::Result<Self> {{\n        Ok(match name {{"
+        );
+        for e in &members {
+            let _ = writeln!(code, "            {:?} => Self::{1}({1} {{ config: {1}Config::from_map(config) }}),", e.php, e.name);
+        }
+        let _ = writeln!(
+            code,
+            "            _ => {{\n                return Err(laravel::Error::msg(format!(\n                    \"Extension \\\"\\\\Paymenter\\\\Extensions\\\\{}\\\\{{name}}\\\\{{name}}\\\" not found\"\n                )));\n            }}\n        }})\n    }}\n",
+            kind.dir().trim_start_matches("extensions/")
+        );
+        let var = snake(kind.model());
+        let _ = writeln!(
+            code,
+            "    pub async fn load({var}: &{}) -> laravel::Result<Self> {{\n        let settings = Setting::query().filter(Setting::settingable.is({var})).get().await?;\n        Self::from_config(&{var}.extension, &settings_map(&settings))\n    }}\n",
+            kind.model()
+        );
+        let _ = writeln!(code, "    pub fn has(&self, function: {}) -> bool {{\n        match self {{", kind.functions());
+        for e in &members {
+            let _ = writeln!(code, "            Self::{0}(_) => {0}::FUNCTIONS.contains(&function),", e.name);
+        }
+        code.push_str("        }\n    }\n");
+        for s in &specs {
+            let args: Vec<String> = s.params.iter().map(|(n, _)| ident(n)).collect();
+            let await_ = if s.is_async { ".await" } else { "" };
+            let _ = writeln!(code, "\n    pub {} {{\n        match self {{", header(s, false));
+            for e in &members {
+                let mut all = vec!["extension".to_owned()];
+                all.extend(args.iter().cloned());
+                let _ = writeln!(code, "            Self::{}(extension) => {}::{}({}){await_},", e.name, kind.trait_name(), method_name(s.php), all.join(", "));
+            }
+            code.push_str("        }\n    }\n");
+        }
+        code.push_str("}\n");
+    }
+    code
+}
+
+pub fn config_struct(ext: &Ext) -> String {
+    let name = ext.config_name();
+    let mut code = format!("#[derive(Clone, Debug, Default)]\npub struct {name} {{\n");
+    for f in &ext.fields {
+        let _ = writeln!(code, "    pub {}: {},", f.rust, f.ty);
+    }
+    let _ = writeln!(code, "}}\n\nimpl {name} {{\n    pub fn from_map(map: &indexmap::IndexMap<String, String>) -> Self {{\n        Self {{");
+    for f in &ext.fields {
+        let key = rust_string(&f.php);
+        let value = match (&f.ty, &f.default) {
+            (Ty::Bool, _) => format!("crate::extensions::flag(map, {key})"),
+            (Ty::Str, Some(d)) => format!("map.get({key}).cloned().unwrap_or_else(|| {}.to_owned())", rust_string(d)),
+            (Ty::Str, None) => format!("map.get({key}).cloned().unwrap_or_default()"),
+            _ => format!("map.get({key}).cloned()"),
+        };
+        let _ = writeln!(code, "            {}: {value},", f.rust);
+    }
+    code.push_str("        }\n    }\n}\n");
+    code
+}
+
+pub fn split_bases(apps: Vec<super::classes::AppClass>) -> (Vec<super::classes::AppClass>, Vec<super::classes::AppClass>) {
+    apps.into_iter().partition(|a| !a.fqcn.starts_with("App\\Classes\\Extension\\"))
+}
+
+type Plans<'a> = Vec<(&'a super::classes::AppClass, super::classes::ClassPlan, Class)>;
+
+pub fn adjust(schema: &mut Schema, plans: &mut Plans<'_>) -> Option<HelperPlan> {
+    let (_, plan, class) = plans.iter_mut().find(|(app, _, _)| app.key == HELPER)?;
+    let out = adjust_helper(class, &mut plan.info);
+    schema.models.insert(HELPER.into(), plan.info.clone());
+    Some(out)
+}
+
+const UI: &[&str] = &["getProductConfig", "getCheckoutConfig"];
+
+pub fn prepare_all(schema: &mut Schema, exts: &mut [Ext]) -> Vec<Class> {
+    let mut out = Vec::new();
+    for ext in exts.iter_mut() {
+        let aliases = super::classes::aliases(&ext.class, schema);
+        let mut hints = BTreeMap::new();
+        for spec in specs(ext.kind) {
+            let Some(method) = ext.class.methods.iter().find(|m| m.name == spec.php) else { continue };
+            for (i, p) in method.params.iter().enumerate() {
+                if p.ty.is_none()
+                    && let Some((_, ty)) = spec.params.get(i)
+                {
+                    hints.insert(format!("{}:{i}", spec.php), ty.clone());
+                }
+            }
+            if matches!(spec.ret, Ty::List(_)) {
+                hints.insert(format!("{}:return", spec.php), spec.ret.clone());
+            }
+        }
+        if let Some(info) = schema.models.get_mut(&ext.name) {
+            info.aliases = aliases;
+            info.param_hints = hints;
+        }
+        let fields: BTreeSet<String> = ext.fields.iter().map(|f| f.php.clone()).collect();
+        let mut class = ext.class.clone();
+        class.methods.clear();
+        for method in &ext.class.methods {
+            match method.name.as_str() {
+                "getConfig" => continue,
+                "boot" => ext.skipped.push((method.name.clone(), Gap::Hook("boot(): requires the extension's routes.php; extension routes are not translated".into()))),
+                name if UI.contains(&name) => ext.skipped.push((method.name.clone(), Gap::Unsupported("Filament form field definitions (UI, out of scope)".into()))),
+                _ => {
+                    let mut m = method.clone();
+                    let mut config = |e: &Expr| match e {
+                        Expr::Method(recv, name, args) if is_this(recv) && name == "config" => match args.as_slice() {
+                            [Arg { value: Expr::Str(key), .. }] if fields.contains(key) => {
+                                Some(Expr::Prop(Box::new(Expr::Prop(recv.clone(), "config".into(), false)), key.clone(), false))
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    m.body = map_stmts(&m.body, &mut config);
+                    if m.returns.as_deref() == Some("bool|string") {
+                        m.returns = Some("?string".into());
+                        let mut ok = |e: &Expr| matches!(e, Expr::Bool(true)).then_some(Expr::Null);
+                        m.body = returns_only(&m.body, &mut ok);
+                    }
+                    m.body = guard_throws(&m.body);
+                    class.methods.push(m);
+                }
+            }
+        }
+        let _ = schema;
+        out.push(class);
+    }
+    out
+}
+
+pub type Units<'a> = Vec<(&'a ModelInfo, &'a Class, super::Pending<'a>)>;
+
+pub fn pending<'a>(schema: &'a Schema, exts: &[Ext], prepared: &'a [Class], report: &mut super::Report) -> Units<'a> {
+    let mut out = Vec::new();
+    for (ext, class) in exts.iter().zip(prepared) {
+        let Some(info) = schema.model(&ext.name) else { continue };
+        let dir = ext.kind.dir().to_owned();
+        report.dirs.insert(ext.name.clone(), dir.clone());
+        let methods = class.methods.len() + ext.skipped.len() + usize::from(ext.config_lines > 0);
+        report.total += methods;
+        *report.dir_totals.entry(dir).or_default() += methods;
+        for (method, gap) in &ext.skipped {
+            report.skipped.push((ext.name.clone(), method.clone(), gap.clone()));
+        }
+        out.push((info, class, class.methods.iter().map(|m| (m, None)).collect()));
+    }
+    out
+}
+
+pub fn intercept(ctx: &mut super::lower::Ctx<'_>, e: &Expr, want: Option<&Ty>) -> Option<Result<super::lower::V, Gap>> {
+    if let Expr::Binary(op, l, r) = e
+        && op == "??"
+        && matches!(&**r, Expr::Throw(_))
+    {
+        return Some(or_throw(ctx, l, r));
+    }
+    if let (Expr::Array(items), Some(Ty::Model(name))) = (e, want)
+        && !items.is_empty()
+        && items.iter().all(|(k, _)| matches!(k, Some(Expr::Str(_))))
+        && ctx.schema.model(name).is_some_and(|i| i.plain)
+    {
+        return Some(struct_literal(ctx, items, name));
+    }
+    if ctx.model.name == HELPER
+        && let Expr::Static(class, name, args) = e
+        && class == "self"
+        && let Some((what, kind, function)) = helper_intercept(name, args)
+    {
+        return Some(helper_call(ctx, what, kind, function, &args[0].value));
+    }
+    None
+}
+
+fn value(code: String, ty: Ty) -> super::lower::V {
+    super::lower::V { code, ty, atom: true, place: false }
+}
+
+fn helper_call(ctx: &mut super::lower::Ctx<'_>, what: &str, _kind: Kind, function: Option<String>, arg: &Expr) -> Result<super::lower::V, Gap> {
+    let v = ctx.expr(arg, None)?;
+    if what == "settings" {
+        let code = match &v.ty {
+            Ty::Models(m) if m == "Setting" => format!("crate::extensions::settings_map(&{})", wrap(&v)),
+            Ty::Opt(inner) if matches!(&**inner, Ty::Models(m) if m == "Setting") => {
+                format!("crate::extensions::settings_map(&{}.unwrap_or_default())", wrap(&v))
+            }
+            other => return Err(Gap::Untyped(format!("settingsToArray of {other}"))),
+        };
+        return Ok(value(code, map()));
+    }
+    let kind = match &v.ty {
+        Ty::Model(m) if m == "Gateway" => Kind::Gateway,
+        Ty::Model(m) if m == "Server" => Kind::Server,
+        other => return Err(Gap::Untyped(format!("hasFunction on {other}"))),
+    };
+    let _ = kind;
+    ctx.is_async = true;
+    ctx.fallible = true;
+    ctx.uses.insert(format!("crate::extensions::{}", kind.any()));
+    let load = format!("{}::load(&{}).await?", kind.any(), wrap(&v));
+    Ok(match function {
+        Some(f) if specs(kind).iter().any(|s| super::classes::studly(s.php) == f && !s.base) => {
+            ctx.uses.insert(format!("crate::extensions::{}", kind.functions()));
+            value(format!("{load}.has({}::{f})", kind.functions()), Ty::Bool)
+        }
+        Some(_) => value(format!("{{
+    {load};
+    false
+}}"), Ty::Bool),
+        None => value(format!("{{
+    {load};
+    true
+}}"), Ty::Bool),
+    })
+}
+
+fn wrap(v: &super::lower::V) -> String {
+    if v.atom { v.code.clone() } else { format!("({})", v.code) }
+}
+
+fn adapter(spec: &Spec, sig: &Signature) -> Result<String, String> {
+    if sig.receiver == Receiver::Mut {
+        return Err("mutates the extension".into());
+    }
+    if sig.ambient || sig.ambient_request {
+        return Err("needs the signed-in user or the current request".into());
+    }
+    if sig.params.len() > spec.params.len() {
+        return Err(format!("takes {} parameters, the trait passes {}", sig.params.len(), spec.params.len()));
+    }
+    let mut args = Vec::new();
+    for ((_, inh), (name, want)) in sig.params.iter().zip(&spec.params) {
+        let fits = inh == want || matches!((inh, want), (Ty::StrRef, Ty::Str));
+        if !fits {
+            return Err(format!("parameter ${name} is {inh}, the trait passes {want}"));
+        }
+        args.push(ident(name));
+    }
+    let recv = if sig.receiver == Receiver::None { "Self::" } else { "self." };
+    let mut call = format!("{recv}{}({})", sig.name, args.join(", "));
+    if sig.is_async {
+        call.push_str(".await");
+    }
+    let convert = match (&sig.ret, &spec.ret) {
+        (a, b) if a == b => "",
+        (Ty::StrRef, Ty::Str) => ".to_owned()",
+        (a, b) => return Err(format!("returns {a}, the trait expects {b}")),
+    };
+    if !spec.is_async {
+        if sig.fallible || sig.is_async {
+            return Err("is fallible, the trait method is not".into());
+        }
+        return Ok(format!("{call}{convert}"));
+    }
+    Ok(match (sig.fallible || sig.is_async, convert.is_empty()) {
+        (true, true) => call,
+        (true, false) => format!("{call}.map(|v| v{convert})"),
+        (false, _) => format!("Ok({call}{convert})"),
+    })
+}
+
+fn adapter_header(spec: &Spec, used: usize) -> String {
+    let mut params = vec!["&self".to_owned()];
+    for (i, (n, t)) in spec.params.iter().enumerate() {
+        params.push(format!("{}{}: {}", if i < used { "" } else { "_" }, ident(n), ty_code(t)));
+    }
+    let asyncness = if spec.is_async { "async " } else { "" };
+    format!("{asyncness}fn {}({}) -> {}", method_name(spec.php), params.join(", "), ret_code(spec))
+}
+
+fn module_file(dir: &Path, mods: &[String]) -> Result<()> {
+    let mut code = String::new();
+    for m in mods {
+        let _ = writeln!(code, "mod {m};");
+    }
+    code.push('\n');
+    for m in mods {
+        let _ = writeln!(code, "pub use {m}::*;");
+    }
+    std::fs::write(dir.join("mod.rs"), code)?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn emit(
+    schema: &Schema,
+    exts: &[Ext],
+    units: &Units<'_>,
+    bases: &[super::classes::AppClass],
+    helper: Option<HelperPlan>,
+    state: &mut super::Lowered,
+    rust_app: &Path,
+    report: &mut super::Report,
+) -> Result<()> {
+    for base in bases {
+        for m in &base.class.methods {
+            report.total += 1;
+            *report.dir_totals.entry(base.dir.clone()).or_default() += 1;
+            report.hooks.push((base.key.clone(), m.name.clone(), "replaced by the GatewayExtension/ServerExtension traits".into()));
+        }
+    }
+    if let Some(plan) = helper {
+        for (method, how) in plan.replaced {
+            report.total += 1;
+            *report.dir_totals.entry("app/Helpers".into()).or_default() += 1;
+            report.hooks.push((HELPER.into(), method, format!("replaced by {how}")));
+        }
+        report.notes.extend(plan.notes);
+    }
+    let root = rust_app.join("src/extensions");
+    let mut modules: BTreeMap<Kind, Vec<String>> = BTreeMap::new();
+    let mut registered = Vec::new();
+    for (ext, (info, class, pending)) in exts.iter().zip(units) {
+        let generated = super::emit_unit(info, class, pending, super::Hooks::default(), state, rust_app, report);
+        let mut uses: BTreeSet<String> = generated.uses.clone();
+        uses.insert(format!("crate::extensions::{}", ext.kind.trait_name()));
+        uses.insert(format!("crate::extensions::{}", ext.kind.functions()));
+        let mut functions = Vec::new();
+        let mut impls = Vec::new();
+        for spec in specs(ext.kind) {
+            if !ext.class.methods.iter().any(|m| m.name == spec.php) {
+                continue;
+            }
+            let Some(sig) = state.signatures.get(&format!("{}::{}", ext.name, spec.php)) else { continue };
+            match adapter(&spec, sig) {
+                Ok(body) => {
+                    for (_, t) in &spec.params {
+                        if let Ty::Model(m) = t {
+                            uses.insert(schema.path(m));
+                        }
+                    }
+                    if let Ty::List(inner) = &spec.ret
+                        && let Ty::Model(m) = &**inner
+                    {
+                        uses.insert(schema.path(m));
+                    }
+                    impls.push(format!("    {} {{\n        {body}\n    }}", adapter_header(&spec, sig.params.len())));
+                    if !spec.base {
+                        functions.push(format!("{}::{}", ext.kind.functions(), super::classes::studly(spec.php)));
+                    }
+                }
+                Err(reason) => {
+                    report.notes.insert(format!("{}::{} is emitted but stays off the {} trait: it {reason}", ext.name, spec.php, ext.kind.trait_name()));
+                }
+            }
+        }
+        let mut code = String::new();
+        for u in uses.iter().filter(|u| !u.ends_with(&format!("::{}", ext.name)) && !u.ends_with(&format!("::{}", ext.config_name()))) {
+            let _ = writeln!(code, "use {u};");
+        }
+        code.push('\n');
+        code.push_str(&config_struct(ext));
+        let config_rust = code.lines().count();
+        let _ = write!(code, "\n#[derive(Clone, Debug)]\npub struct {} {{\n    pub config: {},\n}}\n", ext.name, ext.config_name());
+        let items: Vec<String> = generated.items.iter().map(|i| super::lower::indent(i, 1)).collect();
+        if !items.is_empty() {
+            let _ = write!(code, "\nimpl {} {{\n{}\n}}\n", ext.name, items.join("\n\n"));
+        }
+        let _ = write!(
+            code,
+            "\nimpl {} for {} {{\n    const FUNCTIONS: &'static [{}] = &[{}];\n",
+            ext.kind.trait_name(),
+            ext.name,
+            ext.kind.functions(),
+            functions.join(", ")
+        );
+        for i in &impls {
+            let _ = write!(code, "\n{i}\n");
+        }
+        code.push_str("}\n");
+        if ext.config_lines > 0 {
+            report.emitted.push((ext.name.clone(), "getConfig".into(), ext.config_lines, config_rust));
+        }
+        let dir = root.join(ext.kind.module());
+        std::fs::create_dir_all(&dir)?;
+        let code = super::rustfmt_source(&code, rust_app).unwrap_or(code);
+        std::fs::write(dir.join(format!("{}.rs", ext.module)), code)?;
+        modules.entry(ext.kind).or_default().push(ext.module.clone());
+        registered.push(ext);
+    }
+    for (kind, mods) in &modules {
+        module_file(&root.join(kind.module()), mods)?;
+    }
+    let runtime = runtime(&registered);
+    let runtime = super::rustfmt_source(&runtime, rust_app).unwrap_or(runtime);
+    std::fs::write(root.join("mod.rs"), runtime)?;
+    super::add_module(rust_app, "extensions")?;
+    Ok(())
+}
+
+fn returns_only(stmts: &[Stmt], f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Vec<Stmt> {
+    stmts
+        .iter()
+        .map(|s| match s {
+            Stmt::Return(Some(e)) => Stmt::Return(Some(f(e).unwrap_or_else(|| e.clone()))),
+            Stmt::If(arms, o) => Stmt::If(
+                arms.iter().map(|(c, b)| (c.clone(), returns_only(b, f))).collect(),
+                o.as_ref().map(|o| returns_only(o, f)),
+            ),
+            Stmt::Try(b, c) => Stmt::Try(returns_only(b, f), c.iter().map(|(t, v, b)| (t.clone(), v.clone(), returns_only(b, f))).collect()),
+            other => other.clone(),
+        })
+        .collect()
+}
+
+fn guard_throws(stmts: &[Stmt]) -> Vec<Stmt> {
+    let mut out: Vec<Stmt> = Vec::new();
+    for stmt in stmts {
+        if let Stmt::If(arms, None) = stmt
+            && let [(Expr::Unary(op, inner), body)] = arms.as_slice()
+            && op == "!"
+            && let Expr::Var(var) = &**inner
+            && let [Stmt::Expr(throw @ Expr::Throw(_))] = body.as_slice()
+            && let Some(Stmt::Expr(Expr::Assign(target, value))) = out.last()
+            && matches!(&**target, Expr::Var(v) if v == var)
+        {
+            let joined = Expr::Binary("??".into(), value.clone(), Box::new(throw.clone()));
+            let target = target.clone();
+            out.pop();
+            out.push(Stmt::Expr(Expr::Assign(target, Box::new(joined))));
+            continue;
+        }
+        out.push(match stmt {
+            Stmt::If(arms, o) => Stmt::If(arms.iter().map(|(c, b)| (c.clone(), guard_throws(b))).collect(), o.as_ref().map(|o| guard_throws(o))),
+            other => other.clone(),
+        });
+    }
+    out
+}
+
+fn or_throw(ctx: &mut super::lower::Ctx<'_>, l: &Expr, r: &Expr) -> Result<super::lower::V, Gap> {
+    let v = ctx.expr(l, None)?;
+    let Ty::Opt(inner) = v.ty.clone() else { return Err(Gap::Untyped(format!("?? throw on {}", v.ty))) };
+    let fail = ctx.expr(r, Some(&inner))?;
+    Ok(value(format!("match {} {{\n    Some(value) => value,\n    None => {},\n}}", v.code, fail.code), *inner))
+}
+
+fn struct_literal(ctx: &mut super::lower::Ctx<'_>, items: &[(Option<Expr>, Expr)], name: &str) -> Result<super::lower::V, Gap> {
+    let info = ctx.schema.model(name).ok_or_else(|| Gap::Unbound(name.to_owned()))?;
+    let mut given = BTreeMap::new();
+    for (k, v) in items {
+        let Some(Expr::Str(k)) = k else { return Err(Gap::Untyped("array key".into())) };
+        if info.field(k).is_none() {
+            return Err(Gap::Unbound(format!("{name} has no field `{k}`")));
+        }
+        given.insert(k.clone(), v);
+    }
+    let mut fields = Vec::new();
+    let mut defaulted = false;
+    for (php, (rust, fty)) in &info.fields {
+        match given.get(php) {
+            Some(v) => {
+                let v = ctx.expr(v, Some(fty))?;
+                let v = ctx.coerce(v, fty)?;
+                fields.push(format!("{rust}: {}", owned(&v)));
+            }
+            None if fty.is_opt() => defaulted = true,
+            None => return Err(Gap::Untyped(format!("{name} needs `{php}`"))),
+        }
+    }
+    if defaulted {
+        fields.push("..Default::default()".into());
+    }
+    ctx.uses.insert(ctx.schema.path(name));
+    Ok(value(format!("{name} {{ {} }}", fields.join(", ")), Ty::Model(name.to_owned())))
+}
+
+fn owned(v: &super::lower::V) -> String {
+    match &v.ty {
+        Ty::StrRef => format!("{}.to_owned()", wrap(v)),
+        Ty::Opt(inner) if **inner == Ty::StrRef => format!("{}.map(str::to_owned)", wrap(v)),
+        ty if v.place && !ty.is_copy() => format!("{}.clone()", v.code),
+        _ => v.code.clone(),
+    }
+}

@@ -2,6 +2,7 @@ mod ast;
 mod bind;
 mod classes;
 pub mod diff;
+mod extensions;
 mod lower;
 mod schema;
 mod ty;
@@ -103,6 +104,9 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     }
     let taken: BTreeSet<String> = schema.models.keys().chain(schema.enums.keys()).cloned().collect();
     let apps = classes::load(php_app, &taken);
+    let (apps, bases) = extensions::split_bases(apps);
+    let mut exts = extensions::load(php_app);
+    extensions::register(&mut schema, &exts);
     for app in &apps {
         schema.by_fqcn.insert(app.fqcn.clone(), app.key.clone());
         schema.models.insert(
@@ -178,6 +182,8 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         }
         class_plans.push((app, plan, synthetic(&app.class)));
     }
+    let helper_plan = extensions::adjust(&mut schema, &mut class_plans);
+    let prepared = extensions::prepare_all(&mut schema, &mut exts);
     let schema = schema;
     let mut plans = Vec::new();
     for model in &probe.models {
@@ -209,7 +215,9 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     }
     let mut units: Vec<(&ModelInfo, &Pending<'_>)> = plans.iter().map(|(_, info, _, pending, _)| (*info, pending)).collect();
     units.extend(class_units.iter().map(|(_, _, _, info, pending)| (*info, pending)));
-    let mut state = lower_all(&schema, &units, &mut report);
+    let ext_units = extensions::pending(&schema, &exts, &prepared, &mut report);
+    units.extend(ext_units.iter().map(|(info, _, pending)| (*info, pending)));
+    let mut state = lower_all(&schema, &units, &mut report, extensions::seed());
     let mut class_mods = Vec::new();
     for (app, plan, class, info, pending) in &class_units {
         if plan.blocked.is_some() {
@@ -249,6 +257,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         std::fs::write(rust_app.join("src/classes/mod.rs"), mods)?;
         add_module(rust_app, "classes")?;
     }
+    extensions::emit(&schema, &exts, &ext_units, &bases, helper_plan, &mut state, rust_app, &mut report)?;
     for (model, info, class, pending, hooks) in plans {
         let impl_block = emit_unit(info, class, &pending, hooks, &mut state, rust_app, &mut report);
         let generated = models_gen::generate(model, &probe, &tables);
@@ -913,8 +922,8 @@ struct Lowered {
     failures: BTreeMap<String, Gap>,
 }
 
-fn lower_all(schema: &Schema, units: &[(&ModelInfo, &Pending<'_>)], report: &mut Report) -> Lowered {
-    let mut state = Lowered { signatures: BTreeMap::new(), done: BTreeMap::new(), failures: BTreeMap::new() };
+fn lower_all(schema: &Schema, units: &[(&ModelInfo, &Pending<'_>)], report: &mut Report, seed: BTreeMap<String, Signature>) -> Lowered {
+    let mut state = Lowered { signatures: seed, done: BTreeMap::new(), failures: BTreeMap::new() };
     loop {
         let mut progress = false;
         for (info, pending) in units {
@@ -1232,7 +1241,9 @@ fn lower_method(
             refined: false,
         });
     }
+    let hinted = info.param_hints.get(&format!("{}:return", method.name)).cloned();
     let declared = match return_ty(method.returns.as_deref(), &info.name) {
+        _ if hinted.is_some() => hinted,
         Err(gap) => method
             .returns
             .as_deref()

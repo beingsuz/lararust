@@ -843,6 +843,9 @@ impl<'a> Ctx<'a> {
     }
 
     pub fn expr(&mut self, e: &Expr, want: Option<&Ty>) -> Lowered<V> {
+        if let Some(v) = super::extensions::intercept(self, e, want) {
+            return v;
+        }
         match e {
             Expr::Int(n) => Ok(match want.map(Ty::base) {
                 Some(Ty::Float) => V::new(format!("{n}.0"), Ty::Float),
