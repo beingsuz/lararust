@@ -404,6 +404,15 @@ impl<'a> Ctx<'a> {
             }
             Stmt::Expr(e) => {
                 let v = self.expr(e, None)?;
+                if let Ty::Query(_) = v.ty
+                    && let Some(root) = chain_root(e)
+                    && let Some(local) = self.lookup(root)
+                    && matches!(local.ty, Ty::Query(_))
+                    && !self.params.iter().any(|p| p.php == root)
+                {
+                    self.mut_locals.insert(local.code.clone());
+                    return Ok(vec![format!("{} = {};", local.code, v.code)]);
+                }
                 Ok(vec![format!("{};", v.code)])
             }
             Stmt::If(arms, otherwise) => {
@@ -1000,6 +1009,21 @@ impl<'a> Ctx<'a> {
                 }
                 continue;
             }
+            if let Some((field, source, ty)) = self.narrow_this(cond, body) {
+                if !first {
+                    code.push_str(" else ");
+                }
+                first = false;
+                let local = ident(&field);
+                let previous = self.narrowed.insert(field.clone(), V::new(local.clone(), ty));
+                let block = self.block(body);
+                match previous {
+                    Some(p) => self.narrowed.insert(field, p),
+                    None => self.narrowed.remove(&field),
+                };
+                code.push_str(&format!("if let Some({local}) = {source} {}", block?));
+                continue;
+            }
             let c = self.expr(cond, Some(&Ty::Bool))?;
             let c = self.truthy(&c)?;
             if c == "false" {
@@ -1024,6 +1048,24 @@ impl<'a> Ctx<'a> {
             return Ok(Vec::new());
         }
         Ok(vec![code])
+    }
+
+    fn narrow_this(&self, cond: &Expr, body: &[Stmt]) -> Option<(String, String, Ty)> {
+        let Expr::Prop(recv, field, _) = cond else { return None };
+        if self.is_static || !matches!(&**recv, Expr::Var(v) if v == "this") || self.narrowed.contains_key(field) {
+            return None;
+        }
+        let (rust, Ty::Opt(inner)) = self.model.field(field)? else { return None };
+        if format!("{body:?}").contains(&format!("Assign(Prop(Var(\"this\"), \"{field}\"")) {
+            return None;
+        }
+        let (source, ty) = match *inner {
+            Ty::Str => (format!("self.{rust}.as_deref().filter(|v| !v.is_empty() && *v != \"0\")"), Ty::StrRef),
+            Ty::Int(w) => (format!("self.{rust}.filter(|v| *v != 0)"), Ty::Int(w)),
+            Ty::Model(m) => (format!("self.{rust}.as_ref()"), Ty::Model(m)),
+            _ => return None,
+        };
+        Some((field.clone(), source, ty))
     }
 
     fn assign_chain(&mut self, arms: &[(Expr, Vec<Stmt>)], otherwise: Option<&[Stmt]>) -> Lowered<Option<String>> {
@@ -3455,6 +3497,16 @@ fn count_writes(stmts: &[Stmt], depth: usize, out: &mut BTreeMap<String, bool>) 
             }
             _ => {}
         }
+    }
+}
+
+fn chain_root(e: &Expr) -> Option<&str> {
+    match e {
+        Expr::Method(recv, _, _) => match &**recv {
+            Expr::Var(v) if v != "this" => Some(v),
+            inner => chain_root(inner),
+        },
+        _ => None,
     }
 }
 
