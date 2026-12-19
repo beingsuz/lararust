@@ -3546,5 +3546,463 @@
   ],
   "php": "(function () { try { \\App\\Jobs\\Server\\UpgradeJob::dispatch(\\App\\Models\\Service::find(1), false); return 'ok'; } catch (\\Throwable $e) { return $e->getMessage(); } })()",
   "rust": "match (app::jobs::UpgradeJob { service: app::models::Service::find(1u64).await?.unwrap(), send_notification: false }.dispatch().await) { Ok(_) => \"ok\".to_owned(), Err(e) => e.to_string() }"
+ },
+ {
+  "name": "addPayment paid-invoice rows: invoice, number, services, audits",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "categories",
+    "values": {
+     "id": 1,
+     "name": "Hosting",
+     "slug": "hosting",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "products",
+    "values": {
+     "id": 1,
+     "category_id": 1,
+     "name": "Plan",
+     "slug": "plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "services",
+    "values": {
+     "id": 1,
+     "status": "active",
+     "product_id": 1,
+     "user_id": 1,
+     "currency_code": "USD",
+     "quantity": 1,
+     "price": 10,
+     "expires_at": "2026-02-01",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "settings",
+    "values": {
+     "id": 1,
+     "key": "invoice_number",
+     "value": "6",
+     "type": "string",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); return [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(expires_at AS TEXT) AS c2 FROM services ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(n AS TEXT) AS c0 FROM (SELECT count(*) AS n FROM audits)\"))]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await?; serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(expires_at AS TEXT) AS c2 FROM services ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(n AS TEXT) AS c0 FROM (SELECT count(*) AS n FROM audits)\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; out.push(serde_json::json!([c0])); } out })]) }"
+ },
+ {
+  "name": "addPayment writes the invoice snapshot",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "extensions",
+    "values": {
+     "id": 1,
+     "name": "Mollie",
+     "extension": "Mollie",
+     "type": "gateway",
+     "enabled": true,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM settings WHERE key LIKE '%_number'\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\App\\Helpers\\ExtensionHelper::addPayment(1, 'Mollie', '10.00'); return [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(invoice_id AS TEXT) AS c0, CAST(name AS TEXT) AS c1, CAST(bill_to AS TEXT) AS c2 FROM invoice_snapshots ORDER BY id\"))]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM settings WHERE key LIKE '%_number'\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; app::classes::ExtensionHelper::add_payment(1, Some(\"Mollie\"), \"10.00\".parse::<laravel::numeric::Decimal>().unwrap(), None, None, app::enums::InvoiceTransactionStatus::Succeeded, false).await?; serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(invoice_id AS TEXT) AS c0, CAST(name AS TEXT) AS c1, CAST(bill_to AS TEXT) AS c2 FROM invoice_snapshots ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out })]) }"
+ },
+ {
+  "name": "creating an invoice assigns the next number",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "settings",
+    "values": {
+     "id": 1,
+     "key": "invoice_number",
+     "value": "41",
+     "type": "string",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoices\"); \\App\\Models\\Invoice::forceCreate(['status' => 'pending', 'currency_code' => 'USD', 'user_id' => 1, 'due_at' => '2026-01-01']); return [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\"))]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM invoices\").statement().await?; laravel::model::create!(app::models::Invoice { status: \"pending\", currency_code: \"USD\", user_id: Some(1u64), due_at: Some(\"2026-01-01\".parse::<laravel::time::civil::Date>().unwrap()) }).await?; serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })]) }"
+ },
+ {
+  "name": "invoice numbers follow the padding and format settings",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM settings WHERE key LIKE '%_number'\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoices\"); \\App\\Models\\Invoice::forceCreate(['status' => 'pending', 'currency_code' => 'USD', 'user_id' => 1, 'due_at' => '2026-01-01']); return [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\"))]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM settings WHERE key LIKE '%_number'\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::db::query!(\"DELETE FROM invoices\").statement().await?; laravel::model::create!(app::models::Invoice { status: \"pending\", currency_code: \"USD\", user_id: Some(1u64), due_at: Some(\"2026-01-01\".parse::<laravel::time::civil::Date>().unwrap()) }).await?; serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })]) }",
+  "settings": {
+   "invoice_number_padding": [
+    "4",
+    "string"
+   ],
+   "invoice_number_format": [
+    "INV-{number}",
+    "string"
+   ]
+  }
+ },
+ {
+  "name": "proforma invoices get their number when paid",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM settings WHERE key LIKE '%_number'\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); $i = \\App\\Models\\Invoice::find(1); $i->status = 'paid'; $i->save(); return [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\"))]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM settings WHERE key LIKE '%_number'\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; let mut i = app::models::Invoice::find(1u64).await?.unwrap(); laravel::model::update!(i { status: \"paid\" }).await?; serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })]) }",
+  "settings": {
+   "invoice_proforma": [
+    "1",
+    "boolean"
+   ]
+  }
+ },
+ {
+  "name": "an unnumbered draft becoming pending gets a number",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "draft",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM settings WHERE key LIKE '%_number'\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); $i = \\App\\Models\\Invoice::find(1); $i->status = 'pending'; $i->save(); return [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\"))]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM settings WHERE key LIKE '%_number'\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; let mut i = app::models::Invoice::find(1u64).await?.unwrap(); laravel::model::update!(i { status: \"pending\" }).await?; serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })]) }"
+ },
+ {
+  "name": "numbered invoices keep their number when paid",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "number": "INV-7"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM settings WHERE key LIKE '%_number'\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); $i = \\App\\Models\\Invoice::find(1); $i->status = 'paid'; $i->save(); return [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\"))]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM settings WHERE key LIKE '%_number'\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; let mut i = app::models::Invoice::find(1u64).await?.unwrap(); laravel::model::update!(i { status: \"paid\" }).await?; serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })]) }"
+ },
+ {
+  "name": "credit notes take the credit note counter",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "number": "INV-1"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "settings",
+    "values": {
+     "id": 1,
+     "key": "credit_note_number",
+     "value": "3",
+     "type": "string",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); \\App\\Models\\AdjustmentNote::forceCreate(['invoice_id' => 1, 'type' => 'credit', 'amount' => -1, 'status' => 'active']); return [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(type AS TEXT) AS c0, CAST(printf('%.2f', amount) AS TEXT) AS c1, CAST(description AS TEXT) AS c2, CAST(number AS TEXT) AS c3 FROM adjustment_notes ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\"))]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; laravel::model::create!(app::models::AdjustmentNote { invoice_id: 1u64, type_column: \"credit\", amount: \"-1\".parse::<laravel::numeric::Decimal>().unwrap(), status: app::enums::AdjustmentNoteStatus::Active }).await?; serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(type AS TEXT) AS c0, CAST(printf('%.2f', amount) AS TEXT) AS c1, CAST(description AS TEXT) AS c2, CAST(number AS TEXT) AS c3 FROM adjustment_notes ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; let c3: Option<String> = row.try_get(\"c3\")?; out.push(serde_json::json!([c0, c1, c2, c3])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })]) }"
+ },
+ {
+  "name": "cancelling an invoice writes a numbered credit note",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00",
+     "number": "INV-1"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM settings WHERE key LIKE '%_number'\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); $i = \\App\\Models\\Invoice::find(1); $i->status = 'cancelled'; $i->save(); return [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(type AS TEXT) AS c0, CAST(printf('%.2f', amount) AS TEXT) AS c1, CAST(description AS TEXT) AS c2, CAST(number AS TEXT) AS c3 FROM adjustment_notes ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\"))]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM settings WHERE key LIKE '%_number'\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; let mut i = app::models::Invoice::find(1u64).await?.unwrap(); laravel::model::update!(i { status: \"cancelled\" }).await?; serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(type AS TEXT) AS c0, CAST(printf('%.2f', amount) AS TEXT) AS c1, CAST(description AS TEXT) AS c2, CAST(number AS TEXT) AS c3 FROM adjustment_notes ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; let c3: Option<String> = row.try_get(\"c3\")?; out.push(serde_json::json!([c0, c1, c2, c3])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })]) }"
+ },
+ {
+  "name": "hook then listener order: unnumbered invoice cancelled",
+  "rows": [
+   {
+    "table": "users",
+    "values": {
+     "id": 1,
+     "first_name": "Ada",
+     "last_name": "Lovelace",
+     "email": "u1@example.com",
+     "password": "x",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoices",
+    "values": {
+     "id": 1,
+     "status": "pending",
+     "due_at": "2026-01-01",
+     "currency_code": "USD",
+     "user_id": 1,
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   },
+   {
+    "table": "invoice_items",
+    "values": {
+     "id": 1,
+     "invoice_id": 1,
+     "price": 10,
+     "quantity": 1,
+     "description": "Plan",
+     "created_at": "2026-01-01 00:00:00",
+     "updated_at": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "php": "(function () { \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM settings WHERE key LIKE '%_number'\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_snapshots\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM adjustment_notes\"); \\Illuminate\\Support\\Facades\\DB::statement(\"DELETE FROM invoice_transactions\"); $i = \\App\\Models\\Invoice::find(1); $i->status = 'cancelled'; $i->cancellation_reason = 'late'; $i->save(); return [array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(type AS TEXT) AS c0, CAST(printf('%.2f', amount) AS TEXT) AS c1, CAST(description AS TEXT) AS c2, CAST(number AS TEXT) AS c3 FROM adjustment_notes ORDER BY id\")), array_map(fn ($r) => array_values((array) $r), \\Illuminate\\Support\\Facades\\DB::select(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\"))]; })()",
+  "rust": "{ laravel::db::query!(\"DELETE FROM settings WHERE key LIKE '%_number'\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_snapshots\").statement().await?; laravel::db::query!(\"DELETE FROM adjustment_notes\").statement().await?; laravel::db::query!(\"DELETE FROM invoice_transactions\").statement().await?; let mut i = app::models::Invoice::find(1u64).await?.unwrap(); laravel::model::update!(i { status: \"cancelled\", cancellation_reason: Some(\"late\") }).await?; serde_json::json!([({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(id AS TEXT) AS c0, CAST(status AS TEXT) AS c1, CAST(number AS TEXT) AS c2 FROM invoices ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; out.push(serde_json::json!([c0, c1, c2])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(type AS TEXT) AS c0, CAST(printf('%.2f', amount) AS TEXT) AS c1, CAST(description AS TEXT) AS c2, CAST(number AS TEXT) AS c3 FROM adjustment_notes ORDER BY id\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; let c2: Option<String> = row.try_get(\"c2\")?; let c3: Option<String> = row.try_get(\"c3\")?; out.push(serde_json::json!([c0, c1, c2, c3])); } out }), ({ let mut out = Vec::new(); for row in laravel::db::query!(\"SELECT CAST(key AS TEXT) AS c0, CAST(value AS TEXT) AS c1 FROM settings WHERE key LIKE '%_number' ORDER BY key\").select().await? { let c0: Option<String> = row.try_get(\"c0\")?; let c1: Option<String> = row.try_get(\"c1\")?; out.push(serde_json::json!([c0, c1])); } out })]) }"
  }
 ]
