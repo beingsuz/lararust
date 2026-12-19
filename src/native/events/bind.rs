@@ -1,6 +1,7 @@
 use super::super::lower::{Ctx, Gap, V};
 use super::super::ty::Ty;
 use super::FIELDS;
+use super::passes::{CHANGES_HAS, CHANGES_OLD};
 use super::ast::{Arg, Expr};
 
 pub(super) fn value(code: impl Into<String>, ty: Ty) -> V {
@@ -67,6 +68,8 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
             let key = unit_key(ctx, class)?;
             is_unit(ctx, &key, "app/Events").then(|| dispatch(ctx, &key, args, f == BACKGROUND))
         }
+        Expr::Call(f, args) if f == CHANGES_HAS || f == CHANGES_OLD => Some(changes(ctx, f == CHANGES_HAS, args)),
+        Expr::Static(class, method, args) if class.trim_start_matches('\\') == "DB" && method == "afterCommit" => Some(after_commit(ctx, args)),
         Expr::Call(f, args) if f.starts_with(SEND) => Some(send(ctx, &f[SEND.len()..], args)),
         Expr::Call(f, args) if f.starts_with(SHARED) => {
             let [arg] = args.as_slice() else { return None };
@@ -125,6 +128,12 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
             }
             Some(update(ctx, &owner, &model, items))
         }
+        Expr::Method(recv, name, args) if name == "create" && matches!(args.as_slice(), [Arg { value: Expr::Array(_), name: None }]) => {
+            let [Arg { value: Expr::Array(items), .. }] = args.as_slice() else { return None };
+            let owner = ctx.expr(recv, None).ok()?;
+            let Ty::Query(model) = owner.ty.clone() else { return None };
+            Some(create(ctx, &owner, &model, items))
+        }
         Expr::Method(recv, name, args) if name == "getMessage" && args.is_empty() => {
             let Expr::Var(_) = &**recv else { return None };
             let v = ctx.expr(recv, None).ok()?;
@@ -163,7 +172,22 @@ pub(super) fn update(ctx: &mut Ctx<'_>, owner: &V, model: &str, items: &[(Option
     Ok(value(code, Ty::Unit))
 }
 
-pub(super) fn stateless(ctx: &mut Ctx<'_>, key: &str) -> Result<V, Gap> {
+pub(super) fn create(ctx: &mut Ctx<'_>, owner: &V, model: &str, items: &[(Option<Expr>, Expr)]) -> Result<V, Gap> {
+    let info = ctx.schema.model(model).filter(|i| i.is_model).ok_or_else(|| Gap::Unbound(format!("{model}::create()")))?;
+    let mut fields = Vec::new();
+    for (key, val) in items {
+        let Some(Expr::Str(column)) = key else { return Err(Gap::Unsupported("create() with a computed column".into())) };
+        let (rust, ty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
+        let v = ctx.expr(val, Some(&ty))?;
+        let v = ctx.coerce(v, &ty)?;
+        fields.push(format!("{rust}: {}", owned(&v)));
+    }
+    ctx.is_async = true;
+    ctx.fallible = true;
+    Ok(value(format!("laravel::model::create!({} {{ {} }}).await?", wrap(owner), fields.join(", ")), Ty::Model(model.to_owned())))
+}
+
+fn stateless(ctx: &mut Ctx<'_>, key: &str) -> Result<V, Gap> {
     let path = ctx.schema.path(key);
     ctx.uses.insert(path);
     Ok(value(format!("{key} {{}}"), Ty::Model(key.to_owned())))
@@ -172,6 +196,62 @@ pub(super) fn stateless(ctx: &mut Ctx<'_>, key: &str) -> Result<V, Gap> {
 pub(super) const BACKGROUND: &str = "__dispatch_background";
 
 pub const SHARED: &str = "__shared_listener:";
+
+fn changes(ctx: &mut Ctx<'_>, has: bool, args: &[Arg]) -> Result<V, Gap> {
+    let texts: Vec<&str> = args.iter().filter_map(|a| if let Expr::Str(s) = &a.value { Some(s.as_str()) } else { None }).collect();
+    let [path, model, column] = texts.as_slice() else { return Err(Gap::Unsupported("change-set call".into())) };
+    let info = ctx.schema.model(model).ok_or_else(|| Gap::Unbound((*model).to_owned()))?;
+    let (field, ty) = info.field(column).ok_or_else(|| Gap::Unbound(format!("{model}::${column}")))?;
+    ctx.uses.insert(ctx.schema.path(model));
+    if has {
+        return Ok(value(format!("{path}.has({model}::{field})"), Ty::Bool));
+    }
+    let read = format!("{path}.old({model}::{field})");
+    Ok(match ty {
+        Ty::Str => value(format!("{read}.as_str()"), Ty::StrRef),
+        Ty::Opt(inner) if *inner == Ty::Str => value(format!("{read}.as_deref()"), Ty::Opt(Box::new(Ty::StrRef))),
+        ty if ty.is_copy() => value(format!("*{read}"), ty),
+        ty => V { code: format!("(*{read})"), ty, atom: true, place: true },
+    })
+}
+
+fn free_vars(body: &[super::ast::Stmt]) -> Vec<String> {
+    let text = format!("{body:?}");
+    let re = regex::Regex::new(r#"Var\("(\w+)"\)"#).expect("regex");
+    let mut out: Vec<String> = Vec::new();
+    for c in re.captures_iter(&text) {
+        if &c[1] != "this" && !out.contains(&c[1].to_owned()) {
+            out.push(c[1].to_owned());
+        }
+    }
+    out
+}
+
+fn after_commit(ctx: &mut Ctx<'_>, args: &[Arg]) -> Result<V, Gap> {
+    let [Arg { value: Expr::Closure(closure), .. }] = args else { return Err(Gap::Unsupported("DB::afterCommit arity".into())) };
+    let super::ast::Body::Block(body) = &closure.body else { return Err(Gap::Unsupported("DB::afterCommit with an arrow closure".into())) };
+    let mut captures = Vec::new();
+    for var in free_vars(body) {
+        if let Ok(v) = ctx.expr(&Expr::Var(var), None)
+            && v.place
+            && !v.code.contains('.')
+        {
+            captures.push(format!("let {0} = {0}.clone();", v.code));
+        }
+    }
+    let lines = ctx.body(body)?;
+    ctx.is_async = true;
+    ctx.fallible = true;
+    let inner: Vec<String> = lines.iter().map(|l| super::super::lower::indent(l, 2)).collect();
+    Ok(value(
+        format!(
+            "laravel::db::after_commit({{\n{}\n    move || async move {{\n{}\n        Ok(())\n    }}\n}})\n.await?",
+            captures.iter().map(|c| format!("    {c}")).collect::<Vec<_>>().join("\n"),
+            inner.join("\n")
+        ),
+        Ty::Unit,
+    ))
+}
 
 pub(super) const SEND: &str = "__send:";
 

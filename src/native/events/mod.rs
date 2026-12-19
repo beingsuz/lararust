@@ -91,6 +91,7 @@ pub struct Inventory {
     listeners: Vec<Listener>,
     jobs: Vec<Job>,
     external: Vec<(String, String)>,
+    transient: BTreeMap<String, BTreeMap<String, Expr>>,
 }
 
 pub fn load(php_app: &Path, schema: &Schema) -> Inventory {
@@ -133,6 +134,16 @@ pub fn load(php_app: &Path, schema: &Schema) -> Inventory {
     for (path, source, class) in php_files(&php_app.join("extensions")) {
         if path.components().any(|c| c.as_os_str() == "Listeners") && source.contains("function handle(") {
             inv.external.push((class.name.clone(), path.strip_prefix(php_app).unwrap_or(&path).display().to_string()));
+        }
+    }
+    for (_, _, class) in php_files(&php_app.join("app/Models")) {
+        let Some(info) = schema.model(&class.name) else { continue };
+        for (prop, ty, default) in &class.props {
+            if let (Some(_), Some(value @ (Expr::Bool(_) | Expr::Int(_) | Expr::Str(_)))) = (ty, default)
+                && info.field(prop).is_none()
+            {
+                inv.transient.entry(class.name.clone()).or_default().insert(prop.clone(), value.clone());
+            }
         }
     }
     bind_events(&mut inv);
@@ -378,6 +389,9 @@ pub fn emit(
         report.total += 1;
         *report.dir_totals.entry(item.dir.into()).or_default() += 1;
         report.dirs.insert(item.unit.clone(), item.dir.into());
+        for (part, gap) in &item.parts {
+            report.skipped.push((item.unit.clone(), format!("{} {part}", item.method), gap.clone()));
+        }
         for send in &item.sends {
             report.skipped.push((
                 item.unit.clone(),
@@ -445,6 +459,7 @@ struct Item {
     file: String,
     code: Result<(String, BTreeSet<String>), Gap>,
     sends: Vec<String>,
+    parts: Vec<(String, Gap)>,
 }
 
 fn unit_info(schema: &Schema, class: &Class, dir: &str) -> ModelInfo {

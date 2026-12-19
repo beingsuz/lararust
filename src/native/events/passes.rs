@@ -26,6 +26,28 @@ pub(super) fn prepare(body: &[Stmt], class: &Class, inv: &Inventory, event: Opti
     Ok(Prepared { body, sends })
 }
 
+pub(super) const CHANGES_HAS: &str = "__changes_has";
+pub(super) const CHANGES_OLD: &str = "__changes_old";
+
+pub(super) fn subject(body: &[Stmt], var: &str, model: &str, changes: Option<&str>, inv: &Inventory) -> Vec<Stmt> {
+    let transient = inv.transient.get(model);
+    map_stmts(body, &mut |e| match e {
+        Expr::Method(r, m, args) if matches!(&**r, Expr::Var(v) if v == var) => {
+            let path = changes?;
+            let marker = match m.as_str() {
+                "isDirty" | "wasChanged" => CHANGES_HAS,
+                "getOriginal" => CHANGES_OLD,
+                _ => return None,
+            };
+            let [Arg { value: Expr::Str(column), .. }] = args.as_slice() else { return None };
+            let arg = |v: &str| Arg { name: None, value: Expr::Str(v.to_owned()) };
+            Some(Expr::Call(marker.into(), vec![arg(path), arg(model), arg(column)]))
+        }
+        Expr::Prop(r, p, _) if matches!(&**r, Expr::Var(v) if v == var) => transient.and_then(|t| t.get(p)).cloned(),
+        _ => None,
+    })
+}
+
 pub(super) fn chain(e: &Expr) -> Option<(String, String)> {
     let (Expr::Prop(r, _, _) | Expr::Method(r, _, _)) = e else { return None };
     let Expr::Prop(inner, prop, _) = &**r else { return None };
@@ -67,14 +89,15 @@ pub(super) fn alias(body: &[Stmt]) -> Vec<Stmt> {
     loop {
         let found = out.iter().enumerate().find_map(|(i, s)| match s {
             Stmt::Expr(Expr::Assign(l, r)) => match (&**l, &**r) {
-                (Expr::Var(x), Expr::Var(y)) if x != y && assignments(&out, x) == 1 && assignments(&out, y) == 0 => Some((i, x.clone(), y.clone())),
+                (Expr::Var(x), Expr::Var(y)) if x != y && assignments(&out, x) == 1 && assignments(&out, y) == 0 => Some((i, x.clone(), (**r).clone())),
+                (Expr::Var(x), Expr::Bool(_) | Expr::Int(_) | Expr::Str(_)) if assignments(&out, x) == 1 => Some((i, x.clone(), (**r).clone())),
                 _ => None,
             },
             _ => None,
         });
         let Some((i, x, y)) = found else { return out };
         out.remove(i);
-        out = substitute(&out, &x, &Expr::Var(y));
+        out = substitute(&out, &x, &y);
     }
 }
 

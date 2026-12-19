@@ -6,7 +6,7 @@ use super::super::schema::{ModelInfo, Schema};
 use super::super::ty::Ty;
 use super::ast::{Arg, Expr, Stmt};
 use super::bind::SHARED;
-use super::passes::{EVENT_FIELD, Prepared, effectful, prepare, shared_tail};
+use super::passes::{EVENT_FIELD, Prepared, effectful, prepare, shared_tail, subject, alias};
 use super::{Binding, Inventory, Item, MODEL_EVENTS, OBSERVER_METHODS, all_stmts, dispatched, struct_event, unit_info};
 use crate::naming::{ident, snake};
 
@@ -76,8 +76,10 @@ pub(super) fn lower_sourced(
     body: &[Stmt],
     sources: &[Source<'_>],
 ) -> Result<(Vec<String>, BTreeSet<String>), Gap> {
+    let deferred = format!("{body:?}").contains("afterCommit");
     let direct: Vec<Source<'_>> = sources.iter().map(|s| Source { php: s.php, rust: s.from.clone(), ty: s.ty.clone(), from: s.from.clone() }).collect();
-    if let Ok(lowering) = lower_body(schema, info, signatures, body, &direct, false)
+    if !deferred
+        && let Ok(lowering) = lower_body(schema, info, signatures, body, &direct, false)
         && lowering.saved.is_empty()
     {
         return Ok((lowering.lines, lowering.uses));
@@ -193,6 +195,7 @@ pub(super) fn listeners(
                 file: snake(&class.name),
                 code: Err(Gap::Unsupported("not lowered".into())),
                 sends: Vec::new(),
+                parts: Vec::new(),
             };
             item.code = (|| {
                 let (ty, fields, deleted) = trigger(inv, fqcn, schema)?;
@@ -231,6 +234,11 @@ pub(super) fn listeners(
                     }
                     body = vec![Stmt::Expr(Expr::Call(format!("{SHARED}{base}"), vec![Arg { name: None, value: init }]))];
                 }
+                if let Some(model) = ty.strip_prefix("laravel::model::").and_then(|t| t.split_once('<')).map(|(k, m)| (k == "Updated", m.trim_end_matches('>')))
+                    && let Some((field, _, _)) = fields.first()
+                {
+                    body = subject(&body, &format!("{EVENT_FIELD}{field}"), model.1, model.0.then_some("event.changes"), inv);
+                }
                 let (mut lines, mut uses) = lower_sourced(schema, &info, signatures, &body, &sources)?;
                 tail_call(&mut lines);
                 if !extra.is_empty() {
@@ -262,6 +270,7 @@ pub(super) fn observers(schema: &Schema, inv: &Inventory, signatures: &BTreeMap<
                 file: snake(&class.name),
                 code: Err(Gap::Unsupported("not lowered".into())),
                 sends: Vec::new(),
+                parts: Vec::new(),
             };
             let prepared = prepare(&method.body, class, inv, None);
             let bound: Vec<String> = all_stmts(&method.body)
@@ -299,7 +308,27 @@ pub(super) fn observers(schema: &Schema, inv: &Inventory, signatures: &BTreeMap<
                     ty: Ty::Model(observer.model.clone()),
                     from: "event.model".into(),
                 }];
-                let (mut lines, uses) = lower_sourced(schema, &info, signatures, &prepared.body, &sources)?;
+                let changes = (*kind == "Updated").then_some("event.changes");
+                let body = alias(&subject(&prepared.body, &param, &observer.model, changes, inv));
+                let (mut lines, uses) = match lower_sourced(schema, &info, signatures, &body, &sources) {
+                    Ok(done) => done,
+                    Err(whole) => {
+                        let mut kept: Vec<Stmt> = Vec::new();
+                        for (n, stmt) in body.iter().enumerate() {
+                            let mut trial = kept.clone();
+                            trial.push(stmt.clone());
+                            match lower_sourced(schema, &info, signatures, &trial, &sources) {
+                                Ok(_) => kept = trial,
+                                Err(gap) => item.parts.push((format!("statement {}", n + 1), gap)),
+                            }
+                        }
+                        if !effectful(&kept) {
+                            item.parts.clear();
+                            return Err(whole);
+                        }
+                        lower_sourced(schema, &info, signatures, &kept, &sources)?
+                    }
+                };
                 tail_call(&mut lines);
                 let name = format!("{}_observer_{}", snake(&observer.model), method.name);
                 let ty = format!("laravel::model::{kind}<{}>", observer.model);

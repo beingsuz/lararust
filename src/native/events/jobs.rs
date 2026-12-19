@@ -35,6 +35,7 @@ pub(super) fn jobs(schema: &Schema, inv: &Inventory, signatures: &BTreeMap<Strin
             file: snake(&job.group),
             code: Err(Gap::Unsupported("not lowered".into())),
             sends: Vec::new(),
+            parts: Vec::new(),
         };
         item.code = (|| {
             if let Some(f) = job.fields.iter().find(|f| f.ty.is_err()) {
