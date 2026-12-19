@@ -1,0 +1,12 @@
+<div
+x-data="notificationsComponent()"
+data-filament-notifications="{% if pulled %}mounted{% else %}pending{% endif %}"
+>
+<div
+class="fi-no fi-align-center fi-vertical-align-start"
+role="status"
+aria-atomic="false"
+>
+{% for n in notifications %}{% include "filament/notification.html" %}{% endfor %}
+</div>
+</div>

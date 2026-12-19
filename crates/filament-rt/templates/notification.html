@@ -1,0 +1,32 @@
+<div
+x-data="notificationComponent({ notification: JSON.parse('{\u0022id\u0022:\u0022{{ n.id }}\u0022,\u0022duration\u0022:{{ n.duration }}}') })"
+x-transition:enter-start="fi-transition-enter-start"
+x-transition:enter-end="fi-transition-enter-end"
+x-transition:leave-start="fi-transition-leave-start"
+x-transition:leave-end="fi-transition-leave-end"
+x-on:mouseenter="pauseDuration('hover')"
+x-on:mouseleave="resumeDuration('hover')"
+x-on:focusin="handleFocusIn($event)"
+x-on:focusout="handleFocusOut($event)"
+x-on:keydown.escape="handleEscape($event)"
+wire:key="{{ n.id }}.notifications.{{ n.id }}" x-on:close-notification.window="if ($event.detail.id == &#039;{{ n.id }}&#039;) close()" class="fi-no-notification fi-status-{{ n.status }}">
+{{ n.icon | safe }}
+<div class="fi-no-notification-main">
+<div class="fi-no-notification-text">
+<h3 class="fi-no-notification-title">
+{{ n.title }} </h3>
+{% if n.body %}<div class="fi-no-notification-body">
+{{ n.body }} </div>
+{% endif %}</div>
+</div>
+<button
+type="button"
+x-on:click="dismiss()"
+aria-label="Close notification"
+title="Close notification"
+class="fi-icon-btn fi-no-notification-close-btn"
+>
+<svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-slot="icon">
+<path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z"/>
+</svg> </button>
+</div>
