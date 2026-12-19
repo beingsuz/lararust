@@ -448,6 +448,7 @@ pub fn register(schema: &mut Schema, inv: &Inventory) -> BTreeMap<String, Signat
                 owned: fields.iter().map(|_| true).collect(),
                 ambient: false,
                 ambient_request: false,
+                ambient_session: false,
                 fallible: false,
                 ret: Ty::Unit,
             },

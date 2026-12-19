@@ -325,7 +325,7 @@ impl Emitter<'_> {
                     if !sig.params.is_empty() {
                         return Err(Gap::Unsupported(format!("accessor {model}::{} takes arguments", sig.name)));
                     }
-                    if sig.ambient_request {
+                    if sig.ambient_request || sig.ambient_session {
                         return Err(Gap::Unsupported(format!("accessor {model}::{} reads the request", sig.name)));
                     }
                     let call = format!("m.{}({args}){}", sig.name, if sig.is_async { ".await?" } else if sig.fallible { "?" } else { "" });

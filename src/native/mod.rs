@@ -9,6 +9,7 @@ mod extensions;
 pub mod http;
 pub mod livewire;
 mod lower;
+mod pricing;
 mod schema;
 mod ty;
 mod traits;
@@ -1477,6 +1478,9 @@ fn lower_method(
     if ctx.ambient_request {
         args.push("request: &laravel::http::Request".into());
     }
+    if ctx.ambient_session {
+        args.push("session: Option<&laravel::session::Session>".into());
+    }
     let ret_code = signature_ty(&ret, &info.name);
     let ret_code = if fallible { format!("laravel::Result<{ret_code}>") } else { ret_code };
     let vis = "pub ";
@@ -1511,11 +1515,15 @@ fn lower_method(
         owned,
         ambient: ctx.ambient,
         ambient_request: ctx.ambient_request,
+        ambient_session: ctx.ambient_session,
         fallible,
         ret,
     };
     if sig.ambient {
         notes.insert(format!("{}::{} takes the signed-in user as `auth_user` for Auth::user()", info.name, method.name));
+    }
+    if sig.ambient_session {
+        notes.insert(format!("{}::{} takes the current session as `session` for session()", info.name, method.name));
     }
     if sig.ambient_request {
         notes.insert(format!("{}::{} takes the current request as `request` for request()/Cookie", info.name, method.name));
@@ -1528,7 +1536,7 @@ fn lower_method(
 
 fn coalesced_with_text(body: &[Stmt], param: &str) -> bool {
     let text = format!("{body:?}");
-    text.contains(&format!("Binary(\"??\", Var(\"{param}\"), Str("))
+    text.contains(&format!("Binary(\"??\", Var(\"{param}\"), Str(")) || text.contains(&format!("Binary(\"??\", Var(\"{param}\"), Call(\"session\""))
 }
 
 fn body_use_ty(body: &[Stmt], param: &str) -> Option<Ty> {

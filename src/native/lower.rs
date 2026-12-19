@@ -103,6 +103,7 @@ pub struct Signature {
     pub owned: Vec<bool>,
     pub ambient: bool,
     pub ambient_request: bool,
+    pub ambient_session: bool,
     pub fallible: bool,
     pub ret: Ty,
 }
@@ -140,6 +141,7 @@ pub struct Ctx<'a> {
     pub probing: bool,
     pub ambient: bool,
     pub ambient_request: bool,
+    pub ambient_session: bool,
     pub fallible: bool,
     pub(crate) hook: Option<&'a dyn Hook>,
     scopes: Vec<BTreeMap<String, V>>,
@@ -187,6 +189,7 @@ impl<'a> Ctx<'a> {
             probing: false,
             ambient: false,
             ambient_request: false,
+            ambient_session: false,
             fallible: false,
             hook: None,
             scopes: vec![BTreeMap::new()],
@@ -1048,6 +1051,9 @@ impl<'a> Ctx<'a> {
         if let Some(v) = super::extensions::intercept(self, e, want) {
             return v;
         }
+        if let Some(v) = super::pricing::intercept(self, e, want) {
+            return v;
+        }
         if let Some(v) = super::events::intercept(self, e, want) {
             return v;
         }
@@ -1444,6 +1450,10 @@ impl<'a> Ctx<'a> {
         if sig.ambient_request {
             self.ambient_request = true;
             lowered.push("request".into());
+        }
+        if sig.ambient_session {
+            self.ambient_session = true;
+            lowered.push("session".into());
         }
         let mut code = format!("{recv}{}({})", sig.name, lowered.join(", "));
         if sig.is_async {

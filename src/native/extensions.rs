@@ -280,6 +280,7 @@ pub fn seed() -> BTreeMap<String, Signature> {
                 owned: vec![false],
                 ambient: false,
                 ambient_request: false,
+                ambient_session: false,
                 fallible: true,
                 ret: model(kind.any()),
             },
@@ -297,6 +298,7 @@ pub fn seed() -> BTreeMap<String, Signature> {
                     owned: spec.params.iter().map(|(_, t)| matches!(t, Ty::Map(..))).collect(),
                     ambient: false,
                     ambient_request: false,
+                    ambient_session: false,
                     fallible: spec.is_async,
                     ret: spec.ret.clone(),
                 },
@@ -939,7 +941,7 @@ fn adapter(spec: &Spec, sig: &Signature) -> Result<String, String> {
     if sig.receiver == Receiver::Mut {
         return Err("mutates the extension".into());
     }
-    if sig.ambient || sig.ambient_request {
+    if sig.ambient || sig.ambient_request || sig.ambient_session {
         return Err("needs the signed-in user or the current request".into());
     }
     if sig.params.len() > spec.params.len() {

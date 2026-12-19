@@ -44,6 +44,9 @@ pub(super) fn lower_body(
     if ctx.ambient && !ctx.ambient_request {
         lines.insert(0, "let auth_user: Option<&'static crate::models::User> = None;".into());
     }
+    if ctx.ambient_session {
+        lines.insert(0, "let session: Option<&'static laravel::session::Session> = None;".into());
+    }
     if ctx.ambient_request {
         return Err(Gap::Unsupported("reads the current request, which a listener or job does not receive".into()));
     }

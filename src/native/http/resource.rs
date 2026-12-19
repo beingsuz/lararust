@@ -269,7 +269,7 @@ impl<'a> Resources<'a> {
             let Some((_, (sig, _))) = found else {
                 return Err(Gap::Unbound(format!("{}::$attributes '{name}' reads the untranslated {model} accessor", class.name)));
             };
-            if sig.ambient_request || !sig.params.is_empty() || sig.receiver != crate::native::lower::Receiver::Ref {
+            if sig.ambient_request || sig.ambient_session || !sig.params.is_empty() || sig.receiver != crate::native::lower::Receiver::Ref {
                 return Err(Gap::Unsupported(format!("{}::$attributes '{name}' reads an accessor that needs the request", class.name)));
             }
             let call = format!("{var}.{}({})", sig.name, if sig.ambient { "None" } else { "" });
