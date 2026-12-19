@@ -17,6 +17,7 @@ pub enum Ty {
     Json,
     Duration,
     Opt(Box<Ty>),
+    Enum(String),
     Model(String),
     Models(String),
     Query(String),
@@ -29,6 +30,9 @@ impl Ty {
     pub fn from_rust(text: &str) -> Ty {
         if let Some(inner) = text.strip_prefix("Option<").and_then(|t| t.strip_suffix('>')) {
             return Ty::Opt(Box::new(Ty::from_rust(inner)));
+        }
+        if let Some(name) = text.strip_prefix("crate::enums::") {
+            return Ty::Enum(name.to_owned());
         }
         match text {
             "bool" => Ty::Bool,
@@ -70,6 +74,7 @@ impl Ty {
             | Ty::Ulid
             | Ty::Uuid
             | Ty::Ip
+            | Ty::Enum(_)
             | Ty::Unit => true,
             Ty::Opt(inner) => inner.is_copy(),
             _ => false,
@@ -111,6 +116,7 @@ impl fmt::Display for Ty {
             Ty::Json => write!(f, "serde_json::Value"),
             Ty::Duration => write!(f, "std::time::Duration"),
             Ty::Opt(inner) => write!(f, "Option<{inner}>"),
+            Ty::Enum(name) => write!(f, "crate::enums::{name}"),
             Ty::Model(name) => write!(f, "{name}"),
             Ty::Models(name) => write!(f, "Vec<{name}>"),
             Ty::Query(name) => write!(f, "laravel::db::Builder<{name}>"),

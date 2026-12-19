@@ -587,6 +587,13 @@ impl<'a> Ctx<'a> {
         let _ = nullsafe;
         let owner = self.expr(recv, None)?;
         match owner.ty.clone() {
+            Ty::Enum(_) if name == "value" => return Ok(V::new(format!("{}.value()", owner.wrapped()), Ty::StrRef)),
+            Ty::Opt(inner) if matches!(*inner, Ty::Enum(_)) && name == "value" => {
+                return Ok(V::new(format!("{}.map(|e| e.value())", owner.wrapped()), Ty::Opt(Box::new(Ty::StrRef))));
+            }
+            _ => {}
+        }
+        match owner.ty.clone() {
             Ty::Model(model) => {
                 let info = self.schema.model(&model).ok_or_else(|| Gap::Unbound(model.clone()))?;
                 if let Some(rel) = info.relation(name).cloned() {
@@ -898,6 +905,14 @@ impl<'a> Ctx<'a> {
     }
 
     fn class_const(&mut self, class: &str, name: &str) -> Lowered<V> {
+        let short = class.trim_start_matches('\\').rsplit('\\').next().unwrap_or(class);
+        if let Some(cases) = self.schema.enums.get(short) {
+            if !cases.iter().any(|(c, _)| c == name) {
+                return Err(Gap::Unbound(format!("{short}::{name}")));
+            }
+            self.uses.insert(format!("crate::enums::{short}"));
+            return Ok(V::new(format!("{short}::{name}"), Ty::Enum(short.to_owned())));
+        }
         let model = self.model_named(class).ok_or_else(|| Gap::Unbound(format!("{class}::{name}")))?;
         let (ty, _) = model
             .consts
@@ -1046,7 +1061,7 @@ impl<'a> Ctx<'a> {
                 format!("{}.as_deref().is_some_and(|v| {list}.contains(&v))", v.wrapped()),
                 Ty::Bool,
             )),
-            Ty::Int(_) | Ty::Bool => Ok(V::new(format!("{list}.contains(&{})", v.code), Ty::Bool)),
+            Ty::Int(_) | Ty::Bool | Ty::Enum(_) => Ok(V::new(format!("{list}.contains(&{})", v.code), Ty::Bool)),
             other => Err(Gap::Untyped(format!("in_array on {other}"))),
         }
     }
@@ -1552,10 +1567,10 @@ impl<'a> Ctx<'a> {
                 Ty::Str | Ty::StrRef => format!("{}.as_deref().is_some_and(|v| !v.is_empty() && v != \"0\")", v.wrapped()),
                 Ty::Int(_) => format!("{}.is_some_and(|v| v != 0)", v.wrapped()),
                 Ty::Bool => format!("{}.unwrap_or(false)", v.wrapped()),
-                Ty::Model(_) | Ty::Timestamp | Ty::Date | Ty::Ulid | Ty::Uuid | Ty::Ip => format!("{}.is_some()", v.wrapped()),
+                Ty::Model(_) | Ty::Timestamp | Ty::Date | Ty::Ulid | Ty::Uuid | Ty::Ip | Ty::Enum(_) => format!("{}.is_some()", v.wrapped()),
                 other => return Err(Gap::Untyped(format!("truthiness of Option<{other}>"))),
             },
-            Ty::Model(_) | Ty::Timestamp | Ty::Zoned | Ty::Date | Ty::Ulid | Ty::Uuid | Ty::Ip => "true".into(),
+            Ty::Model(_) | Ty::Timestamp | Ty::Zoned | Ty::Date | Ty::Ulid | Ty::Uuid | Ty::Ip | Ty::Enum(_) => "true".into(),
             other => return Err(Gap::Untyped(format!("truthiness of {other}"))),
         })
     }

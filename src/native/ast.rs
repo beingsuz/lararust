@@ -90,6 +90,33 @@ pub struct Class {
     pub consts: Vec<Const>,
 }
 
+#[derive(Debug, Clone)]
+pub struct Enum {
+    pub name: String,
+    pub cases: Vec<(String, Expr)>,
+}
+
+pub fn parse_enum(source: &str) -> Option<Enum> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_php::LANGUAGE_PHP.into())
+        .ok()?;
+    let tree = parser.parse(source, None)?;
+    let reader = Reader { src: source.as_bytes() };
+    let node = find_kind(tree.root_node(), "enum_declaration")?;
+    let name = reader.text(node.child_by_field_name("name")?);
+    let body = node.child_by_field_name("body")?;
+    let cases = named(body)
+        .filter(|c| c.kind() == "enum_case")
+        .filter_map(|c| {
+            let name = reader.text(c.child_by_field_name("name")?);
+            let value = reader.expr(c.child_by_field_name("value")?);
+            Some((name, value))
+        })
+        .collect();
+    Some(Enum { name, cases })
+}
+
 pub fn parse_class(source: &str) -> Option<Class> {
     let mut parser = Parser::new();
     parser

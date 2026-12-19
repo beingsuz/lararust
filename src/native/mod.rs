@@ -27,6 +27,7 @@ pub struct Report {
     pub emitted: Vec<(String, String, usize, usize)>,
     pub skipped: Vec<(String, String, Gap)>,
     pub consts: usize,
+    pub enums: usize,
     pub notes: BTreeSet<String>,
 }
 
@@ -44,7 +45,7 @@ struct Emitted {
 
 pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
     let saved = rust_app.join(".lararust/probe.json");
-    let probe: Probe = if saved.exists() {
+    let mut probe: Probe = if saved.exists() {
         serde_json::from_str(&std::fs::read_to_string(&saved)?).context("reading probe.json")?
     } else {
         Probe::run(
@@ -53,7 +54,20 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         )?
     };
     let tables = migrations::replay(&migrations::load_all(php_app)?);
+    let enums = load_enums(php_app);
+    for model in &mut probe.models {
+        for cast in model.casts.values_mut() {
+            if let Some(name) = cast.strip_prefix("App\\Enums\\")
+                && enums.contains_key(name)
+            {
+                *cast = format!("crate::enums::{name}");
+            }
+        }
+    }
     let mut schema = Schema::build(&probe, &tables);
+    schema.enums = enums;
+    let mut report = Report::default();
+    write_enums(&schema, rust_app, &mut report)?;
     let mut classes = BTreeMap::new();
     for model in &probe.models {
         if !schema.models.contains_key(&model.short) {
@@ -72,7 +86,6 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             classes.insert(model.short.clone(), class);
         }
     }
-    let mut report = Report::default();
     for model in &probe.models {
         let (Some(class), Some(info)) = (classes.get(&model.short), schema.model(&model.short)) else {
             continue;
@@ -85,6 +98,63 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         std::fs::write(&file, code).with_context(|| format!("writing {}", file.display()))?;
     }
     Ok(report)
+}
+
+fn load_enums(php_app: &Path) -> BTreeMap<String, Vec<(String, String)>> {
+    let mut enums = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(php_app.join("app/Enums")) else { return enums };
+    for entry in entries.flatten() {
+        let Ok(source) = std::fs::read_to_string(entry.path()) else { continue };
+        let Some(parsed) = ast::parse_enum(&source) else { continue };
+        let cases: Option<Vec<(String, String)>> = parsed
+            .cases
+            .iter()
+            .map(|(name, value)| match value {
+                Expr::Str(v) => Some((name.clone(), v.clone())),
+                _ => None,
+            })
+            .collect();
+        if let Some(cases) = cases.filter(|c| !c.is_empty()) {
+            enums.insert(parsed.name, cases);
+        }
+    }
+    enums
+}
+
+fn write_enums(schema: &Schema, rust_app: &Path, report: &mut Report) -> Result<()> {
+    if schema.enums.is_empty() {
+        return Ok(());
+    }
+    let dir = rust_app.join("src/enums");
+    std::fs::create_dir_all(&dir)?;
+    let mut mods = String::new();
+    let mut exports = String::new();
+    for (name, cases) in &schema.enums {
+        let module = snake(name);
+        let mut code = String::from(
+            "use laravel::Enum;\nuse serde::{Deserialize, Serialize};\n\n#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]\n",
+        );
+        let _ = writeln!(code, "pub enum {name} {{");
+        for (case, value) in cases {
+            let _ = writeln!(code, "    #[serde(rename = {})]\n    {case},", rust_string(value));
+        }
+        let _ = writeln!(code, "}}\n\nimpl {name} {{\n    pub fn value(self) -> &'static str {{\n        match self {{");
+        for (case, value) in cases {
+            let _ = writeln!(code, "            Self::{case} => {},", rust_string(value));
+        }
+        code.push_str("        }\n    }\n}\n");
+        std::fs::write(dir.join(format!("{module}.rs")), code)?;
+        let _ = writeln!(mods, "mod {module};");
+        let _ = writeln!(exports, "pub use {module}::{name};");
+        report.enums += 1;
+    }
+    std::fs::write(dir.join("mod.rs"), format!("{mods}\n{exports}"))?;
+    let lib = rust_app.join("src/lib.rs");
+    let lib_code = std::fs::read_to_string(&lib)?;
+    if !lib_code.lines().any(|l| l.trim() == "pub mod enums;") {
+        std::fs::write(&lib, format!("pub mod enums;\n{lib_code}"))?;
+    }
+    Ok(())
 }
 
 fn const_value(e: &Expr) -> Option<(Ty, String)> {
@@ -534,6 +604,7 @@ pub fn print(report: &Report) {
     println!("  emitted as typed Rust: {emitted}");
     println!("  skipped: {skipped}");
     println!("Constants emitted: {}", report.consts);
+    println!("Enums emitted: {}", report.enums);
     println!(
         "Lines: {php} PHP -> {rust} Rust ({:.2} Rust per PHP line)",
         if php == 0 { 0.0 } else { rust as f64 / php as f64 }
