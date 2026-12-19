@@ -353,7 +353,7 @@ impl Ctx<'_> {
                 if let Some(name) = &tree.includes {
                     lines.push(format!("let includes = {name}::parse(&params.includes());"));
                     if !tree.forwarded.is_empty() {
-                        lines.push("if includes.forwards() {\n        return crate::http::front_door::forward(request).await;\n    }".into());
+                        lines.push("if includes.forwards() {\n        return crate::http::front_door::forward(request.into_http()).await;\n    }".into());
                     }
                     lines.push(format!("includes.load(&mut {rows}).await?;"));
                 }
@@ -379,7 +379,7 @@ impl Ctx<'_> {
                 if let Some(name) = &tree.includes {
                     lines.push(format!("let includes = {name}::parse(&params.includes());"));
                     if !tree.forwarded.is_empty() {
-                        lines.push("if includes.forwards() {\n        return crate::http::front_door::forward(request).await;\n    }".into());
+                        lines.push("if includes.forwards() {\n        return crate::http::front_door::forward(request.into_http()).await;\n    }".into());
                     }
                     lines.push(format!("includes.load(std::slice::from_mut(&mut {rust})).await?;"));
                 }
@@ -523,7 +523,7 @@ impl Ctx<'_> {
         lines.push("let params = Params::parse(&request);".into());
         lines.push(format!("let includes = {name}::parse(&params.includes());"));
         if !tree.forwarded.is_empty() {
-            lines.push("if includes.forwards() {\n        return crate::http::front_door::forward(request).await;\n    }".into());
+            lines.push("if includes.forwards() {\n        return crate::http::front_door::forward(request.into_http()).await;\n    }".into());
         }
         if auditable {
             lines.push("let raw = json_api::raw_input(&request);".into());

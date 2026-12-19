@@ -393,7 +393,7 @@ pub fn pending_handler(function: &str, php_source: Option<&str>) -> String {
         .map(|s| format!("// Ported from {s}\n"))
         .unwrap_or_default();
     format!(
-        "{source}pub async fn {function}(request: Request) -> laravel::Result<Response> {{\n    {PENDING}\n    crate::http::front_door::forward(request).await\n}}\n"
+        "{source}pub async fn {function}(request: laravel::axum::extract::Request) -> laravel::Result<Response> {{\n    {PENDING}\n    crate::http::front_door::forward(request).await\n}}\n"
     )
 }
 
