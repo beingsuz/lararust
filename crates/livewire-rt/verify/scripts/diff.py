@@ -1,4 +1,4 @@
-import html, json, os, re, sys, urllib.request, http.cookiejar
+import html, json, os, re, sys, urllib.request, urllib.parse, http.cookiejar
 
 PHP = os.environ.get("LW_PHP", "http://127.0.0.1:8211")
 RUST = os.environ.get("LW_RUST", "http://127.0.0.1:8212")
@@ -37,7 +37,8 @@ class Client:
         self.snapshots = {}
 
     def fresh(self):
-        jar = urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+        self.jar = http.cookiejar.CookieJar()
+        jar = urllib.request.HTTPCookieProcessor(self.jar)
         self.opener = urllib.request.build_opener(jar)
         self.poster = urllib.request.build_opener(jar, NoRedirect)
 
@@ -188,6 +189,23 @@ def run(scenario):
                 continue
             if step[0] == "upload":
                 steps.append(norm(upload(c, *step[1:])))
+                continue
+            if step[0] == "cookie":
+                import subprocess
+                php = os.environ.get("LARARUST_PHP", os.path.expanduser("~/Documents/GitHub/lararust/tools/php/php"))
+                script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cookie.php")
+                value = subprocess.run([php, script, os.environ["LW_PHP_APP"], step[1], step[2]], capture_output=True, text=True, check=True).stdout
+                host = urllib.parse.urlparse(base).hostname
+                c.jar.set_cookie(http.cookiejar.Cookie(0, step[1], value, None, False, host, False, False, "/", True, False, None, False, None, None, {}))
+                continue
+            if step[0] == "flush":
+                if base == PHP:
+                    import subprocess
+                    php = os.environ.get("LARARUST_PHP", os.path.expanduser("~/Documents/GitHub/lararust/tools/php/php"))
+                    subprocess.run([php, "artisan", "cache:clear"], cwd=os.environ["LW_PHP_APP"], capture_output=True, check=True)
+                continue
+            if step[0] == "jar":
+                steps.append({"jar": sorted(k.name for k in c.jar if k.name in step[1:])})
                 continue
             if step[0] == "get":
                 c.path = step[1]
