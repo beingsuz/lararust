@@ -125,7 +125,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
                     .routes
                     .iter()
                     .find(|r| r.controller.as_deref() == Some(class.fqcn.as_str()) && r.methods.iter().any(|m| m == "GET"))
-                    .map(|route| page_route(route, &unit, generated_auth, &page_middleware, &models.schema));
+                    .map(|route| page_route(route, &unit, generated_auth, &page_middleware, &models.schema, &policies, php_app));
                 let route = page.as_ref().map(|p| p.as_ref().map(|p| p.registration.clone()).map_err(Clone::clone));
                 let fresh: usize = unit.templates.iter().filter(|(v, _)| counted.insert((*v).clone())).map(|(_, t)| t.lines().count()).sum();
                 let lines = unit.lines + fresh + page.as_ref().and_then(|p| p.as_ref().ok()).map_or(0, |p| p.handler.lines().count() + 1);
@@ -288,8 +288,18 @@ fn page_guard(php_app: &Path, schema: &super::schema::Schema, signatures: &std::
     Ok(prelude.into_iter().chain(lines).collect::<Vec<_>>().join("\n"))
 }
 
-fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool, page_middleware: &std::collections::BTreeMap<String, Result<String, Gap>>, schema: &super::schema::Schema) -> Result<PageRoute, Gap> {
+#[allow(clippy::too_many_arguments)]
+fn page_route(
+    route: &crate::probe::Route,
+    unit: &Unit,
+    generated_auth: bool,
+    page_middleware: &std::collections::BTreeMap<String, Result<String, Gap>>,
+    schema: &super::schema::Schema,
+    policies: &std::collections::BTreeMap<String, String>,
+    php_app: &Path,
+) -> Result<PageRoute, Gap> {
     let mut guards = Vec::new();
+    let mut abilities = Vec::new();
     let mut steps: Vec<String> = Vec::new();
     let (mut auth, mut verified) = (false, false);
     for middleware in &route.middleware {
@@ -298,6 +308,7 @@ fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool, pa
             "guest" => guards.push("crate::livewire::guest(&request)"),
             "auth" => auth = true,
             "MustVerfiyEmail" => verified = true,
+            other if other.starts_with("can:") => abilities.push(other.trim_start_matches("can:").to_owned()),
             other => match page_middleware.get(other) {
                 Some(Ok(code)) => steps.push(code.clone()),
                 Some(Err(gap)) => return Err(prefix_gap(gap.clone(), &format!("route middleware {other} on /{}", route.uri))),
@@ -331,6 +342,40 @@ fn page_route(route: &crate::probe::Route, unit: &Unit, generated_auth: bool, pa
         let path = schema.path(model);
         let _ = writeln!(body, "    let {} = {path}::first_where({path}::{column_field}.eq({})).await?.ok_or_else(|| laravel::abort(404))?;", ident(param), ident(param));
         bound.push((param.clone(), field.clone()));
+    }
+    for (param, field, model) in &unit.record_fields {
+        if !route.parameters.contains(param) || bound.iter().any(|(b, _)| b == param) {
+            continue;
+        }
+        let source = std::fs::read_to_string(php_app.join(format!("app/Models/{model}.php"))).unwrap_or_default();
+        if source.contains("function resolveRouteBinding") || source.contains("function getRouteKeyName") {
+            return Err(Gap::Unsupported(format!("route binding of {model} by a custom key on /{}", route.uri)));
+        }
+        let info = schema.model(model).ok_or_else(|| Gap::Unbound(model.clone()))?;
+        let (key, key_ty) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{model} key")))?;
+        let path = schema.path(model);
+        let name = ident(param);
+        let _ = writeln!(body, "    let {name} = {path}::first_where({path}::{key}.eq({name}.parse::<{key_ty}>().map_err(|_| laravel::abort(404))?)).await?.ok_or_else(|| laravel::abort(404))?;");
+        bound.push((param.clone(), field.clone()));
+    }
+    if !abilities.is_empty() {
+        let _ = writeln!(body, "    let auth_user = request.user::<crate::models::User>().await?;");
+    }
+    for ability in &abilities {
+        let (ability, param) = ability.split_once(',').ok_or_else(|| Gap::Unsupported(format!("route middleware can:{ability} without a record on /{}", route.uri)))?;
+        let (_, _, model) = unit.record_fields.iter().find(|(php, _, _)| php == param).filter(|_| bound.iter().any(|(b, _)| b == param)).ok_or_else(|| Gap::Unsupported(format!("route middleware can:{ability},{param} on /{}", route.uri)))?;
+        let check = policies.get(&format!("{model}::{ability}")).ok_or_else(|| Gap::Unbound(format!("{model}Policy::{ability}() (route middleware on /{})", route.uri)))?;
+        let _ = writeln!(
+            body,
+            "    {{
+        let policy_user = auth_user.as_ref().ok_or_else(|| laravel::abort(403))?;
+        let policy_target = &{};
+        if !({check}) {{
+            return Err(laravel::abort(403));
+        }}
+    }}",
+            ident(param)
+        );
     }
     for code in &steps {
         let _ = writeln!(body, "{code}");
