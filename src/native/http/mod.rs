@@ -859,9 +859,40 @@ fn dependencies(rust_app: &Path) -> Result<()> {
         }
     }
     manifest = manifest.replace("serde_json = \"1\"", "serde_json = { version = \"1\", features = [\"preserve_order\"] }");
+    let env = std::fs::read_to_string(rust_app.join(".env")).unwrap_or_default();
+    let setting = |key: &str| {
+        env.lines()
+            .find_map(|l| l.strip_prefix(&format!("{key}=")))
+            .map(|v| v.trim().trim_matches('"').to_owned())
+            .unwrap_or_default()
+    };
+    let mut features = vec![match setting("DB_CONNECTION").as_str() {
+        "mysql" | "mariadb" => "database-mysql",
+        "pgsql" => "database-postgres",
+        _ => "database-sqlite",
+    }];
+    let drivers = [setting("CACHE_STORE"), setting("QUEUE_CONNECTION"), setting("SESSION_DRIVER")];
+    if drivers.iter().any(|d| d == "redis") {
+        features.push("redis");
+    }
+    if drivers.iter().any(|d| d == "sqs") {
+        features.push("sqs");
+    }
+    let list = features.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(", ");
+    manifest = manifest
+        .lines()
+        .map(|l| if l.starts_with("laravel-rust = ") { format!("laravel-rust = {{ version = \"0.4\", features = [{list}] }}") } else { l.to_owned() })
+        .collect::<Vec<_>>()
+        .join("\n");
+    manifest.push('\n');
+    if !manifest.contains("[profile.release]") {
+        manifest.push_str(RELEASE_PROFILE);
+    }
     std::fs::write(path, manifest)?;
     Ok(())
 }
+
+const RELEASE_PROFILE: &str = "\n[profile.release]\nopt-level = \"s\"\nlto = \"fat\"\ncodegen-units = 1\nstrip = true\n";
 
 pub fn print(report: &Report) {
     let generated: Vec<&Outcome> = report.routes.iter().filter(|o| o.result.is_ok()).collect();
