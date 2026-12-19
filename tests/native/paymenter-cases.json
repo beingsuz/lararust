@@ -1,0 +1,595 @@
+[
+ {
+  "model": "Session",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1"
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1"
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1"
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1"
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0"
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0"
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0"
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0"
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Opera/9.80 (Macintosh; Intel Mac OS X 10.6.8; U; en) Presto/2.12 Version/12.16"
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Opera/9.80 (Macintosh; Intel Mac OS X 10.6.8; U; en) Presto/2.12 Version/12.16"
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Opera/9.80 (Macintosh; Intel Mac OS X 10.6.8; U; en) Presto/2.12 Version/12.16"
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": "Opera/9.80 (Macintosh; Intel Mac OS X 10.6.8; U; en) Presto/2.12 Version/12.16"
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": null
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": null
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": null
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": null
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": ""
+  }
+ },
+ {
+  "model": "Session",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": "abc",
+   "payload": "x",
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": ""
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getIsMobileAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": ""
+  }
+ },
+ {
+  "model": "UserSession",
+  "method": "getFormattedDeviceAttribute",
+  "attrs": {
+   "id": 1,
+   "ulid": "01K7XRWX0E4CMFRGZ8F5T0XFJN",
+   "user_id": 1,
+   "last_activity": "2026-01-01 10:00:00",
+   "user_agent": ""
+  }
+ },
+ {
+  "model": "Extension",
+  "method": "path",
+  "attrs": {
+   "id": 1,
+   "name": "Stripe",
+   "extension": "stripe",
+   "type": "gateway",
+   "enabled": 1
+  }
+ },
+ {
+  "model": "Extension",
+  "method": "namespace",
+  "attrs": {
+   "id": 1,
+   "name": "Stripe",
+   "extension": "stripe",
+   "type": "gateway",
+   "enabled": 1
+  }
+ },
+ {
+  "model": "Extension",
+  "method": "path",
+  "attrs": {
+   "id": 2,
+   "name": "x",
+   "extension": "éclair",
+   "type": "server",
+   "enabled": 0
+  }
+ },
+ {
+  "model": "Invoice",
+  "method": "pdfDownloadFilename",
+  "attrs": {
+   "id": 7,
+   "number": "INV/2026\\001",
+   "user_id": 1,
+   "currency_code": "USD",
+   "status": "paid"
+  }
+ },
+ {
+  "model": "Invoice",
+  "method": "pdfDownloadFilename",
+  "attrs": {
+   "id": 7,
+   "number": null,
+   "user_id": 1,
+   "currency_code": "USD",
+   "status": "paid"
+  }
+ },
+ {
+  "model": "Invoice",
+  "method": "pdfDownloadFilename",
+  "attrs": {
+   "id": 7,
+   "number": "0",
+   "user_id": 1,
+   "currency_code": "USD",
+   "status": "paid"
+  }
+ },
+ {
+  "model": "Invoice",
+  "method": "pdfDownloadFilename",
+  "attrs": {
+   "id": 9,
+   "number": "///",
+   "user_id": 1,
+   "currency_code": "USD",
+   "status": "paid"
+  }
+ },
+ {
+  "model": "InvoiceItem",
+  "method": "total",
+  "attrs": {
+   "id": 1,
+   "invoice_id": 1,
+   "quantity": 3,
+   "price": "19.99",
+   "description": "x"
+  }
+ },
+ {
+  "model": "InvoiceItem",
+  "method": "total",
+  "attrs": {
+   "id": 1,
+   "invoice_id": 1,
+   "quantity": 7,
+   "price": "0.15",
+   "description": "x"
+  }
+ },
+ {
+  "model": "InvoiceTransaction",
+  "method": "refundableAmount",
+  "attrs": {
+   "id": 1,
+   "invoice_id": 1,
+   "amount": "10.50",
+   "refunded_amount": "3.25",
+   "fee": "0",
+   "status": "succeeded"
+  }
+ },
+ {
+  "model": "NotificationTemplate",
+  "method": "isEmailUserControllable",
+  "attrs": {
+   "id": 1,
+   "key": "k",
+   "name": "n",
+   "subject": "s",
+   "body": "b",
+   "mail_enabled": "choice_on",
+   "in_app_enabled": "force"
+  }
+ },
+ {
+  "model": "NotificationTemplate",
+  "method": "isInAppUserControllable",
+  "attrs": {
+   "id": 1,
+   "key": "k",
+   "name": "n",
+   "subject": "s",
+   "body": "b",
+   "mail_enabled": "choice_on",
+   "in_app_enabled": "force"
+  }
+ },
+ {
+  "model": "NotificationTemplate",
+  "method": "isEmailUserControllable",
+  "attrs": {
+   "id": 1,
+   "key": "k",
+   "name": "n",
+   "subject": "s",
+   "body": "b",
+   "mail_enabled": "never",
+   "in_app_enabled": "choice_off"
+  }
+ },
+ {
+  "model": "NotificationTemplate",
+  "method": "isInAppUserControllable",
+  "attrs": {
+   "id": 1,
+   "key": "k",
+   "name": "n",
+   "subject": "s",
+   "body": "b",
+   "mail_enabled": "never",
+   "in_app_enabled": "choice_off"
+  }
+ },
+ {
+  "model": "TicketMessageAttachment",
+  "method": "canPreview",
+  "attrs": {
+   "id": 1,
+   "uuid": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "filename": "a.png",
+   "path": "p",
+   "filesize": 1,
+   "mime_type": "image/png",
+   "ticket_message_id": 1
+  }
+ },
+ {
+  "model": "TicketMessageAttachment",
+  "method": "canPreview",
+  "attrs": {
+   "id": 1,
+   "uuid": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "filename": "a.pdf",
+   "path": "p",
+   "filesize": 1,
+   "mime_type": "application/pdf",
+   "ticket_message_id": 1
+  }
+ },
+ {
+  "model": "User",
+  "method": "initials",
+  "attrs": {
+   "id": 1,
+   "first_name": "Ada",
+   "last_name": "Lovelace",
+   "email": "a@b.c",
+   "password": "h"
+  }
+ },
+ {
+  "model": "User",
+  "method": "name",
+  "attrs": {
+   "id": 1,
+   "first_name": "Ada",
+   "last_name": "Lovelace",
+   "email": "a@b.c",
+   "password": "h"
+  }
+ },
+ {
+  "model": "User",
+  "method": "initials",
+  "attrs": {
+   "id": 1,
+   "first_name": "élodie",
+   "last_name": "ünal",
+   "email": "a@b.c",
+   "password": "h"
+  }
+ },
+ {
+  "model": "User",
+  "method": "name",
+  "attrs": {
+   "id": 1,
+   "first_name": "élodie",
+   "last_name": "ünal",
+   "email": "a@b.c",
+   "password": "h"
+  }
+ },
+ {
+  "model": "User",
+  "method": "initials",
+  "attrs": {
+   "id": 1,
+   "first_name": null,
+   "last_name": null,
+   "email": "a@b.c",
+   "password": "h"
+  }
+ },
+ {
+  "model": "User",
+  "method": "name",
+  "attrs": {
+   "id": 1,
+   "first_name": null,
+   "last_name": null,
+   "email": "a@b.c",
+   "password": "h"
+  }
+ },
+ {
+  "model": "User",
+  "method": "initials",
+  "attrs": {
+   "id": 1,
+   "first_name": "",
+   "last_name": "x",
+   "email": "a@b.c",
+   "password": "h"
+  }
+ },
+ {
+  "model": "User",
+  "method": "name",
+  "attrs": {
+   "id": 1,
+   "first_name": "",
+   "last_name": "x",
+   "email": "a@b.c",
+   "password": "h"
+  }
+ },
+ {
+  "model": "User",
+  "method": "initials",
+  "attrs": {
+   "id": 1,
+   "first_name": "Zoë",
+   "last_name": null,
+   "email": "a@b.c",
+   "password": "h"
+  }
+ },
+ {
+  "model": "User",
+  "method": "name",
+  "attrs": {
+   "id": 1,
+   "first_name": "Zoë",
+   "last_name": null,
+   "email": "a@b.c",
+   "password": "h"
+  }
+ }
+]

@@ -139,6 +139,13 @@ enum Cmd {
     },
     #[command(about = "Emit typed Rust for the custom methods of the PHP app's models into a scaffolded app")]
     NativeModels { php_app: PathBuf, rust_app: PathBuf },
+    #[command(about = "Run emitted pure model methods and their PHP originals on the same inputs and compare")]
+    NativeDiff {
+        php_app: PathBuf,
+        rust_app: PathBuf,
+        #[arg(long)]
+        cases: PathBuf,
+    },
     #[command(about = "Compare a compiled app's responses with the PHP app's for the same URIs")]
     AppGate {
         php_app: PathBuf,
@@ -451,6 +458,9 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::NativeModels { php_app, rust_app } => {
             native::print(&native::run(&existing(&php_app)?, &existing(&rust_app)?)?)
+        }
+        Cmd::NativeDiff { php_app, rust_app, cases } => {
+            native::diff::print(&native::diff::run(&existing(&php_app)?, &existing(&rust_app)?, &cases)?)
         }
         Cmd::Reach { php_app } => reach::print(&reach::run(&php_app)?),
         Cmd::PhpxDiff { dir, runtime_crates } => {

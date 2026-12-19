@@ -1,5 +1,6 @@
 mod ast;
 mod bind;
+pub mod diff;
 mod lower;
 mod schema;
 mod ty;
@@ -29,6 +30,8 @@ pub struct Report {
     pub consts: usize,
     pub enums: usize,
     pub hooks: Vec<(String, String, String)>,
+    pub signatures: BTreeMap<(String, String), (Signature, Option<String>)>,
+    pub schema: Schema,
     pub notes: BTreeSet<String>,
 }
 
@@ -90,6 +93,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
             classes.insert(model.short.clone(), class);
         }
     }
+    let schema = schema;
     for model in &probe.models {
         let (Some(class), Some(info)) = (classes.get(&model.short), schema.model(&model.short)) else {
             continue;
@@ -101,6 +105,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         let file = rust_app.join(&generated.file);
         std::fs::write(&file, code).with_context(|| format!("writing {}", file.display()))?;
     }
+    report.schema = schema;
     Ok(report)
 }
 
@@ -536,9 +541,14 @@ fn model_impl(
             break;
         }
     }
-    for (method, _) in &pending {
+    for (method, attr) in &pending {
         match done.remove(&method.name) {
             Some(mut emitted) => {
+                if let Some(sig) = signatures.get(&method.name) {
+                    report
+                        .signatures
+                        .insert((info.name.clone(), method.name.clone()), (sig.clone(), attr.clone()));
+                }
                 if let Some(formatted) = rustfmt(&emitted.code, rust_app) {
                     emitted.code = formatted;
                 }
