@@ -143,6 +143,8 @@ pub fn parse_return(source: &str) -> Option<Expr> {
     named(ret).next().map(|e| reader.expr(e))
 }
 
+pub const DYNAMIC_METHOD: &str = "__dynamic_method";
+
 pub fn parse_class(source: &str) -> Option<Class> {
     let mut parser = Parser::new();
     parser
@@ -511,7 +513,13 @@ impl Reader<'_> {
                     Some(name) if name.kind() == "variable_name" => {
                         Expr::Method(sub("object"), format!("${}", self.var_name(name)), self.args(field("arguments")))
                     }
-                    _ => Expr::Unsupported("dynamic method name".into()),
+                    Some(name) => {
+                        let inner = if name.kind().ends_with("expression") { name } else { named(name).next().unwrap_or(name) };
+                        let mut args = vec![Arg { name: None, value: self.expr(field("object").unwrap_or(name)) }, Arg { name: None, value: self.expr(inner) }];
+                        args.extend(self.args(field("arguments")));
+                        Expr::Call(DYNAMIC_METHOD.into(), args)
+                    }
+                    None => Expr::Unsupported("dynamic method name".into()),
                 }
             }
             "scoped_call_expression" => Expr::Static(
