@@ -11,8 +11,8 @@ pub mod livewire;
 mod lower;
 mod pricing;
 mod schema;
-mod ty;
 mod traits;
+mod ty;
 pub mod views;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,6 +104,7 @@ pub fn run(php_app: &Path, rust_app: &Path) -> Result<Report> {
         if let Some(class) = ast::parse_class(&source).map(|c| events::rewrite(pricing::rewrite(traits::merge(php_app, c)), &closed)) {
             if let Some(info) = schema.models.get_mut(&model.short) {
                 declare(info, &class);
+                pricing::model_defaults(info, &class);
                 for c in &class.consts {
                     if let Some(value) = const_value(&c.value) {
                         info.consts.insert(c.name.clone(), value);
@@ -1351,6 +1352,12 @@ fn lower_method(
         }
         if ty == Ty::Infer && matches!(p.default, Some(Expr::Null)) && coalesced_with_text(&body, &p.name) {
             ty = Ty::Opt(Box::new(Ty::StrRef));
+        }
+        if ty == Ty::Infer && matches!(p.default, Some(Expr::Null)) {
+            ty = pricing::nullable_param(schema, &body, &p.name).unwrap_or(Ty::Infer);
+        }
+        if ty == Ty::Infer && p.default.is_none() {
+            ty = pricing::operand_param(info, &body, &p.name).unwrap_or(Ty::Infer);
         }
         if ty == Ty::Infer {
             ty = match &p.default {

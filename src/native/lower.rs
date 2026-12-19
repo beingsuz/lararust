@@ -220,6 +220,18 @@ impl<'a> Ctx<'a> {
             .map(|p| V::place(p.rust.clone(), p.ty.clone()))
     }
 
+    pub fn push_scope(&mut self) {
+        self.scopes.push(BTreeMap::new());
+    }
+
+    pub fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    pub fn bind(&mut self, name: &str, v: V) {
+        self.declare(name, v);
+    }
+
     fn declare(&mut self, name: &str, v: V) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_owned(), v);
