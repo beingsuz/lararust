@@ -194,6 +194,7 @@ livewire auth.tfa
 livewire auth.verify-email
 livewire cart
 livewire client.account
+livewire client.credits
 livewire components.cart
 livewire components.currency-switch
 livewire components.locale-switch
@@ -208,6 +209,8 @@ livewire services
 livewire services.cancel
 livewire services.widget
 livewire tickets
+livewire tickets.create
+livewire tickets.show
 livewire tickets.widget
 livewire-route auth.login
 livewire-route auth.password.request
@@ -217,6 +220,7 @@ livewire-route auth.tfa
 livewire-route auth.verify-email
 livewire-route cart
 livewire-route client.account
+livewire-route client.credits
 livewire-route dashboard
 livewire-route home
 livewire-route invoices
@@ -224,6 +228,8 @@ livewire-route products
 livewire-route products.show
 livewire-route services
 livewire-route tickets
+livewire-route tickets.create
+livewire-route tickets.show
 method AdjustmentNote::formattedAmount
 method AdjustmentNoteObserver::creating
 method AuthLogin::event
