@@ -484,7 +484,11 @@ fn after_commit(ctx: &mut Ctx<'_>, args: &[Arg]) -> Result<V, Gap> {
             captures.push(format!("let {0} = {0}.clone();", v.code));
         }
     }
-    let lines = ctx.body(body)?;
+    let mut lines = ctx.body(body)?;
+    if lines.iter().any(|l| l.contains("auth_user")) {
+        captures.push("let auth_user = auth_user.cloned();".into());
+        lines.insert(0, "let auth_user = auth_user.as_ref();".into());
+    }
     ctx.is_async = true;
     ctx.fallible = true;
     let inner: Vec<String> = lines.iter().map(|l| super::super::lower::indent(l, 2)).collect();
