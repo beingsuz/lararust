@@ -3242,7 +3242,8 @@ impl<'a> Ctx<'a> {
             (Ty::Opt(inner), other) | (other, Ty::Opt(inner)) if !ordering && inner.base() == other.base() || (matches!(**inner, Ty::Str) && *other == Ty::StrRef) => {
                 let (opt, plain) = if a.ty.is_opt() { (&a, &b) } else { (&b, &a) };
                 let opt_code = if matches!(**inner, Ty::Str) { format!("{}.as_deref()", opt.wrapped()) } else { opt.wrapped() };
-                Ok(V::op(format!("{opt_code} {rust} Some({})", plain.code), Ty::Bool))
+                let plain_code = if matches!(**inner, Ty::Str) && plain.ty == Ty::Str { format!("{}.as_str()", plain.wrapped()) } else { plain.code.clone() };
+                Ok(V::op(format!("{opt_code} {rust} Some({plain_code})"), Ty::Bool))
             }
             (x, y) if x == y && !matches!(x, Ty::Opt(_) | Ty::Models(_) | Ty::Query(_) | Ty::Json) => {
                 Ok(V::op(format!("{} {rust} {}", a.wrapped(), b.wrapped()), Ty::Bool))
