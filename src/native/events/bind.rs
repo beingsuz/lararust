@@ -62,6 +62,12 @@ pub(super) fn wrap(v: &V) -> String {
 }
 
 pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Result<V, Gap>> {
+    if matches!(ctx.model.dir.as_str(), "app/Services" | "app/Listeners" | "app/Observers" | "app/Jobs")
+        && matches!(e, Expr::Method(_, name, _) if name == "updateOrCreate")
+        && let Some(done) = super::super::extensions::relations::intercept(ctx, e)
+    {
+        return Some(done);
+    }
     match e {
         Expr::Call(f, args) if f == "event" || f == BACKGROUND => {
             let [Arg { value: Expr::New(class, args), .. }] = args.as_slice() else { return None };
@@ -195,6 +201,22 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
                 Ok(value(format!("{{\n    let mut target = {target};\n    laravel::model::update!(target {{ {field} {op} {} }}).await?;\n}}", owned(&v)), Ty::Unit))
             })())
         }
+        Expr::Method(recv, name, args) if matches!(name.as_str(), "whereIn" | "whereNotIn") && matches!(args.as_slice(), [Arg { value: Expr::Str(_), .. }, _]) => {
+            let [Arg { value: Expr::Str(column), .. }, list] = args.as_slice() else { return None };
+            let q = ctx.expr(recv, None).ok()?;
+            let Ty::Query(model) = q.ty.clone() else { return None };
+            let (field, _) = ctx.schema.model(&model)?.field(column)?;
+            let l = match ctx.expr(&list.value, None) {
+                Ok(l) => l,
+                Err(gap) => return Some(Err(gap)),
+            };
+            if !(matches!(l.ty, Ty::List(_)) || l.ty.to_string().starts_with("Vec<")) {
+                return None;
+            }
+            let op = if name == "whereIn" { "is_in" } else { "is_not_in" };
+            ctx.uses.insert(ctx.schema.path(&model));
+            Some(Ok(V { code: format!("{}.filter({model}::{field}.{op}(&{}))", wrap(&q), l.code), ty: q.ty.clone(), atom: true, place: false }))
+        }
         Expr::Method(recv, name, args) if name == "with" && !args.is_empty() => {
             let q = ctx.expr(recv, None).ok()?;
             matches!(q.ty, Ty::Query(_)).then_some(Ok(q))
@@ -222,6 +244,17 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
             let q = ctx.expr(recv, None).ok()?;
             let Ty::Query(_) = &q.ty else { return None };
             Some(Ok(V { code: format!("{}.lock_for_update()", wrap(&q)), ty: q.ty.clone(), atom: true, place: false }))
+        }
+        Expr::Method(recv, name, args) if name == "delete" && args.is_empty() && matches!(&**recv, Expr::Method(..)) => {
+            let q = ctx.expr(recv, None).ok()?;
+            let Ty::Query(_) = q.ty else { return None };
+            ctx.is_async = true;
+            ctx.fallible = true;
+            Some(Ok(value(format!("{}.delete().await?", wrap(&q)), Ty::Int("u64"))))
+        }
+        Expr::Method(recv, name, args) if matches!(name.as_str(), "toArray" | "all" | "values") && args.is_empty() => {
+            let v = ctx.expr(recv, None).ok()?;
+            (matches!(v.ty, Ty::List(_)) || v.ty.to_string().starts_with("Vec<")).then_some(Ok(v))
         }
         Expr::Method(recv, name, args) if args.is_empty() && !matches!(&**recv, Expr::Var(v) if v == "this") => {
             if name == "getMessage" {

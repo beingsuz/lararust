@@ -12,7 +12,7 @@ use crate::naming::{ident, rust_string, snake};
 
 mod http;
 mod payments;
-mod relations;
+pub(super) mod relations;
 mod shapes;
 
 pub const HELPER: &str = "ExtensionHelper";
