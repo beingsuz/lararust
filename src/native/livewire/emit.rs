@@ -1,0 +1,593 @@
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use super::super::ast::{Arg, Expr, Method, Stmt};
+use super::super::lower::{Ctx, Gap, ParamInfo, indent};
+use super::super::schema::{ModelInfo, Schema};
+use super::super::ty::Ty;
+use super::super::views::context::T;
+use super::class::{Func, LwClass, Vis};
+use super::hook::{Callable, Livewire, State};
+use super::view::{Root, Views};
+use super::{rules, types};
+use crate::naming::{ident, rust_string, snake};
+
+pub struct Unit {
+    pub rust: String,
+    pub module: String,
+    pub code: String,
+    pub templates: BTreeMap<String, String>,
+    pub layout: Layout,
+    pub notes: BTreeSet<String>,
+    pub lines: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Layout {
+    pub title: Option<String>,
+    pub sidebar: bool,
+}
+
+const SKIPPED: &[&str] = &["notify", "bootHasNotifications", "bootDisabled", "paginationView", "exception", "turnstile", "hcaptcha", "recaptchaV2", "recaptchaV3"];
+const HOOKS: &[&str] = &["mount", "boot", "booted", "hydrate", "dehydrate", "updating", "updated", "rendering", "rendered"];
+
+pub fn pascal(name: &str) -> String {
+    name.split(['.', '-', '_', ':', '\\'])
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let mut c = p.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default()
+        })
+        .collect()
+}
+
+pub fn livewire_name(fqcn: &str) -> String {
+    let rest = fqcn.strip_prefix("App\\Livewire\\").unwrap_or(fqcn);
+    let name = rest.split('\\').map(|s| snake(s).replace('_', "-")).collect::<Vec<_>>().join(".");
+    match name.strip_suffix(".index") {
+        Some(stripped) => stripped.to_owned(),
+        None => name,
+    }
+}
+
+struct Field {
+    php: String,
+    rust: String,
+    typed: types::Typed,
+    public: bool,
+    attrs: Vec<String>,
+    rules: Vec<String>,
+}
+
+pub struct Env<'a> {
+    pub schema: &'a Schema,
+    pub views: &'a Views<'a>,
+    pub listened: &'a BTreeSet<String>,
+}
+
+pub fn component(env: &Env<'_>, class: &LwClass) -> Result<Unit, Gap> {
+    let name = livewire_name(&class.fqcn);
+    let rust = pascal(&name);
+    let mut notes = BTreeSet::new();
+    if !class.extends("Component") {
+        return Err(Gap::Unsupported(format!("{} does not extend a Livewire component", class.fqcn)));
+    }
+    if class.extends("ComponentWithProperties") {
+        return Err(Gap::Unsupported("ComponentWithProperties keeps custom properties in an Eloquent Collection, whose wire type the Livewire runtime does not have yet".into()));
+    }
+    let mut pagination = false;
+    for t in &class.traits {
+        match types::TRAITS.iter().find(|(name, _)| name == t) {
+            Some((_, types::Wire::Pending(reason))) => return Err(Gap::Unsupported(reason.to_string())),
+            Some((_, types::Wire::Ready("pagination"))) => pagination = true,
+            Some(_) => {}
+            None => return Err(Gap::Unbound(format!("trait {t}"))),
+        }
+    }
+    if let Some(func) = class.funcs.iter().find(|f| f.attrs.iter().any(|a| a.name == "Computed")) {
+        return Err(Gap::Unsupported(format!("#[Computed] {}(), which needs the runtime's computed-property cache", func.method.name)));
+    }
+    let mut fields = Vec::new();
+    for prop in &class.props {
+        let typed = match types::prop(env.schema, class, prop) {
+            Ok(typed) => typed,
+            Err(gap) if prop.vis != Vis::Public => {
+                notes.insert(format!("{name}: private ${} left out: {}", prop.name, gap.detail()));
+                continue;
+            }
+            Err(gap) => return Err(gap),
+        };
+        let mut attrs = Vec::new();
+        let field_rust = ident(&snake(&prop.name));
+        if field_rust.trim_start_matches("r#") != prop.name {
+            attrs.push(format!("rename = {}", rust_string(&prop.name)));
+        }
+        if prop.vis != Vis::Public {
+            attrs.push("skip".into());
+        }
+        let mut url = None;
+        for attr in &prop.attrs {
+            match attr.name.as_str() {
+                "Locked" => attrs.push("locked".into()),
+                "Url" => url = Some(url_attr(attr)?),
+                "Validate" => {}
+                other => return Err(Gap::Unsupported(format!("#[{other}] on ${}", prop.name))),
+            }
+        }
+        if let Some(url) = url {
+            attrs.push(url);
+        }
+        fields.push(Field { php: prop.name.clone(), rust: field_rust, typed, public: prop.vis == Vis::Public, attrs, rules: Vec::new() });
+    }
+    let names: Vec<String> = fields.iter().map(|f| f.php.clone()).collect();
+    let mut rule_sources: Vec<(String, Expr)> = Vec::new();
+    for prop in &class.props {
+        for attr in prop.attrs.iter().filter(|a| a.name == "Validate") {
+            match attr.args.first().map(|a| &a.value) {
+                Some(rule @ Expr::Str(_)) => rule_sources.push((prop.name.clone(), rule.clone())),
+                Some(Expr::Array(items)) => {
+                    for (k, v) in items {
+                        let Some(Expr::Str(key)) = k else { return Err(Gap::Untyped(format!("#[Validate] keys on ${}", prop.name))) };
+                        rule_sources.push((key.clone(), v.clone()));
+                    }
+                }
+                _ => return Err(Gap::Untyped(format!("#[Validate] on ${}", prop.name))),
+            }
+        }
+    }
+    let realtime: Vec<String> = rule_sources.iter().map(|(f, _)| f.clone()).collect();
+    if let Some(func) = class.func("rules") {
+        match func.method.body.as_slice() {
+            [Stmt::Return(Some(Expr::Array(items)))] => {
+                for (k, v) in items {
+                    let Some(Expr::Str(key)) = k else { return Err(Gap::Untyped("rules() with computed keys".into())) };
+                    rule_sources.push((key.clone(), v.clone()));
+                }
+            }
+            _ => return Err(Gap::Untyped("rules() that is not a literal array".into())),
+        }
+    }
+    for (key, rule) in &rule_sources {
+        let field = fields.iter_mut().find(|f| f.php == *key).ok_or_else(|| Gap::Unsupported(format!("validation rules for {key}, which is not a property")))?;
+        if field.rust != field.php {
+            return Err(Gap::Unsupported(format!("validation of the camelCase property ${key}")));
+        }
+        let parsed = rules::parse(rule)?;
+        field.rules.extend(rules::attribute(key, &field.typed.ty, &parsed, &names)?);
+    }
+    let validatable = fields.iter().any(|f| !f.rules.is_empty());
+    let mut info = ModelInfo { name: rust.clone(), dir: "app/Livewire".into(), ..Default::default() };
+    for f in &fields {
+        info.fields.insert(f.php.clone(), (f.rust.clone(), f.typed.ty.clone()));
+    }
+    info.aliases = super::super::classes::aliases(&class.class, env.schema);
+    let defaults: BTreeMap<String, String> = fields
+        .iter()
+        .map(|f| (f.php.clone(), f.typed.default.clone().unwrap_or_else(|| "Default::default()".into())))
+        .collect();
+    let mut callables: BTreeMap<String, Callable> = BTreeMap::new();
+    let mut methods: BTreeMap<String, String> = BTreeMap::new();
+    let state = RefCell::new(State::default());
+    let pending: Vec<&Func> = class
+        .funcs
+        .iter()
+        .filter(|f| !SKIPPED.contains(&f.method.name.as_str()) && !matches!(f.method.name.as_str(), "render" | "rules" | "validationAttributes" | "captcha"))
+        .collect();
+    let mut remaining = pending.clone();
+    let mut last_gap = None;
+    loop {
+        let before = remaining.len();
+        let mut next = Vec::new();
+        for func in remaining {
+            let silent = |name: &str| {
+                let fqcn = super::class::resolve(&class.class, name);
+                !fqcn.starts_with("App\\") && !env.listened.contains(&fqcn)
+            };
+            match lower(env.schema, &info, func, &silent, &callables, &defaults, validatable, &state) {
+                Ok((code, callable)) => {
+                    callables.insert(func.method.name.clone(), callable);
+                    methods.insert(func.method.name.clone(), code);
+                }
+                Err(gap) => {
+                    last_gap = Some((func.method.name.clone(), gap));
+                    next.push(func);
+                }
+            }
+        }
+        remaining = next;
+        if remaining.is_empty() || remaining.len() == before {
+            break;
+        }
+    }
+    if let Some((method, gap)) = last_gap.filter(|_| !remaining.is_empty()) {
+        return Err(prefix(gap, &format!("{method}()")));
+    }
+    let render = class.func("render").ok_or_else(|| Gap::Unsupported("no render()".into()))?;
+    let (view_name, data, layout) = render_parts(&render.method)?;
+    let mut roots: Vec<Root> = Vec::new();
+    let mut this_names = BTreeSet::new();
+    for f in fields.iter().filter(|f| f.public) {
+        if let Some(view_ty) = &f.typed.view {
+            roots.push(Root { php: f.php.clone(), ty: view_ty.clone(), arg: if f.typed.ty.is_copy() { format!("self.{}", f.rust) } else { format!("self.{}.clone()", f.rust) } });
+            this_names.insert(f.php.clone());
+        }
+    }
+    let mut render_lines = Vec::new();
+    let mut paginated = BTreeSet::new();
+    let mut extra_values = Vec::new();
+    let mut render_uses_user = false;
+    for (key, expr) in &data {
+        let lowered = lower_expr(env.schema, &info, expr, &callables, &defaults, validatable, &state, pagination)?;
+        render_uses_user |= lowered.ambient;
+        let local = ident(&snake(key));
+        render_lines.extend(lowered.prelude);
+        render_lines.push(format!("let {local} = {};", lowered.code));
+        let (ty, arg) = match &lowered.ty {
+            Ty::Other(t) if t.starts_with("laravel::db::Paginated<") => {
+                let model = t.trim_start_matches("laravel::db::Paginated<").trim_end_matches('>').rsplit("::").next().unwrap_or_default().to_owned();
+                paginated.insert(key.clone());
+                let links = super::view::links_var(key);
+                render_lines.push(format!("let {links} = livewire::Links::new({local}.current_page(), {local}.per_page(), {local}.total());"));
+                extra_values.push(links);
+                (T::List(Box::new(T::Model(model, 0))), format!("{local}.items()"))
+            }
+            Ty::Models(model) => (T::List(Box::new(T::Model(model.clone(), 0))), format!("&{local}")),
+            Ty::Model(model) => (T::Model(model.clone(), 0), format!("&{local}")),
+            other => {
+                let t = T::from_ty(other).ok_or_else(|| Gap::Untyped(format!("view data {key} of type {other}")))?;
+                (t, local.clone())
+            }
+        };
+        roots.push(Root { php: key.clone(), ty, arg });
+    }
+    let converted = env.views.convert(&view_name, &roots, &this_names, &paginated)?;
+    let mut render_code = String::new();
+    let needs_user = render_uses_user || converted.call.contains("auth_user");
+    if needs_user {
+        render_code.push_str("let auth_user = cx.request().user::<crate::models::User>().await?;\nlet auth_user = auth_user.as_ref();\n");
+    }
+    for line in &render_lines {
+        render_code.push_str(line);
+        render_code.push('\n');
+    }
+    let _ = writeln!(render_code, "let context = {};", converted.call);
+    let mut view_expr = format!("laravel::view::view({}, context)", rust_string(&converted.view));
+    for value in &extra_values {
+        view_expr = format!("{view_expr}\n    .with_value({}, laravel::view::minijinja::Value::from_serialize(&{value}))", rust_string(value));
+    }
+    let _ = write!(render_code, "Ok({view_expr})");
+    let render_takes_cx = render_code.contains("cx");
+    let mut items: Vec<String> = Vec::new();
+    let mut boot = Vec::new();
+    if let Some(attr) = class.attr("DisabledIf") {
+        let Some(Expr::Str(setting)) = attr.arg(0, "setting") else { return Err(Gap::Untyped("#[DisabledIf] with a computed setting".into())) };
+        let flag = |i: usize, n: &str| matches!(attr.arg(i, n), Some(Expr::Bool(true)));
+        boot.push(format!("crate::livewire::disabled({}, {}, {}).await?;", rust_string(setting), flag(1, "default"), flag(2, "reverse")));
+    }
+    if class.func("bootHasNotifications").is_some() {
+        boot.push("crate::livewire::boot_has_notifications(cx)?;".into());
+    }
+    if let Some(own) = methods.remove("boot") {
+        boot.push(format!("self.boot_component(cx).await?;"));
+        items.push(rename_fn(&own, "boot", "boot_component"));
+    }
+    if !boot.is_empty() {
+        boot.push("Ok(())".into());
+        items.push(format!("async fn boot(&mut self, cx: &mut Cx<'_>) -> laravel::Result<()> {{\n{}\n}}", indent(&boot.join("\n"), 1)));
+    }
+    if !realtime.is_empty() {
+        if methods.contains_key("updated") {
+            return Err(Gap::Unsupported("updated() together with #[Validate] properties".into()));
+        }
+        let fields: Vec<String> = realtime.iter().map(|f| rust_string(f)).collect();
+        items.push(format!(
+            "async fn updated(&mut self, cx: &mut Cx<'_>, path: &str, _value: &serde_json::Value) -> laravel::Result<()> {{\n    if matches!(path, {}) {{\n        cx.validate_only(&*self, path).await?;\n    }}\n    Ok(())\n}}",
+            fields.join(" | ")
+        ));
+    }
+    for (_, code) in methods {
+        items.push(code);
+    }
+    if class.func("exception").is_some_and(|f| f.origin == "App\\Livewire\\Component") {
+        items.push("fn exception(&mut self, cx: &mut Cx<'_>, error: &laravel::Error) -> bool {\n    crate::livewire::exception(cx, error)\n}".into());
+    }
+    let cx_param = if render_takes_cx { ", cx: &mut Cx<'_>" } else { "" };
+    items.push(format!("async fn render(&mut self{cx_param}) -> laravel::Result<View> {{\n{}\n}}", indent(&render_code, 1)));
+    let state = state.into_inner();
+    notes.extend(state.notes.iter().cloned());
+    let body_text = items.join("\n");
+    let mut code = String::new();
+    code.push_str("use laravel::view::View;\nuse livewire::Cx;\n");
+    for path in &state.uses {
+        let short = path.rsplit("::").next().unwrap_or(path);
+        let used = regex::Regex::new(&format!(r"(^|[^\w:]){}\b", regex::escape(short))).is_ok_and(|r| r.is_match(&body_text));
+        if used {
+            let _ = writeln!(code, "use {path};");
+        }
+    }
+    code.push('\n');
+    let mut derives = vec!["livewire::State"];
+    let custom_default = fields.iter().any(|f| f.typed.default.is_some());
+    if !custom_default {
+        derives.insert(0, "Default");
+    }
+    if validatable {
+        derives.push("laravel::validation::Validate");
+    }
+    let _ = writeln!(code, "#[derive({})]\n#[livewire(name = {})]\npub struct {rust} {{", derives.join(", "), rust_string(&name));
+    for f in &fields {
+        if !f.attrs.is_empty() {
+            let _ = writeln!(code, "    #[livewire({})]", f.attrs.join(", "));
+        }
+        if !f.rules.is_empty() {
+            let _ = writeln!(code, "    #[validate({})]", f.rules.join(", "));
+        }
+        let vis = if f.public { "pub " } else { "" };
+        let _ = writeln!(code, "    {vis}{}: {},", f.rust, f.typed.rust);
+    }
+    if pagination {
+        code.push_str("    #[livewire(pagination)]\n    pub paginators: livewire::Paginators,\n");
+    }
+    code.push_str("}\n\n");
+    if custom_default {
+        let inits: Vec<String> = fields.iter().map(|f| format!("{}: {}", f.rust, f.typed.default.clone().unwrap_or_else(|| "Default::default()".into()))).collect();
+        let extra = if pagination { ", paginators: Default::default()" } else { "" };
+        let _ = write!(code, "impl Default for {rust} {{\n    fn default() -> Self {{\n        Self {{ {}{extra} }}\n    }}\n}}\n\n", inits.join(", "));
+    }
+    let _ = writeln!(code, "#[livewire::component]\nimpl {rust} {{\n{}\n}}", items.iter().map(|i| indent(i, 1)).collect::<Vec<_>>().join("\n\n"));
+    for (struct_name, items) in &state.inline_rules {
+        let mut lines = Vec::new();
+        for (k, v) in items {
+            let Some(Expr::Str(key)) = k else { continue };
+            let field = fields.iter().find(|f| f.php == *key).ok_or_else(|| Gap::Unbound(format!("validate() of ${key}")))?;
+            let attrs = rules::attribute(key, &field.typed.ty, &rules::parse(v)?, &names)?;
+            lines.push(format!("    #[validate({})]\n    {}: {},", attrs.join(", "), field.rust, field.typed.rust));
+        }
+        let _ = write!(code, "\n#[derive(laravel::validation::Validate)]\nstruct {struct_name} {{\n{}\n}}\n", lines.join("\n"));
+    }
+    code.push('\n');
+    code.push_str(&converted.code);
+    let lines = code.lines().count() + converted.outputs.values().map(|t| t.lines().count()).sum::<usize>();
+    Ok(Unit { module: snake(&rust), rust, code, templates: converted.outputs, layout, notes, lines })
+}
+
+fn rename_fn(code: &str, from: &str, to: &str) -> String {
+    code.replacen(&format!("fn {from}("), &format!("fn {to}("), 1)
+}
+
+fn prefix(gap: Gap, at: &str) -> Gap {
+    match gap {
+        Gap::Unbound(s) => Gap::Unbound(format!("{s} in {at}")),
+        Gap::Untyped(s) => Gap::Untyped(format!("{s} in {at}")),
+        Gap::Unsupported(s) => Gap::Unsupported(format!("{s} in {at}")),
+        Gap::Pending(s) => Gap::Pending(format!("{s} in {at}")),
+        Gap::Hook(s) => Gap::Hook(format!("{s} in {at}")),
+    }
+}
+
+fn url_attr(attr: &super::class::Attr) -> Result<String, Gap> {
+    let mut parts = Vec::new();
+    if let Some(Expr::Str(alias)) = attr.arg(0, "as") {
+        parts.push(format!("as = {}", rust_string(alias)));
+    }
+    if matches!(attr.arg(1, "history"), Some(Expr::Bool(true))) {
+        parts.push("history".into());
+    }
+    if matches!(attr.arg(2, "keep"), Some(Expr::Bool(true))) {
+        parts.push("keep".into());
+    }
+    match attr.arg(3, "except") {
+        None => {}
+        Some(Expr::Bool(b)) => parts.push(format!("except = {}", rust_string(&b.to_string()))),
+        Some(Expr::Str(s)) => parts.push(format!("except = {}", rust_string(&serde_json::to_string(s).unwrap_or_default()))),
+        Some(Expr::Int(i)) => parts.push(format!("except = {}", rust_string(&i.to_string()))),
+        Some(_) => return Err(Gap::Untyped("#[Url] with a computed except".into())),
+    }
+    if attr.args.iter().any(|a| a.name.as_deref() == Some("nullable")) {
+        return Err(Gap::Unsupported("#[Url(nullable: ...)]".into()));
+    }
+    Ok(if parts.is_empty() { "url".into() } else { format!("url({})", parts.join(", ")) })
+}
+
+fn render_parts(method: &Method) -> Result<(String, Vec<(String, Expr)>, Layout), Gap> {
+    let [Stmt::Return(Some(expr))] = method.body.as_slice() else { return Err(Gap::Unsupported("render() with statements".into())) };
+    let mut layout = Layout::default();
+    let mut current = expr;
+    loop {
+        match current {
+            Expr::Method(inner, name, args) if name == "layoutData" => {
+                let Some(Arg { value: Expr::Array(items), .. }) = args.first() else { return Err(Gap::Untyped("layoutData() of a computed array".into())) };
+                for (k, v) in items {
+                    match (k, v) {
+                        (Some(Expr::Str(k)), Expr::Bool(b)) if k == "sidebar" => layout.sidebar = *b,
+                        (Some(Expr::Str(k)), Expr::Str(s)) if k == "title" => layout.title = Some(format!("{}.to_owned()", rust_string(s))),
+                        (Some(Expr::Str(k)), Expr::Call(f, a)) if k == "title" && f == "__" && a.len() == 1 => {
+                            let Expr::Str(key) = &a[0].value else { return Err(Gap::Untyped("a computed layout title".into())) };
+                            layout.title = Some(format!("crate::livewire::trans({}, &[])", rust_string(key)));
+                        }
+                        _ => return Err(Gap::Untyped("layoutData() computed from component state".into())),
+                    }
+                }
+                current = inner;
+            }
+            Expr::Method(_, name, _) => return Err(Gap::Unsupported(format!("render() chaining ->{name}()"))),
+            Expr::Call(f, args) if f == "view" => {
+                let Some(Expr::Str(view)) = args.first().map(|a| &a.value) else { return Err(Gap::Untyped("render() of a computed view".into())) };
+                let data = match args.get(1).map(|a| &a.value) {
+                    None => Vec::new(),
+                    Some(Expr::Array(items)) => {
+                        let mut out = Vec::new();
+                        for (k, v) in items {
+                            let Some(Expr::Str(k)) = k else { return Err(Gap::Untyped("view data with computed keys".into())) };
+                            out.push((k.clone(), v.clone()));
+                        }
+                        out
+                    }
+                    Some(_) => return Err(Gap::Untyped("view data that is not an array literal".into())),
+                };
+                return Ok((view.clone(), data, layout));
+            }
+            _ => return Err(Gap::Unsupported("render() that does not return view()".into())),
+        }
+    }
+}
+
+struct LoweredExpr {
+    prelude: Vec<String>,
+    code: String,
+    ty: Ty,
+    ambient: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_expr(
+    schema: &Schema,
+    info: &ModelInfo,
+    expr: &Expr,
+    callables: &BTreeMap<String, Callable>,
+    defaults: &BTreeMap<String, String>,
+    validatable: bool,
+    state: &RefCell<State>,
+    pagination: bool,
+) -> Result<LoweredExpr, Gap> {
+    let empty = BTreeMap::new();
+    let body = [Stmt::Return(Some(expr.clone()))];
+    let hook = Livewire { methods: callables, defaults, limits: BTreeMap::new(), method: "render".into(), validatable, pagination, state: RefCell::new(State::default()) };
+    let mut ctx = Ctx::new(schema, info, &empty, false, Vec::new(), None, &body);
+    ctx.hook = Some(&hook);
+    ctx.is_async = true;
+    ctx.fallible = true;
+    let v = ctx.expr(expr, None)?;
+    let (ambient, ambient_request) = (ctx.ambient, ctx.ambient_request);
+    let uses = std::mem::take(&mut ctx.uses);
+    drop(ctx);
+    state.borrow_mut().notes.extend(hook.state.into_inner().notes);
+    state.borrow_mut().uses.extend(uses);
+    let prelude = if ambient_request { vec!["let request = cx.request();".to_owned()] } else { Vec::new() };
+    Ok(LoweredExpr { prelude, code: v.code, ty: v.ty, ambient })
+}
+
+fn param_ty(declared: Option<&str>, name: &str) -> Result<Ty, Gap> {
+    Ok(match declared.map(str::trim) {
+        Some("string") => Ty::Str,
+        Some("int") => Ty::Int("i64"),
+        Some("bool") => Ty::Bool,
+        Some("float") => Ty::Float,
+        Some("?string") => Ty::Opt(Box::new(Ty::Str)),
+        Some("?int") => Ty::Opt(Box::new(Ty::Int("i64"))),
+        Some(other) => return Err(Gap::Unbound(format!("parameter ${name} of type {other}"))),
+        None => return Err(Gap::Untyped(format!("untyped parameter ${name}"))),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower(
+    schema: &Schema,
+    info: &ModelInfo,
+    func: &Func,
+    silent: &dyn Fn(&str) -> bool,
+    callables: &BTreeMap<String, Callable>,
+    defaults: &BTreeMap<String, String>,
+    validatable: bool,
+    state: &RefCell<State>,
+) -> Result<(String, Callable), Gap> {
+    let method = &func.method;
+    let php = method.name.as_str();
+    let hook_name = php.strip_prefix("updated").or_else(|| php.strip_prefix("updating"));
+    let property_hook = hook_name.filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase())).map(|rest| {
+        let prefix = if php.starts_with("updated") { "updated" } else { "updating" };
+        (prefix, snake(rest))
+    });
+    let is_hook = HOOKS.contains(&php);
+    if matches!(php, "updating" | "updated" | "hydrate" | "dehydrate" | "rendering" | "rendered" | "booted") {
+        return Err(Gap::Unsupported(format!("the {php}() hook")));
+    }
+    let mut params = Vec::new();
+    for (index, p) in method.params.iter().enumerate() {
+        let ty = match (&property_hook, index) {
+            (Some(_), 0) => match p.ty.as_deref() {
+                Some(t) => param_ty(Some(t), &p.name)?,
+                None => info.fields.get(&property_hook.as_ref().map(|(_, f)| f.clone()).unwrap_or_default()).map(|(_, t)| t.clone()).ok_or_else(|| Gap::Untyped(format!("${}", p.name)))?,
+            },
+            _ => param_ty(p.ty.as_deref(), &p.name)?,
+        };
+        if p.default.is_some() {
+            return Err(Gap::Unsupported(format!("default value of ${}", p.name)));
+        }
+        params.push(ParamInfo { php: p.name.clone(), rust: ident(&snake(&p.name)), ty, refined: false });
+    }
+    let declared_ret = match method.returns.as_deref().map(str::trim) {
+        None | Some("void") => None,
+        Some("bool") => Some(Ty::Bool),
+        Some("int") => Some(Ty::Int("i64")),
+        Some("string") => Some(Ty::Str),
+        Some(other) => return Err(Gap::Unbound(format!("return type {other}"))),
+    };
+    let mut rewrite_notes = BTreeSet::new();
+    let body = super::hook::rewrite(&method.body, silent, &mut rewrite_notes);
+    state.borrow_mut().notes.extend(rewrite_notes);
+    let empty = BTreeMap::new();
+    let hook = Livewire {
+        methods: callables,
+        defaults,
+        limits: super::hook::limits(&body),
+        method: php.to_owned(),
+        validatable,
+        pagination: false,
+        state: RefCell::new(State::default()),
+    };
+    let mut ctx = Ctx::new(schema, info, &empty, false, params.clone(), declared_ret.clone(), &body);
+    ctx.hook = Some(&hook);
+    ctx.is_async = true;
+    ctx.fallible = true;
+    let mut lines = ctx.body(&body)?;
+    let returns: Vec<Ty> = ctx.returns.iter().filter(|t| **t != Ty::Unit).cloned().collect();
+    let ret = match (&declared_ret, returns.first()) {
+        (Some(t), _) => t.clone(),
+        (None, None) => Ty::Unit,
+        (None, Some(t)) => return Err(Gap::Untyped(format!("an undeclared {t} return value"))),
+    };
+    if !matches!(body.last(), Some(Stmt::Return(_))) {
+        if ret != Ty::Unit {
+            return Err(Gap::Unsupported("implicit null return".into()));
+        }
+        lines.push("Ok(())".into());
+    }
+    let mut prelude = Vec::new();
+    let (ambient, ambient_request) = (ctx.ambient, ctx.ambient_request);
+    let uses = std::mem::take(&mut ctx.uses);
+    drop(ctx);
+    state.borrow_mut().uses.extend(uses);
+    if ambient {
+        prelude.push("let auth_user = cx.request().user::<crate::models::User>().await?;".to_owned());
+        prelude.push("let auth_user = auth_user.as_ref();".to_owned());
+    }
+    if ambient_request {
+        prelude.push("let request = cx.request();".to_owned());
+    }
+    let inner = hook.state.into_inner();
+    {
+        let mut shared = state.borrow_mut();
+        shared.notes.extend(inner.notes);
+        shared.validates.extend(inner.validates);
+        shared.inline_rules.extend(inner.inline_rules);
+    }
+    let rust_name = match &property_hook {
+        Some((prefix, field)) => format!("{prefix}_{field}"),
+        None => ident(&snake(php)),
+    };
+    let vis = if func.vis == Vis::Public && !is_hook && property_hook.is_none() { "pub " } else { "" };
+    let mut args = vec!["&mut self".to_owned(), "cx: &mut Cx<'_>".to_owned()];
+    for p in &params {
+        args.push(format!("{}: {}", p.rust, p.ty));
+    }
+    if property_hook.is_some() && params.len() > 1 {
+        return Err(Gap::Unsupported("property hook with a key parameter".into()));
+    }
+    let ret_code = if ret == Ty::Unit { "()".to_owned() } else { ret.to_string() };
+    let body: Vec<String> = prelude.into_iter().chain(lines).collect();
+    let code = format!("{vis}async fn {rust_name}({}) -> laravel::Result<{ret_code}> {{\n{}\n}}", args.join(", "), indent(&body.join("\n"), 1));
+    let code = if code.contains("cx.") || code.contains("(cx") || code.contains(", cx") { code } else { code.replacen("cx: &mut Cx<'_>", "_cx: &mut Cx<'_>", 1) };
+    Ok((code, Callable { rust: rust_name, params: params.iter().map(|p| p.ty.clone()).collect(), ret }))
+}
