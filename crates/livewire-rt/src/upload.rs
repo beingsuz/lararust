@@ -5,14 +5,17 @@ use laravel::axum::extract::FromRequest;
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
 use laravel::storage;
+use laravel::stream::TryStreamExt;
 use laravel::time::ToSpan;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::{InvalidInput, Valid, Validate};
 use rand::RngExt;
 use rand::distr::Alphanumeric;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::Sha256;
 
+use crate::component::Component;
+use crate::cx::Cx;
 use crate::synth::{split, tuple};
 use crate::wire::{Wire, WireError};
 
@@ -311,6 +314,173 @@ pub async fn preview_file(Params(filename): Params<String>, request: Request) ->
     upload.load().await?;
     let mime = upload.mime_type().to_owned();
     Ok(storage::response(&upload.path())?.content_type(mime).into_response())
+}
+
+pub(crate) async fn cleanup_old_uploads() -> laravel::Result<()> {
+    let files: Vec<String> = storage::all_files(DIRECTORY)?.try_collect().await?;
+    let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 60 * 60);
+    for file in files {
+        if let Ok(Some(modified)) = storage::last_modified(&file).await
+            && modified < cutoff
+        {
+            storage::delete(&file).await?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn signed_upload_url() -> laravel::Result<String> {
+    laravel::url::temporary_signed_route(upload_file, 5.minutes(), ())
+}
+
+fn text(params: &[Value], index: usize) -> String {
+    match params.get(index) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    }
+}
+
+fn flag(params: &[Value], index: usize, default: bool) -> bool {
+    match params.get(index) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Null) | None => default,
+        Some(Value::String(s)) => !(s.is_empty() || s == "0" || s == "false"),
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0),
+        Some(_) => true,
+    }
+}
+
+async fn assign<T: Component>(component: &mut T, cx: &mut Cx<'_>, name: &str, value: Value) -> laravel::Result<()> {
+    component.on_updating(cx, name, &value).await?;
+    let segments: Vec<&str> = name.split('.').collect();
+    component.state_update(segments[0], &segments[1..], value.clone()).map_err(|e| laravel::Error::new(500, e))?;
+    component.state_load().await?;
+    component.on_updated(cx, name, &value).await
+}
+
+fn existing_list<T: Component>(component: &T, name: &str) -> Option<Vec<Value>> {
+    match component.state_get(name).map(crate::wire::plain) {
+        Some(Value::Array(items)) => Some(items),
+        _ => None,
+    }
+}
+
+pub(crate) async fn call<T: Component>(component: &mut T, cx: &mut Cx<'_>, method: &str, params: &[Value]) -> Option<laravel::Result<Value>> {
+    let result = match method {
+        "_startUpload" => start(cx, params),
+        "_finishUpload" => finish(component, cx, params).await,
+        "_uploadErrored" => errored(cx, params),
+        "_removeUpload" => remove(component, cx, params).await,
+        _ => return None,
+    };
+    Some(result.map(|()| Value::Null))
+}
+
+fn start(cx: &mut Cx<'_>, params: &[Value]) -> laravel::Result<()> {
+    let name = text(params, 0);
+    cx.dispatch("upload:generatedSignedUrl", json!({"name": name, "url": signed_upload_url()?})).to_self();
+    Ok(())
+}
+
+async fn finish<T: Component>(component: &mut T, cx: &mut Cx<'_>, params: &[Value]) -> laravel::Result<()> {
+    cleanup_old_uploads().await?;
+    let name = text(params, 0);
+    let signed: Vec<String> = match params.get(1) {
+        Some(Value::Array(items)) => items.iter().map(|item| item.as_str().unwrap_or_default().to_owned()).collect(),
+        Some(Value::String(s)) => vec![s.clone()],
+        _ => Vec::new(),
+    };
+    let uploads = signed
+        .iter()
+        .map(|signed| TemporaryUpload::from_signed(signed).ok_or_else(|| laravel::abort_with(403, "Invalid upload reference.")))
+        .collect::<laravel::Result<Vec<_>>>()?;
+    let filenames: Vec<&str> = uploads.iter().map(TemporaryUpload::filename).collect();
+    let fresh: Vec<Value> = uploads.iter().map(|upload| Value::String(upload.serialized())).collect();
+    let value = if flag(params, 2, false) {
+        cx.dispatch("upload:finished", json!({"name": name, "tmpFilenames": filenames})).to_self();
+        match existing_list(component, &name) {
+            Some(mut existing) if flag(params, 3, true) => {
+                existing.extend(fresh);
+                Value::Array(existing)
+            }
+            _ => Value::Array(fresh),
+        }
+    } else {
+        let first = filenames.first().copied().unwrap_or_default();
+        cx.dispatch("upload:finished", json!({"name": name, "tmpFilenames": [first]})).to_self();
+        let single = fresh.into_iter().next().unwrap_or(Value::Null);
+        match existing_list(component, &name) {
+            Some(mut existing) => {
+                existing.push(single);
+                Value::Array(existing)
+            }
+            None => single,
+        }
+    };
+    assign(component, cx, &name, value).await
+}
+
+fn errored(cx: &mut Cx<'_>, params: &[Value]) -> laravel::Result<()> {
+    let name = text(params, 0);
+    cx.dispatch("upload:errored", json!({"name": name})).to_self();
+    let mut invalid = InvalidInput::new();
+    if let Some(Value::String(json)) = params.get(1) {
+        let needle = if flag(params, 2, false) { "files" } else { "files.0" };
+        let replaced = replace_ignoring_case(json, needle, &name);
+        if let Ok(Value::Object(errors)) = serde_json::from_str::<Value>(&replaced).map(|v| v.get("errors").cloned().unwrap_or(Value::Null)) {
+            for (field, messages) in errors {
+                for message in messages.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    invalid.add(field.clone(), message.to_owned());
+                }
+            }
+        }
+    }
+    if invalid.is_empty() {
+        invalid.add(name.clone(), format!("The {} failed to upload.", attribute(&name)));
+    }
+    Err(invalid.into())
+}
+
+fn replace_ignoring_case(haystack: &str, needle: &str, replacement: &str) -> String {
+    let lower = haystack.to_ascii_lowercase();
+    let mut out = String::with_capacity(haystack.len());
+    let mut rest = 0;
+    for (index, _) in lower.match_indices(&needle.to_ascii_lowercase()) {
+        out.push_str(&haystack[rest..index]);
+        out.push_str(replacement);
+        rest = index + needle.len();
+    }
+    out.push_str(&haystack[rest..]);
+    out
+}
+
+async fn remove<T: Component>(component: &mut T, cx: &mut Cx<'_>, params: &[Value]) -> laravel::Result<()> {
+    let name = text(params, 0);
+    let filename = text(params, 1);
+    let current = component.state_get(&name).map(crate::wire::plain);
+    let matches = |value: &Value| value.as_str().and_then(|s| s.strip_prefix("livewire-file:")).and_then(TemporaryUpload::from_signed);
+    match current {
+        Some(Value::Array(items)) if items.first().and_then(matches).is_some() => {
+            cx.dispatch("upload:removed", json!({"name": name, "tmpFilename": filename})).to_self();
+            let mut kept = Vec::with_capacity(items.len());
+            for item in items {
+                match matches(&item) {
+                    Some(upload) if upload.filename() == filename => upload.delete().await?,
+                    _ => kept.push(item),
+                }
+            }
+            assign(component, cx, &name, Value::Array(kept)).await
+        }
+        Some(value) if matches(&value).is_some_and(|upload| upload.filename() == filename) => {
+            if let Some(upload) = matches(&value) {
+                upload.delete().await?;
+            }
+            cx.dispatch("upload:removed", json!({"name": name, "tmpFilename": filename})).to_self();
+            assign(component, cx, &name, Value::Null).await
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

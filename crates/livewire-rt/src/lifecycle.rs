@@ -337,7 +337,9 @@ pub async fn update<T: Component, R: Registry>(
 
     let renderless = !calls.is_empty()
         && calls.iter().all(|call| {
-            call.metadata.get("renderless").and_then(Value::as_bool).unwrap_or(false) || T::renderless(&listener_method::<T>(call))
+            call.metadata.get("renderless").and_then(Value::as_bool).unwrap_or(false)
+                || call.method == "_startUpload"
+                || T::renderless(&listener_method::<T>(call))
         });
     let mut returns = Vec::with_capacity(calls.len());
     for call in calls {
@@ -363,6 +365,16 @@ pub async fn update<T: Component, R: Registry>(
             Value::Null => Vec::new(),
             other => vec![other],
         };
+        if let Some(result) = crate::upload::call(&mut component, &mut cx, &method, &params).await {
+            match result {
+                Ok(value) => returns.push(value),
+                Err(error) => {
+                    handle(&mut component, &mut cx, Err(error))?;
+                    returns.push(Value::Null);
+                }
+            }
+            continue;
+        }
         if let Some(paginators) = component.paginators()
             && paginators.call(&method, &params).is_some()
         {
