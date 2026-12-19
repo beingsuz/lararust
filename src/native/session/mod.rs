@@ -445,16 +445,19 @@ fn wire(rust_app: &Path, report: &mut Report) -> Result<()> {
     }
     let registry = regex::Regex::new(r"crate::livewire::provider::<(.+?)>\(\)")?.captures(&code).map(|c| c[1].to_owned());
     match registry {
-        Some(registry) if !code.contains("crate::php_session::forward_php_updates") => {
-            code = code.replacen(anchor, &format!("{anchor}            middleware.prepend(crate::php_session::forward_php_updates);\n"), 1);
+        Some(registry) => {
+            if !code.contains("crate::php_session::forward_php_updates") {
+                code = code.replacen(anchor, &format!("{anchor}            middleware.prepend(crate::php_session::forward_php_updates);\n"), 1);
+            }
             let store = rust_app.join("src/php_session.rs");
             let mut text = std::fs::read_to_string(&store)?;
-            text.push_str(&format!(
-                "\n#[laravel::http::middleware]\npub async fn forward_php_updates(request: Request, next: Next) -> laravel::Result<Response> {{\n    livewire::forward_foreign_updates::<{registry}>(request, next).await\n}}\n"
-            ));
-            std::fs::write(store, text)?;
+            if !text.contains("pub async fn forward_php_updates") {
+                text.push_str(&format!(
+                    "\n#[laravel::http::middleware]\npub async fn forward_php_updates(request: Request, next: Next) -> laravel::Result<Response> {{\n    livewire::forward_foreign_updates::<{registry}>(request, next).await\n}}\n"
+                ));
+                std::fs::write(store, text)?;
+            }
         }
-        Some(_) => {}
         None => report.notes.push("no Livewire provider in src/app.rs: Livewire updates for PHP components aren't sent straight to PHP".into()),
     }
     std::fs::write(path, code)?;
