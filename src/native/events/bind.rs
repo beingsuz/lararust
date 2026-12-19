@@ -194,11 +194,17 @@ pub fn intercept(ctx: &mut Ctx<'_>, e: &Expr, _want: Option<&Ty>) -> Option<Resu
                 ctx.is_async = true;
                 ctx.fallible = true;
                 let op = if name == "increment" { "+" } else { "-" };
-                let write = if nullable {
-                    format!("{field}: Some(target.{field}.clone().unwrap_or_default() {op} {})", owned(&v))
-                } else {
-                    format!("{field} {op}= {}", owned(&v))
-                };
+                if nullable {
+                    let (key, _) = info.field(&info.key).ok_or_else(|| Gap::Unbound(format!("{model} key")))?;
+                    ctx.uses.insert(ctx.schema.path(&model));
+                    let column = crate::naming::rust_string(column);
+                    let update = format!("laravel::db::values! {{ {column}: laravel::db::col({column}) {op} {} }}", owned(&v));
+                    return Ok(value(
+                        format!("{{\n    let target = {target};\n    {model}::query().filter({model}::{key}.eq(target.{key})).update_values({update}).await?;\n}}"),
+                        Ty::Unit,
+                    ));
+                }
+                let write = format!("{field} {op}= {}", owned(&v));
                 Ok(value(format!("{{\n    let mut target = {target};\n    laravel::model::update!(target {{ {write} }}).await?;\n}}"), Ty::Unit))
             })())
         }
