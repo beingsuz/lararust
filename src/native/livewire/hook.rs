@@ -138,6 +138,19 @@ impl Livewire<'_> {
                     Some(Some(flag)) => V::new(format!("crate::livewire::redirect(cx, {}, {})", url.owned(), flag.code), Ty::Unit),
                 })
             }
+            "redirectIntended" => {
+                let default = match named(args, 0, "default") {
+                    Some(e) => owned_text(&cx.text(e)?),
+                    None => "laravel::url::to(\"/\")".to_owned(),
+                };
+                cx.fallible = true;
+                let url = format!("cx.request().session()?.pull::<String>(\"url.intended\").unwrap_or_else(|| {default})");
+                Ok(match named(args, 1, "navigate") {
+                    None | Some(Expr::Bool(false)) => V::new(format!("cx.redirect({url})"), Ty::Unit),
+                    Some(Expr::Bool(true)) => V::new(format!("cx.navigate({url})"), Ty::Unit),
+                    Some(_) => return Err(Gap::Untyped("redirectIntended() with a computed navigate flag".into())),
+                })
+            }
             "notify" => {
                 let message = text_arg(cx, args, 0, "notify")?;
                 let kind = match named(args, 1, "type") {
@@ -597,6 +610,13 @@ pub fn rewrite(stmts: &[Stmt], silent: &dyn Fn(&str) -> bool, notes: &mut BTreeS
                     _ => out.push(stmt.clone()),
                 }
             }
+            Stmt::If(arms, None) if arms.len() == 1 && matches!(&arms[0].0, Expr::Var(_)) && saved_later(stmts, stmt, &arms[0].1) => {
+                let (cond, body) = &arms[0];
+                for inner in body {
+                    let Stmt::Expr(Expr::Assign(target, value)) = inner else { unreachable!() };
+                    out.push(Stmt::Expr(Expr::Assign(target.clone(), Box::new(Expr::Ternary(Box::new(cond.clone()), Some(value.clone()), target.clone())))));
+                }
+            }
             Stmt::If(arms, otherwise) => out.push(Stmt::If(
                 arms.iter().map(|(c, b)| (rewrite_expr(c, silent, notes), rewrite(b, silent, notes))).collect(),
                 otherwise.as_ref().map(|b| rewrite(b, silent, notes)),
@@ -612,6 +632,22 @@ pub fn rewrite(stmts: &[Stmt], silent: &dyn Fn(&str) -> bool, notes: &mut BTreeS
         }
     }
     out
+}
+
+fn saved_later(stmts: &[Stmt], at: &Stmt, body: &[Stmt]) -> bool {
+    let mut owner = None;
+    for inner in body {
+        let Stmt::Expr(Expr::Assign(target, _)) = inner else { return false };
+        let Expr::Prop(recv, _, false) = &**target else { return false };
+        let Expr::Var(v) = &**recv else { return false };
+        if v == "this" || owner.is_some_and(|o: &String| o != v) {
+            return false;
+        }
+        owner = Some(v);
+    }
+    let Some(owner) = owner else { return false };
+    let after = stmts.iter().skip_while(|s| !std::ptr::eq(*s, at)).skip(1);
+    after.into_iter().any(|s| matches!(s, Stmt::Expr(Expr::Method(recv, name, args)) if name == "save" && args.is_empty() && matches!(&**recv, Expr::Var(v) if v == owner)))
 }
 
 fn rewrite_expr(e: &Expr, silent: &dyn Fn(&str) -> bool, notes: &mut BTreeSet<String>) -> Expr {
