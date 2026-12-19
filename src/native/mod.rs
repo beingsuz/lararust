@@ -1,6 +1,7 @@
 mod ast;
 mod auth;
 mod bind;
+mod cart;
 mod classes;
 mod clock;
 pub mod diff;
@@ -604,7 +605,7 @@ fn ensure_indexmap(rust_app: &Path) -> Result<()> {
 }
 
 fn write_support(rust_app: &Path, tables: &str) -> Result<()> {
-    std::fs::write(rust_app.join("src/support.rs"), format!("{SUPPORT_RS}\n{tables}"))?;
+    std::fs::write(rust_app.join("src/support.rs"), format!("{SUPPORT_RS}\n{}\n{tables}", cart::memo::SUPPORT))?;
     add_module(rust_app, "support")
 }
 
@@ -1326,16 +1327,9 @@ fn lower_method(
         Some(attr) => accessor_body(&method.body, attr)?,
         None => method.body.clone(),
     };
-    let body = match body.as_slice() {
-        [Stmt::Return(Some(Expr::Call(f, args)))] if f == "once" => match args.as_slice() {
-            [ast::Arg { value: Expr::Closure(c), .. }] if c.params.is_empty() => match &c.body {
-                Body::Expr(e) => vec![Stmt::Return(Some((**e).clone()))],
-                Body::Block(b) => b.clone(),
-            },
-            _ => body,
-        },
-        _ => body,
-    };
+    let names: Vec<String> = method.params.iter().map(|p| p.name.clone()).collect();
+    let once = cart::memo::split(&body, &names);
+    let body = once.as_ref().map_or(body, |o| o.body.clone());
     let mut params = Vec::new();
     for (index, p) in method.params.iter().enumerate() {
         let mut ty = match (p.ty.as_deref(), info.inputs.get(&p.name)) {
@@ -1420,7 +1414,7 @@ fn lower_method(
     let mut first = Ctx::new(schema, info, signatures, method.is_static, params, declared.clone(), &body);
     first.constructing = constructing;
     first.body(&body)?;
-    let is_async = first.is_async;
+    let is_async = first.is_async || once.is_some();
     let fallible = first.fallible || is_async;
     let params = first.params.clone();
     if let Some(p) = params.iter().find(|p| p.ty == Ty::Infer) {
@@ -1441,6 +1435,10 @@ fn lower_method(
     let mut lines = ctx.body(&body)?;
     for (i, (local, code)) in ctx.hoisted.iter().enumerate() {
         lines.insert(i, format!("let {local} = {code};"));
+    }
+    if let Some(once) = &once {
+        let key = cart::memo::key(schema, info, &method.name, &params, &once.uses)?;
+        lines = cart::memo::wrap(lines, &key, &signature_ty(&ret, &info.name));
     }
     if constructing {
         let mutable = if lines.iter().any(|l| l.contains("this.")) { "mut " } else { "" };
@@ -1549,8 +1547,9 @@ fn lower_method(
     if sig.ambient_request {
         notes.insert(format!("{}::{} takes the current request as `request` for request()/Cookie", info.name, method.name));
     }
-    if matches!(method.body.as_slice(), [Stmt::Return(Some(Expr::Call(f, _)))] if f == "once") {
-        notes.insert(format!("{}::{} drops once() memoization", info.name, method.name));
+    if let Some(once) = &once {
+        let keyed = if once.uses.is_empty() { String::new() } else { format!(" keyed by ${}", once.uses.join(", $")) };
+        notes.insert(format!("{}::{} memoizes once() for the request{keyed}", info.name, method.name));
     }
     Ok((sig, Emitted { code, php_lines: method.lines }, uses, notes))
 }
